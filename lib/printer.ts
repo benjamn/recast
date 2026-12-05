@@ -277,7 +277,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return fromString("");
 
     case "ExpressionStatement":
-      return concat([path.call(print, "expression"), ";"]);
+      return concat([
+        path.call(print, "expression"),
+        options.semi ? ";" : "",
+      ]);
 
     case "ParenthesizedExpression": // Babel extension.
       return concat(["(", path.call(print, "expression"), ")"]);
@@ -704,7 +707,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         }
       }
 
-      parts.push(";");
+      if (options.semi) {
+        parts.push(";");
+      }
 
       return concat(parts);
     }
@@ -1090,7 +1095,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
           namedTypes.ForAwaitStatement.check(parentNode)
         )
       ) {
-        parts.push(";");
+        if (options.semi) {
+          parts.push(";");
+        }
       }
 
       return concat(parts);
@@ -1218,13 +1225,13 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     case "BreakStatement":
       parts.push("break");
       if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "ContinueStatement":
       parts.push("continue");
       if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "LabeledStatement":
@@ -1272,7 +1279,11 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat(parts);
 
     case "ThrowStatement":
-      return concat(["throw ", path.call(print, "argument"), ";"]);
+      return concat([
+        "throw ",
+        path.call(print, "argument"),
+        options.semi ? ";" : "",
+    ]);
 
     case "SwitchStatement":
       return concat([
@@ -1305,7 +1316,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat(parts);
 
     case "DebuggerStatement":
-      return fromString("debugger;");
+      return fromString(options.semi ? "debugger;" : "debugger");
 
     // JSX extensions below.
 
