@@ -246,15 +246,20 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return path.call(print, "program");
 
     case "Program": {
+      if (n.interpreter) {
+        const interpreter = path.call(print, "interpreter");
+        parts.push(interpreter);
+        // Reused source excludes the newline terminating the hashbang.
+        if (interpreter.lastPos().column > 0) {
+          parts.push("\n");
+        }
+      }
+
       // Babel 6
       if (n.directives) {
         path.each(function (childPath: any) {
-          parts.push(print(childPath), ";\n");
+          parts.push(maybeAddSemicolon(print(childPath)), "\n");
         }, "directives");
-      }
-
-      if (n.interpreter) {
-        parts.push(path.call(print, "interpreter"));
       }
 
       const dangling = printDanglingComments(path, print);
