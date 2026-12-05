@@ -2622,6 +2622,24 @@ describe("printer", function () {
     assert.strictEqual(pretty, code);
   });
 
+  it("keeps the interpreter on its own line when the program body changes", function () {
+    for (const directives of [[], ['"use strict";']]) {
+      const code = [
+        "#!/usr/bin/env node",
+        ...directives,
+        "remove();",
+        "keep();",
+      ];
+      const ast = parse(code.join(eol), { parser: tsParser });
+      ast.program.body.shift();
+
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["#!/usr/bin/env node", ...directives, "keep();"].join(eol),
+      );
+    }
+  });
+
   it("prints an interface type annotation correctly", function () {
     const code = [
       "let myVar: interface extends MyOtherInterface { myProperty: any };",
