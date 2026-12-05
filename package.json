@@ -50,7 +50,7 @@
     "tslib": "^2.0.1"
   },
   "devDependencies": {
-    "@babel/core": "7.20.5",
+    "@babel/core": "7.29.17",
     "@babel/parser": "7.20.5",
     "@babel/preset-env": "7.20.2",
     "@types/esprima": "4.0.3",
