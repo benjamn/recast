@@ -2387,6 +2387,36 @@ describe("printer", function () {
     });
   }
 
+  it("keeps a space between nested + and - unary operators", function () {
+    const a = b.identifier("a");
+    const cases: [any, string][] = [
+      [b.unaryExpression("-", b.unaryExpression("-", a)), "- -a;"],
+      [b.unaryExpression("+", b.unaryExpression("+", a)), "+ +a;"],
+      [b.unaryExpression("-", b.updateExpression("--", a, true)), "- --a;"],
+      [b.unaryExpression("+", b.updateExpression("++", a, true)), "+ ++a;"],
+      [b.unaryExpression("-", b.unaryExpression("+", a)), "-+a;"],
+      [b.unaryExpression("-", b.updateExpression("--", a, false)), "-a--;"],
+      [b.unaryExpression("!", b.unaryExpression("!", a)), "!!a;"],
+      [b.unaryExpression("~", b.unaryExpression("~", a)), "~~a;"],
+    ];
+
+    const printer = new Printer();
+    for (const [expression, code] of cases) {
+      const ast = b.program([b.expressionStatement(expression)]);
+      assert.strictEqual(printer.print(ast).code, code);
+      assert.strictEqual(printer.printGenerically(ast).code, code);
+    }
+
+    assert.strictEqual(
+      printer.printGenerically(parse("x = - -y; z = x + + ++y;")).code,
+      ["x = - -y;", "z = x + + ++y;"].join(eol),
+    );
+    assert.strictEqual(
+      printer.printGenerically(parse("x = !!y")).code,
+      "x = !!y;",
+    );
+  });
+
   it("prints flow object type internal slots correctly", function () {
     const code = [
       "type MyObjectType = {",
