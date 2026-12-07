@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.24.5](https://github.com/benjamn/recast/compare/v0.24.4...v0.24.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **patcher:** keep a space between a reprinted node and an adjacent + or - ([#1480](https://github.com/benjamn/recast/issues/1480)) ([3b9d486](https://github.com/benjamn/recast/commit/3b9d48676b1138d2f1ab4173de9296a618c8bc82))
+* **printer:** parenthesize a superclass that is not a left-hand-side expression ([#1485](https://github.com/benjamn/recast/issues/1485)) ([7c03018](https://github.com/benjamn/recast/commit/7c030181219c9bce96bef0411d7fdd5c0bffad09))
+
 ## [0.24.4](https://github.com/benjamn/recast/compare/v0.24.3...v0.24.4) (2026-12-07)
 
 
