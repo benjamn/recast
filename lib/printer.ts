@@ -1016,11 +1016,20 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       // Literal identifying the imported-from module.
       return fromString(nodeStr(n.value, options), options);
 
-    case "UnaryExpression":
+    case "UnaryExpression": {
+      const argument = path.call(print, "argument");
       parts.push(n.operator);
-      if (/[a-z]$/.test(n.operator)) parts.push(" ");
-      parts.push(path.call(print, "argument"));
+      if (
+        /[a-z]$/.test(n.operator) ||
+        // Keep `- -a` and `+ ++a` from becoming `--a` and `+++a`.
+        ((n.operator === "-" || n.operator === "+") &&
+          argument.charAt(argument.firstPos()) === n.operator)
+      ) {
+        parts.push(" ");
+      }
+      parts.push(argument);
       return concat(parts);
+    }
 
     case "UpdateExpression":
       parts.push(path.call(print, "argument"), n.operator);
