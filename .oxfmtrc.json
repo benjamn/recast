@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 80,
+  "trailingComma": "all",
+  "singleQuote": false,
+  "sortPackageJson": false,
+  "overrides": [
+    {
+      "files": ["*.md"],
+      "options": {
+        "printWidth": 60,
+        "embeddedLanguageFormatting": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "*.d.ts",
+    "test/data/",
+    "/example",
+    "/main.js",
+    "/lib/**/*.js",
+    "/parsers/**/*.js",
+    "/test/**/*.js",
+    "CHANGELOG.md"
+  ]
+}

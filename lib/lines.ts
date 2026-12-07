@@ -33,7 +33,10 @@ export class Lines {
   private cachedSourceMap: any = null;
   private cachedTabWidth: number | void = void 0;
 
-  constructor(private infos: LineInfo[], sourceFileName: string | null = null) {
+  constructor(
+    private infos: LineInfo[],
+    sourceFileName: string | null = null,
+  ) {
     invariant(infos.length > 0);
     this.length = infos.length;
     this.name = sourceFileName || null;
@@ -480,7 +483,7 @@ export class Lines {
     const pos = this.firstPos();
 
     if (startPos) {
-      (pos.line = startPos.line), (pos.column = startPos.column);
+      ((pos.line = startPos.line), (pos.column = startPos.column));
     }
 
     if (skipSpaces && !this.skipSpaces(pos, false, true)) {
