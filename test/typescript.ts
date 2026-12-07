@@ -498,14 +498,12 @@ function testReprinting(pattern: any, description: any) {
           !(
             // Skip the following files, because they have problems that are not due
             // to any problems in Recast. TODO Revisit this list periodically.
-            (
-              file.indexOf("/tsx/") >= 0 ||
-              file.endsWith("stitching/errors.ts") ||
-              file.endsWith("decorators/type-arguments-invalid/input.js") ||
-              // Throws an error with a slightly different message than expected:
-              file.endsWith("types/tuple-rest-invalid/input.js") || // @babel/parser can't handle naked arrow function expression statements:
-              file.endsWith("/optional-parameter/input.js")
-            )
+            file.indexOf("/tsx/") >= 0 ||
+            file.endsWith("stitching/errors.ts") ||
+            file.endsWith("decorators/type-arguments-invalid/input.js") ||
+            // Throws an error with a slightly different message than expected:
+            file.endsWith("types/tuple-rest-invalid/input.js") || // @babel/parser can't handle naked arrow function expression statements:
+            file.endsWith("/optional-parameter/input.js")
           ),
       )
       .forEach((file: string) =>

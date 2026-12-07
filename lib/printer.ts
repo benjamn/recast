@@ -746,8 +746,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       const separator = options.flowObjectCommas
         ? ","
         : isTypeAnnotation
-        ? ";"
-        : ",";
+          ? ";"
+          : ",";
       const fields = [];
       let allowBreak = false;
 
@@ -2269,8 +2269,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         n.readonly === true
           ? "readonly "
           : n.readonly
-          ? n.readonly + "readonly "
-          : "";
+            ? n.readonly + "readonly "
+            : "";
       const optional =
         n.optional === true ? "?" : n.optional ? n.optional + "?" : "";
       parts.push(
@@ -2422,8 +2422,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         namedTypes.TSConstructorType.check(parent)
           ? "=> "
           : namedTypes.TSTypePredicate.check(parent)
-          ? ""
-          : ": ";
+            ? ""
+            : ": ";
 
       return concat([separator, path.call(print, "typeAnnotation")]);
     }
@@ -2791,8 +2791,8 @@ function printBracedBody(dangling: Lines, body: Lines, options: any): Lines {
   const inner = dangling.isEmpty()
     ? body
     : body.isEmpty()
-    ? dangling
-    : fromString("\n").join([dangling, body]);
+      ? dangling
+      : fromString("\n").join([dangling, body]);
 
   return concat(["{\n", inner.indent(options.tabWidth), "\n}"]);
 }

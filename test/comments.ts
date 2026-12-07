@@ -995,14 +995,14 @@ function runTestsForParser(parserId: any) {
       const code = "// before\nconst value = [/* inside */]; // after";
       const ast = recast.parse(code, { parser });
       ast.program.body[0].declarations[0].init.elements.push(b.literal(1));
-      [recast.print(ast).code, recast.prettyPrint(ast).code].forEach(function (
-        printed,
-      ) {
-        recast.parse(printed, { parser });
-        ["before", "inside", "after"].forEach(function (comment) {
-          assert.strictEqual(printed.split(comment).length - 1, 1);
-        });
-      });
+      [recast.print(ast).code, recast.prettyPrint(ast).code].forEach(
+        function (printed) {
+          recast.parse(printed, { parser });
+          ["before", "inside", "after"].forEach(function (comment) {
+            assert.strictEqual(printed.split(comment).length - 1, 1);
+          });
+        },
+      );
     },
   );
 
