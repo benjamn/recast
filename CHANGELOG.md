@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.24.4](https://github.com/benjamn/recast/compare/v0.24.3...v0.24.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* preserve newlines after interpreter directives ([#1470](https://github.com/benjamn/recast/issues/1470)) ([ea122b1](https://github.com/benjamn/recast/commit/ea122b16c3bbdb10f99342b533c72c3e8f2e3ac5))
+* **printer:** keep a space between nested + and - unary operators ([#1479](https://github.com/benjamn/recast/issues/1479)) ([d59ae07](https://github.com/benjamn/recast/commit/d59ae0781de5b9e48d4d06537da6468302ef6c9a))
+* trim template literal quasis in default exports ([#1469](https://github.com/benjamn/recast/issues/1469)) ([502553e](https://github.com/benjamn/recast/commit/502553e97a32b2a7986692311b3d90de7e38104f))
+
+
+### Performance Improvements
+
+* **patcher:** speed up findChildReprints ([#1468](https://github.com/benjamn/recast/issues/1468)) ([c593816](https://github.com/benjamn/recast/commit/c59381666d4869ca2a81731a43368fa314c35c6d))
+
 ## [0.24.3](https://github.com/benjamn/recast/compare/v0.24.2...v0.24.3) (2026-11-09)
 
 
