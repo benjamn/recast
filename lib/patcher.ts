@@ -246,8 +246,9 @@ export function getReprinter(path: any) {
 }
 
 // If the last character before oldLoc and the first character of newLines
-// are both identifier characters, they must be separated by a space,
-// otherwise they will most likely get fused together into a single token.
+// are both identifier characters, or both `+` or both `-`, they must be
+// separated by a space, otherwise they will most likely get fused together
+// into a single token (e.g. `- -a` becoming `--a`).
 function needsLeadingSpace(oldLines: any, oldLoc: any, newLines: any) {
   const posBeforeOldLoc = copyPos(oldLoc.start);
 
@@ -260,9 +261,11 @@ function needsLeadingSpace(oldLines: any, oldLoc: any, newLines: any) {
 
   return (
     charBeforeOldLoc &&
-    riskyAdjoiningCharExp.test(charBeforeOldLoc) &&
     newFirstChar &&
-    riskyAdjoiningCharExp.test(newFirstChar)
+    ((riskyAdjoiningCharExp.test(charBeforeOldLoc) &&
+      riskyAdjoiningCharExp.test(newFirstChar)) ||
+      ((charBeforeOldLoc === "+" || charBeforeOldLoc === "-") &&
+        newFirstChar === charBeforeOldLoc))
   );
 }
 

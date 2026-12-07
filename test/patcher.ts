@@ -147,6 +147,51 @@ describe("patcher", function () {
     );
   });
 
+  it("should not fuse a reprinted node with an adjacent + or -", function () {
+    const cases: [string, (expr: any) => void, string][] = [
+      [
+        "x = -y;",
+        (expr) =>
+          (expr.right.argument = b.unaryExpression("-", b.identifier("z"))),
+        "x = - -z;", // Instead of --z, a decrement.
+      ],
+      [
+        "x = +y;",
+        (expr) =>
+          (expr.right.argument = b.updateExpression(
+            "++",
+            b.identifier("z"),
+            true,
+          )),
+        "x = + ++z;", // Instead of +++z, a syntax error.
+      ],
+      [
+        "x = a-y;",
+        (expr) =>
+          (expr.right.right = b.unaryExpression("-", b.identifier("z"))),
+        "x = a- -z;",
+      ],
+      [
+        "x = -y;",
+        (expr) =>
+          (expr.right.argument = b.unaryExpression("+", b.identifier("z"))),
+        "x = -+z;",
+      ],
+      [
+        "x = !y;",
+        (expr) =>
+          (expr.right.argument = b.unaryExpression("!", b.identifier("z"))),
+        "x = !!z;",
+      ],
+    ];
+
+    for (const [code, change, expected] of cases) {
+      const ast = parse(code);
+      change(ast.program.body[0].expression);
+      assert.strictEqual(recast.print(ast).code, expected);
+    }
+  });
+
   it("should not add spaces to the beginnings of lines", function () {
     const twoLineCode = [
       "return", // Because of ASI rules, these two lines will
