@@ -388,11 +388,17 @@ FPp.needsParens = function (assumeExpressionContext) {
   // CallExpression (LeftHandSideExpression) position, so a lower-precedence
   // tag expression must be wrapped in parentheses, just like the callee of a
   // call or new expression. Without this, e.g. the AST for `(a || b)`x``
-  // would print as `a || b`x``, which parses as `a || (b`x`)`.
+  // would print as `a || b`x``, which parses as `a || (b`x`)`. The same goes
+  // for the superclass of a class: `class A extends B || C {}` is a
+  // SyntaxError.
   if (
-    parent.type === "TaggedTemplateExpression" &&
-    name === "tag" &&
-    parent.tag === node
+    (parent.type === "TaggedTemplateExpression" &&
+      name === "tag" &&
+      parent.tag === node) ||
+    ((parent.type === "ClassDeclaration" ||
+      parent.type === "ClassExpression") &&
+      name === "superClass" &&
+      parent.superClass === node)
   ) {
     switch (node.type) {
       case "UnaryExpression":

@@ -243,6 +243,19 @@ describe("parens", function () {
     check("function* test () { return (yield a)`x` }");
   });
 
+  it("ClassHeritage", function () {
+    check("class A extends (B || C) {}");
+    check("class A extends (B + C) {}");
+    check("class A extends (b ? C : D) {}");
+    check("class A extends (!B) {}");
+    check("class A extends (B++) {}");
+    check("class A extends (B = C) {}");
+    check("class A extends (() => {}) {}");
+    check("X = class extends (B || C) {}");
+    check("async function f() { class A extends (await B) {} }");
+    check("function* g() { class A extends (yield B) {} }");
+  });
+
   it("ArrowFunctionExpression", () => {
     check("(() => {})()");
     check("test(() => {})");
