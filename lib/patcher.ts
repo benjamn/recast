@@ -214,6 +214,15 @@ export function getReprinter(path: any) {
           oldNode.type === newNode.type && reprint.oldPath.hasParens(),
       }).indentTail(oldNode.loc.indent);
 
+      // A line break directly after throw is a syntax error.
+      if (
+        newLines.length > 1 &&
+        newLines.startsWithComment() &&
+        isUnparenthesizedThrowArgument(reprint.oldPath)
+      ) {
+        newLines = linesModule.concat(["(", newLines, ")"]);
+      }
+
       const nls = needsLeadingSpace(lines, oldNode.loc, newLines);
       const nts = needsTrailingSpace(lines, oldNode.loc, newLines);
 
@@ -243,6 +252,14 @@ export function getReprinter(path: any) {
 
     return patchedLines;
   };
+}
+
+function isUnparenthesizedThrowArgument(path: any) {
+  return (
+    path.getName() === "argument" &&
+    path.getParentNode()?.type === "ThrowStatement" &&
+    !path.hasParens()
+  );
 }
 
 // If the last character before oldLoc and the first character of newLines
@@ -543,6 +560,22 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
     hasOverlappingChildren(oldNode)
   ) {
     return false;
+  }
+
+  // Patch a changed throw argument as a unit. A leading comment on its
+  // leftmost child may require parentheses around the whole expression,
+  // not just that child (e.g. a destructuring assignment target).
+  if (
+    reprints.length > originalReprintCount &&
+    isUnparenthesizedThrowArgument(oldPath) &&
+    oldNode.loc
+  ) {
+    for (let i = originalReprintCount; i < reprints.length; ++i) {
+      const loc = reprints[i].oldPath.getValue().loc;
+      if (comparePos(loc.start, oldNode.loc.start) === 0) {
+        return false;
+      }
+    }
   }
 
   // Return statements might end up running into ASI issues due to

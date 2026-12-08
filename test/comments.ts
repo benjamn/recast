@@ -868,6 +868,65 @@ function runTestsForParser(parserId: any) {
     },
   );
 
+  pit("should wrap a throw argument with a leading comment", function () {
+    const ast = recast.parse("throw err;", { parser });
+    ast.program.body[0].argument.comments = [b.line(" report")];
+
+    const expected = ["throw (// report", "err);"].join(eol);
+    assert.strictEqual(recast.print(ast).code, expected);
+    assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    recast.parse(expected, { parser });
+  });
+
+  pit("should wrap a throw argument with a leftmost comment", function () {
+    const ast = recast.parse("throw err  ||  fallback", { parser });
+    ast.program.body[0].argument.left.comments = [b.line(" report")];
+
+    const output = recast.print(ast).code;
+    assert.strictEqual(
+      output,
+      ["throw (// report", "err  ||  fallback)"].join(eol),
+    );
+    recast.parse(output, { parser });
+  });
+
+  pit("should keep a thrown destructuring assignment valid", function () {
+    const ast = recast.parse("throw [err] = errors;", { parser });
+    ast.program.body[0].argument.left.comments = [b.line(" report")];
+
+    const output = recast.print(ast).code;
+    assert.strictEqual(
+      output,
+      ["throw (// report", "[err] = errors);"].join(eol),
+    );
+    recast.parse(output, { parser });
+  });
+
+  pit("should preserve parentheses around a throw argument", function () {
+    const ast = recast.parse("throw (err);", { parser });
+    ast.program.body[0].argument.comments = [b.line(" report")];
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["throw (// report", "err);"].join(eol),
+    );
+  });
+
+  pit(
+    "should keep a statement after a property named throw separate",
+    function () {
+      const ast = recast.parse(["x.throw", "foo()"].join(eol), { parser });
+      ast.program.body[1].expression.callee.comments = [b.line(" report")];
+
+      const output = recast.print(ast).code;
+      assert.strictEqual(output, ["x.throw", "// report", "foo()"].join(eol));
+      assert.strictEqual(
+        recast.parse(output, { parser }).program.body.length,
+        2,
+      );
+    },
+  );
+
   pit(
     "should wrap in parens when the return expression has nested leftmost comment",
     function () {
