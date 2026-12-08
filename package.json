@@ -58,7 +58,7 @@
     "@types/mocha": "10.0.1",
     "@types/node": "22.20.1",
     "@typescript-eslint/parser": "^8.74.0",
-    "eslint": "^8.40.0",
+    "eslint": "^10.16.0",
     "esprima-fb": "15001.1001.0-dev-harmony-fb",
     "flow-parser": "0.195.0",
     "glob": "14.0.6",
