@@ -629,7 +629,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       parts.push(
         path.call(print, "source"),
         maybePrintImportAssertions(path, options, print),
-        ";",
+        options.semi ? ";" : "",
       );
 
       return concat(parts);
@@ -1208,7 +1208,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       if (endsWithBrace(doBody)) parts.push(" while");
       else parts.push("\nwhile");
 
-      parts.push(" (", path.call(print, "test"), ");");
+      parts.push(" (", path.call(print, "test"), options.semi ? ");" : ")");
 
       return concat(parts);
     }
@@ -1530,7 +1530,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
     }
 
@@ -1549,7 +1549,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "ClassAccessorProperty": {
@@ -1577,7 +1577,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
 
       return concat(parts);
     }
