@@ -3263,6 +3263,7 @@ function printExportDeclaration(path: any, options: any, print: any) {
 
   let lines = concat(parts);
   if (
+    options.semi &&
     lastNonSpaceCharacter(lines) !== ";" &&
     !(
       decl.declaration &&
