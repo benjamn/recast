@@ -546,7 +546,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         " from ",
         path.call(print, "source"),
         maybePrintImportAssertions(path, options, print),
-        ";",
+        options.semi ? ";" : "",
       );
 
       return concat(parts);
