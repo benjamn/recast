@@ -249,7 +249,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       // Babel 6
       if (n.directives) {
         path.each(function (childPath: any) {
-          parts.push(print(childPath), ";\n");
+          parts.push(maybeAddSemicolon(print(childPath)), "\n");
         }, "directives");
       }
 
