@@ -1475,7 +1475,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
     case "ClassPropertyDefinition":
       parts.push("static ", path.call(print, "definition"));
-      if (!namedTypes.MethodDefinition.check(n.definition)) parts.push(";");
+      if (options.semi && !namedTypes.MethodDefinition.check(n.definition)) {
+        parts.push(";");
+      }
       return concat(parts);
 
     case "ClassProperty": {
