@@ -3163,4 +3163,22 @@ describe("printer", function () {
       "function f(): number {}",
     );
   });
+
+  it("should disable semicolons when semi option is false", function () {
+    const ast = parse("const value = 1;");
+    const printer = new Printer({ semi: false });
+
+    assert.strictEqual(printer.printGenerically(ast).code, "const value = 1");
+    assert.strictEqual(
+      recast.prettyPrint(ast, { semi: false }).code,
+      "const value = 1",
+    );
+  });
+
+  it("should print semicolons by default", function () {
+    const ast = parse("const value = 1;");
+    const printer = new Printer();
+
+    assert.strictEqual(printer.printGenerically(ast).code, "const value = 1;");
+  });
 });

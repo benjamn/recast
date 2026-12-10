@@ -21,6 +21,8 @@ export interface TrailingCommaOptions {
  * documented in options.js
  */
 export interface Options extends DeprecatedOptions {
+
+  semi?: boolean;
   /**
    * If you want to use a different branch of esprima, or any other module
    * that supports a .parse function, pass that module object to
@@ -189,6 +191,7 @@ interface DeprecatedOptions {
 }
 
 const defaults: Options = {
+  semi: true,
   parser: require("../parsers/esprima"),
   tabWidth: 4,
   useTabs: false,
@@ -225,6 +228,7 @@ export function normalize(opts?: Options): NormalizedOptions {
   }
 
   return {
+    semi: get("semi"),
     tabWidth: +get("tabWidth"),
     useTabs: !!get("useTabs"),
     reuseWhitespace: !!get("reuseWhitespace"),
