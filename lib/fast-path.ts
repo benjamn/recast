@@ -384,14 +384,20 @@ FPp.needsParens = function (assumeExpressionContext) {
     return true;
   }
 
+  const isNewCallee =
+    parent.type === "NewExpression" &&
+    name === "callee" &&
+    parent.callee === node;
+
   // The tag of a tagged template literal occupies a MemberExpression /
   // CallExpression (LeftHandSideExpression) position, so a lower-precedence
   // tag expression must be wrapped in parentheses, just like the callee of a
   // call or new expression. Without this, e.g. the AST for `(a || b)`x``
   // would print as `a || b`x``, which parses as `a || (b`x`)`. The same goes
-  // for the superclass of a class: `class A extends B || C {}` is a
-  // SyntaxError.
+  // for the superclass of a class and the constructor in `new (A || B)(x)`,
+  // which would otherwise parse as `(new A) || B(x)`.
   if (
+    isNewCallee ||
     (parent.type === "TaggedTemplateExpression" &&
       name === "tag" &&
       parent.tag === node) ||
@@ -438,7 +444,6 @@ FPp.needsParens = function (assumeExpressionContext) {
 
         case "CallExpression":
         case "OptionalCallExpression":
-        case "NewExpression":
           return name === "callee" && parent.callee === node;
 
         default:
@@ -572,7 +577,6 @@ FPp.needsParens = function (assumeExpressionContext) {
         // Optional-chaining parents, e.g. `(await x)?.y` like `(await x).y`.
         case "CallExpression":
         case "OptionalCallExpression":
-        case "NewExpression":
           return name === "callee" && parent.callee === node;
 
         case "ConditionalExpression":
@@ -646,11 +650,7 @@ FPp.needsParens = function (assumeExpressionContext) {
       }
   }
 
-  if (
-    parent.type === "NewExpression" &&
-    name === "callee" &&
-    parent.callee === node
-  ) {
+  if (isNewCallee) {
     return containsCallExpression(node);
   }
 
