@@ -156,6 +156,12 @@ describe("parens", function () {
   });
 
   it("NewExpression", function () {
+    check("new (A || B)(x)");
+    check("new (a + b)()");
+    check("new (!a)()");
+    check("new (() => {})()");
+    check("new (factory())()");
+    check("new (factory().ns.Ctor)(x)");
     check("new (a.b())");
     check("new (a.b())(c)");
     check("new a.b(c)");
