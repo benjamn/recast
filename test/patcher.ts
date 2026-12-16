@@ -501,3 +501,277 @@ describe("cast-parentheses", function () {
     },
   );
 });
+
+describe("cast-contexts", function () {
+  ["esprima", "acorn", "babel", "babel-ts", "flow", "typescript"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+      const source = "function source() { return /* note */ (value); }";
+
+      function extract() {
+        const ast = recast.parse(source, { parser });
+        return { ast, value: ast.program.body[0].body.body[0].argument };
+      }
+
+      [
+        [
+          "anonymous function",
+          "const f = function /* note */ (x) { return x; };",
+        ],
+        ["catch", "try { throw 1; } catch /* note */ (e) { e; }"],
+        ["arrow function", "const f = /* note */ (x) => x;"],
+        ["method", "const obj = { f /* note */ (x) { return x; } };"],
+      ].forEach(function ([name, code]) {
+        it(parserName + " keeps " + name + " bindings valid", function () {
+          const output = recast.prettyPrint(
+            recast.parse(code, { parser }),
+          ).code;
+          recast.parse(output, { parser });
+          if (name === "anonymous function" || name === "arrow function") {
+            assert.strictEqual(new Function(output + "; return f(7);")(), 7);
+          } else if (name === "method") {
+            assert.strictEqual(
+              new Function(output + "; return obj.f(7);")(),
+              7,
+            );
+          }
+        });
+      });
+
+      const roots = [
+        {
+          name: "statement",
+          build: (value: any) => b.expressionStatement(value),
+        },
+        {
+          name: "program",
+          build: (value: any) => b.program([b.expressionStatement(value)]),
+        },
+        {
+          name: "file",
+          build: (value: any) =>
+            b.file(b.program([b.expressionStatement(value)])),
+        },
+      ];
+      roots.forEach(function (root) {
+        ["print", "prettyPrint"].forEach(function (method) {
+          it(
+            parserName +
+              " prints a located child under an unlocated " +
+              root.name +
+              " with " +
+              method,
+            function () {
+              const value = extract().value;
+              const output = (
+                method === "print" ? recast.print : recast.prettyPrint
+              )(root.build(value)).code;
+              assert.match(output, /note/);
+              const parsed = recast.parse(output, { parser });
+              assert.strictEqual(
+                parsed.program.body[0].expression.name,
+                "value",
+              );
+            },
+          );
+        });
+      });
+
+      const bindings = [
+        {
+          name: "variable",
+          build: (value: any) =>
+            b.variableDeclaration("const", [
+              b.variableDeclarator(value, b.literal(1)),
+            ]),
+        },
+        {
+          name: "destructuring",
+          build: (value: any) =>
+            b.variableDeclaration("const", [
+              b.variableDeclarator(
+                b.objectPattern([
+                  b.property("init", b.identifier("key"), value),
+                ]),
+                b.identifier("object"),
+              ),
+            ]),
+        },
+        {
+          name: "import",
+          build: (value: any) =>
+            b.importDeclaration(
+              [b.importSpecifier(b.identifier("original"), value)],
+              b.literal("module"),
+            ),
+        },
+        {
+          name: "label",
+          build: (value: any) =>
+            b.labeledStatement(value, b.blockStatement([])),
+        },
+      ];
+      bindings.forEach(function (binding) {
+        it(
+          parserName + " keeps transplanted " + binding.name + " names valid",
+          function () {
+            const { ast, value } = extract();
+            ast.program.body = [binding.build(value)];
+            const output = recast.prettyPrint(ast).code;
+            recast.parse(output, { parser });
+            assert.match(output, /note/);
+            assert.doesNotMatch(output, /\(value\)/);
+          },
+        );
+      });
+
+      it(
+        parserName + " preserves a default-value expression cast",
+        function () {
+          const ast = recast.parse(
+            "function source() { return /** @type {number} */ (value); }",
+            { parser },
+          );
+          const value = ast.program.body[0].body.body[0].argument;
+          ast.program.body = [
+            b.functionDeclaration(
+              b.identifier("f"),
+              [b.assignmentPattern(b.identifier("x"), value)],
+              b.blockStatement([b.returnStatement(b.identifier("x"))]),
+            ),
+          ];
+          const output = recast.prettyPrint(ast).code;
+          assert.match(output, /@type \{number\} \*\/\s*\(value\)/);
+          assert.strictEqual(
+            new Function("value", output + "; return f();")(7),
+            7,
+          );
+          recast.parse(output, { parser });
+        },
+      );
+
+      it(
+        parserName + " preserves a computed pattern-key expression cast",
+        function () {
+          const ast = recast.parse(
+            "function source() { return /** @type {number} */ (value); }",
+            { parser },
+          );
+          const value = ast.program.body[0].body.body[0].argument;
+          const property = b.property("init", value, b.identifier("x"));
+          property.computed = true;
+          ast.program.body = [
+            b.variableDeclaration("const", [
+              b.variableDeclarator(
+                b.objectPattern([property]),
+                b.objectExpression([
+                  b.property("init", b.literal(7), b.literal(1)),
+                ]),
+              ),
+            ]),
+          ];
+          const output = recast.prettyPrint(ast).code;
+          assert.match(output, /@type \{number\} \*\/\s*\(value\)/);
+          assert.strictEqual(
+            new Function("value", output + "; return x;")(7),
+            1,
+          );
+          recast.parse(output, { parser });
+        },
+      );
+    },
+  );
+});
+
+describe("cast-type-contexts", function () {
+  ["babel-ts", "typescript"].forEach(function (parserName) {
+    const parser = require("../parsers/" + parserName);
+    [
+      {
+        name: "type query",
+        build: (value: any) =>
+          b.tsTypeAliasDeclaration(b.identifier("T"), b.tsTypeQuery(value)),
+      },
+      {
+        name: "type reference",
+        build: (value: any) =>
+          b.tsTypeAliasDeclaration(b.identifier("T"), b.tsTypeReference(value)),
+      },
+      {
+        name: "interface base",
+        build: (value: any) => {
+          const node = b.tsInterfaceDeclaration(
+            b.identifier("I"),
+            b.tsInterfaceBody([]),
+          );
+          node.extends = [b.tsExpressionWithTypeArguments(value)];
+          return node;
+        },
+      },
+    ].forEach(function (context) {
+      it(
+        parserName + " keeps transplanted " + context.name + " names valid",
+        function () {
+          const ast = recast.parse(
+            "function f() { return /* note */ (value); }",
+            { parser },
+          );
+          const value = ast.program.body[0].body.body[0].argument;
+          ast.program.body = [context.build(value)];
+          const output = recast.prettyPrint(ast).code;
+          recast.parse(output, { parser });
+          assert.match(output, /note/);
+          assert.doesNotMatch(output, /\(value\)/);
+        },
+      );
+    });
+    it(
+      parserName + " preserves the expression within a type assertion",
+      function () {
+        const ast = recast.parse(
+          "function f() { return /** @type {number} */ (value); }",
+          { parser },
+        );
+        const value = ast.program.body[0].body.body[0].argument;
+        ast.program.body = [
+          b.expressionStatement(b.tsAsExpression(value, b.tsNumberKeyword())),
+        ];
+        const output = recast.prettyPrint(ast).code;
+        recast.parse(output, { parser });
+        assert.match(output, /@type \{number\} \*\/\s*\(value\)/);
+      },
+    );
+  });
+  ["babel", "flow"].forEach(function (parserName) {
+    const parser = require("../parsers/" + parserName);
+    [
+      {
+        name: "generic type",
+        build: (value: any) => b.genericTypeAnnotation(value, null),
+      },
+      {
+        name: "typeof type",
+        build: (value: any) =>
+          b.typeofTypeAnnotation(b.genericTypeAnnotation(value, null)),
+      },
+    ].forEach(function (context) {
+      it(
+        parserName + " keeps transplanted " + context.name + " names valid",
+        function () {
+          const ast = recast.parse(
+            "function f() { return /* note */ (value); }",
+            { parser },
+          );
+          const value = ast.program.body[0].body.body[0].argument;
+          ast.program.body = [
+            b.typeAlias(b.identifier("T"), null, context.build(value)),
+          ];
+          const output = recast.prettyPrint(ast).code;
+          recast.parse(output, { parser });
+          assert.match(output, /note/);
+          assert.doesNotMatch(output, /\(value\)/);
+        },
+      );
+    });
+  });
+});

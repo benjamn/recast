@@ -333,6 +333,67 @@ function printTrailingComment(commentPath: any, print: any) {
   return concat(parts);
 }
 
+function isExpressionPosition(path: any) {
+  const value = path.getValue();
+  if (!n.Expression.check(value)) {
+    return false;
+  }
+  if (!n.Identifier.check(value)) {
+    return true;
+  }
+
+  // Identifiers also represent bindings and names, where parentheses may be
+  // parameter delimiters rather than expression grouping.
+  const parent = path.getParentNode();
+  if (!parent) {
+    return true;
+  }
+  const name = path.getName();
+  if (
+    [
+      "id",
+      "param",
+      "label",
+      "local",
+      "imported",
+      "exported",
+      "name",
+      "typeName",
+      "meta",
+    ].indexOf(name) >= 0
+  ) {
+    return false;
+  }
+  if (
+    typeof name === "number" &&
+    ["params", "parameters"].some(
+      (field) =>
+        Array.isArray(parent[field]) && parent[field].indexOf(value) >= 0,
+    )
+  ) {
+    return false;
+  }
+  if (n.FlowType.check(parent) || n.TSType.check(parent)) {
+    return false;
+  }
+  if (n.Pattern.check(parent) && !n.Expression.check(parent)) {
+    return n.AssignmentPattern.check(parent) && name === "right";
+  }
+  if ((name === "key" || name === "property") && !parent.computed) {
+    return false;
+  }
+  if (name === "value" && n.ObjectPattern.check(path.getParentNode(1))) {
+    return false;
+  }
+  if (parent.type === "TSParameterProperty" && name === "parameter") {
+    return false;
+  }
+  return (
+    parent.type !== "TSQualifiedName" &&
+    parent.type !== "QualifiedTypeIdentifier"
+  );
+}
+
 export function printComments(path: any, print: any) {
   const value = path.getValue();
   const innerLines = print(path);
@@ -347,7 +408,13 @@ export function printComments(path: any, print: any) {
   const trailingParts = [innerLines];
   let commentBeforeParens: any;
 
-  if (n.Expression.check(value) && path.hasParens() && !path.needsParens()) {
+  const root = path.getRootValue();
+  if (
+    n.SourceLocation.check(root && root.loc) &&
+    isExpressionPosition(path) &&
+    path.hasParens() &&
+    !path.needsParens()
+  ) {
     const prevToken = path.getPrevToken();
     const nextToken = path.getNextToken();
     if (prevToken && nextToken && nextToken.value === ")") {
