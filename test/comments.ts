@@ -1040,7 +1040,7 @@ function runTestsForParser(parserId: any) {
       const args = ast.program.body[0].expression.arguments;
 
       args.unshift(args[1]);
-      const expected = "testFunc(b, /** @type {string} */ a, b);";
+      const expected = "testFunc(b, /** @type {string} */ (a), b);";
 
       assert.strictEqual(recast.print(ast).code, expected);
     },

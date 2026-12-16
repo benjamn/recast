@@ -345,6 +345,23 @@ export function printComments(path: any, print: any) {
 
   const leadingParts: any[] = [];
   const trailingParts = [innerLines];
+  let commentBeforeParens: any;
+
+  if (n.Expression.check(value) && path.hasParens() && !path.needsParens()) {
+    const prevToken = path.getPrevToken();
+    const nextToken = path.getNextToken();
+    if (prevToken && nextToken && nextToken.value === ")") {
+      comments.forEach(function (comment: any) {
+        if (
+          comment.leading &&
+          comment.loc &&
+          comparePos(comment.loc.end, prevToken.loc.start) <= 0
+        ) {
+          commentBeforeParens = comment;
+        }
+      });
+    }
+  }
 
   path.each(function (commentPath: any) {
     const comment = commentPath.getValue();
@@ -361,6 +378,12 @@ export function printComments(path: any, print: any) {
         ))
     ) {
       leadingParts.push(printLeadingComment(commentPath, print));
+      if (comment === commentBeforeParens) {
+        // A leading comment can annotate the original parenthesized expression.
+        // Keep that boundary even when the expression no longer needs parens.
+        leadingParts.push("(");
+        trailingParts[0] = concat([innerLines, ")"]);
+      }
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));
     }

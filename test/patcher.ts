@@ -395,3 +395,109 @@ describe("sibling children with shared source ranges", function () {
     },
   );
 });
+
+describe("cast-parentheses", function () {
+  ["esprima", "acorn", "babel", "babel-ts", "flow", "typescript"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+      const source =
+        "function narrow(value, other) {\n" +
+        "  return /** @type {number} */ (value);\n" +
+        "}";
+
+      function rename(code: string) {
+        const ast = recast.parse(code, { parser });
+        ast.program.body[0].body.body[0].argument.name = "other";
+        return recast.print(ast).code;
+      }
+
+      function checkResult(output: string) {
+        assert.strictEqual(
+          new Function(output + "; return narrow(1, 7);")(),
+          7,
+        );
+      }
+
+      it(
+        parserName + " preserves a cast when renaming its argument",
+        function () {
+          const output = rename(source);
+          assert.match(output, /@type \{number\} \*\/\s*\(other\)/);
+          checkResult(output);
+        },
+      );
+
+      it(
+        parserName + " preserves a cast when printing generically",
+        function () {
+          const output = recast.prettyPrint(
+            recast.parse(source, { parser }),
+          ).code;
+          assert.match(output, /@type \{number\} \*\/\s*\(value\)/);
+          assert.strictEqual(
+            new Function(output + "; return narrow(7, 1);")(),
+            7,
+          );
+        },
+      );
+
+      it(parserName + " preserves a cast around a changed object", function () {
+        const ast = recast.parse(
+          "function narrow(value, other) {\n" +
+            "  return /** @type {Object} */ ({ enabled: isDef(value) });\n" +
+            "}",
+          { parser },
+        );
+        ast.program.body[0].body.body[0].argument.properties[0].value =
+          b.identifier("other");
+        const output = recast.print(ast).code;
+        assert.match(output, /@type \{Object\} \*\/\s*\(\{/);
+        assert.strictEqual(
+          new Function(output + "; return narrow(1, 7).enabled;")(),
+          7,
+        );
+      });
+
+      it(parserName + " keeps comments on their side of a cast", function () {
+        const output = rename(
+          source.replace("(value)", "(/* inside */ value)"),
+        );
+        assert.match(
+          output,
+          /@type \{number\} \*\/\s*\(\/\* inside \*\/\s*other\)/,
+        );
+        checkResult(output);
+      });
+
+      it(
+        parserName + " does not turn an inner comment into a cast",
+        function () {
+          const output = rename(
+            source.replace(
+              "/** @type {number} */ (value)",
+              "(/** @type {number} */ value)",
+            ),
+          );
+          assert.doesNotMatch(output, /@type \{number\} \*\/\s*\(/);
+          checkResult(output);
+        },
+      );
+
+      it(
+        parserName + " protects a newly commented return from ASI",
+        function () {
+          const ast = recast.parse(
+            "function narrow(value, other) { return other; }",
+            { parser },
+          );
+          ast.program.body[0].body.body[0].argument.comments = [
+            b.commentLine(" value", true, false),
+          ];
+          const output = recast.print(ast).code;
+          checkResult(output);
+          assert.match(output, /return \(/);
+        },
+      );
+    },
+  );
+});
