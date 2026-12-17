@@ -345,6 +345,9 @@ function isExpressionPosition(path: any) {
     return true;
   }
   const name = path.getName();
+  if (name === "value" && n.ImportAttribute.check(parent)) {
+    return false;
+  }
   if (
     name === "source" &&
     (n.ImportDeclaration.check(parent) ||

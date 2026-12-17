@@ -852,6 +852,33 @@ describe("cast-literal-contexts", function () {
           },
         );
       });
+      ["babel", "babel-ts"].forEach(function (targetParserName) {
+        it(
+          parserName +
+            " " +
+            method +
+            " keeps " +
+            targetParserName +
+            " import attribute values valid",
+          function () {
+            const { ast, value } = extract('"json"');
+            const targetParser = require("../parsers/" + targetParserName);
+            const target = recast.parse(
+              'import item from "x" assert { type: "json" };',
+              { parser: targetParser },
+            );
+            target.program.body[0].assertions[0].value = value;
+            ast.program.body = target.program.body;
+            const output = print(ast);
+            assert.match(output, /note/);
+            const parsed = recast.parse(output, { parser: targetParser });
+            assert.strictEqual(
+              parsed.program.body[0].assertions[0].value.value,
+              "json",
+            );
+          },
+        );
+      });
       if (parserName !== "esprima") {
         it(
           parserName +
