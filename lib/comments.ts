@@ -333,6 +333,74 @@ function printTrailingComment(commentPath: any, print: any) {
   return concat(parts);
 }
 
+function isExpressionPosition(path: any) {
+  const value = path.getValue();
+  if (!n.Expression.check(value)) {
+    return false;
+  }
+  // Expression nodes can also occur in name-only roles: identifiers may be
+  // bindings, and literals may be property keys or static module sources.
+  const parent = path.getParentNode();
+  if (!parent) {
+    return true;
+  }
+  const name = path.getName();
+  if (name === "value" && n.ImportAttribute.check(parent)) {
+    return false;
+  }
+  if (
+    name === "source" &&
+    (n.ImportDeclaration.check(parent) ||
+      n.ExportNamedDeclaration.check(parent) ||
+      n.ExportAllDeclaration.check(parent))
+  ) {
+    return false;
+  }
+  if (
+    [
+      "id",
+      "param",
+      "label",
+      "local",
+      "imported",
+      "exported",
+      "name",
+      "typeName",
+      "meta",
+    ].indexOf(name) >= 0
+  ) {
+    return false;
+  }
+  if (
+    typeof name === "number" &&
+    ["params", "parameters"].some(
+      (field) =>
+        Array.isArray(parent[field]) && parent[field].indexOf(value) >= 0,
+    )
+  ) {
+    return false;
+  }
+  if (n.FlowType.check(parent) || n.TSType.check(parent)) {
+    return false;
+  }
+  if (n.Pattern.check(parent) && !n.Expression.check(parent)) {
+    return n.AssignmentPattern.check(parent) && name === "right";
+  }
+  if ((name === "key" || name === "property") && !parent.computed) {
+    return false;
+  }
+  if (name === "value" && n.ObjectPattern.check(path.getParentNode(1))) {
+    return false;
+  }
+  if (parent.type === "TSParameterProperty" && name === "parameter") {
+    return false;
+  }
+  return (
+    parent.type !== "TSQualifiedName" &&
+    parent.type !== "QualifiedTypeIdentifier"
+  );
+}
+
 export function printComments(path: any, print: any) {
   const value = path.getValue();
   const innerLines = print(path);
@@ -345,6 +413,29 @@ export function printComments(path: any, print: any) {
 
   const leadingParts: any[] = [];
   const trailingParts = [innerLines];
+  let commentBeforeParens: any;
+
+  const root = path.getRootValue();
+  if (
+    n.SourceLocation.check(root && root.loc) &&
+    isExpressionPosition(path) &&
+    path.hasParens() &&
+    !path.needsParens()
+  ) {
+    const prevToken = path.getPrevToken();
+    const nextToken = path.getNextToken();
+    if (prevToken && nextToken && nextToken.value === ")") {
+      comments.forEach(function (comment: any) {
+        if (
+          comment.leading &&
+          comment.loc &&
+          comparePos(comment.loc.end, prevToken.loc.start) <= 0
+        ) {
+          commentBeforeParens = comment;
+        }
+      });
+    }
+  }
 
   path.each(function (commentPath: any) {
     const comment = commentPath.getValue();
@@ -361,6 +452,12 @@ export function printComments(path: any, print: any) {
         ))
     ) {
       leadingParts.push(printLeadingComment(commentPath, print));
+      if (comment === commentBeforeParens) {
+        // A leading comment can annotate the original parenthesized expression.
+        // Keep that boundary even when the expression no longer needs parens.
+        leadingParts.push("(");
+        trailingParts[0] = concat([innerLines, ")"]);
+      }
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));
     }
