@@ -775,3 +775,142 @@ describe("cast-type-contexts", function () {
     });
   });
 });
+
+describe("cast-literal-contexts", function () {
+  ["esprima", "acorn"].forEach(function (parserName) {
+    const parser = require("../parsers/" + parserName);
+    function extract(value: string) {
+      const ast = recast.parse(
+        "function source() { return /* note */ (" + value + "); }",
+        { parser },
+      );
+      return { ast, value: ast.program.body[0].body.body[0].argument };
+    }
+    ["print", "prettyPrint"].forEach(function (method) {
+      function print(ast: any) {
+        return (method === "print" ? recast.print : recast.prettyPrint)(ast)
+          .code;
+      }
+      ['"key"', "7"].forEach(function (source) {
+        [false, true].forEach(function (computed) {
+          it(
+            parserName +
+              " " +
+              method +
+              " handles " +
+              (computed ? "computed" : "noncomputed") +
+              " literal property " +
+              source,
+            function () {
+              const { ast, value } = extract(source);
+              const property = b.property("init", value, b.literal(1));
+              property.computed = computed;
+              ast.program.body = [
+                b.variableDeclaration("const", [
+                  b.variableDeclarator(
+                    b.identifier("result"),
+                    b.objectExpression([property]),
+                  ),
+                ]),
+              ];
+              const output = print(ast);
+              assert.match(output, /note/);
+              const parsed = recast.parse(output, { parser });
+              assert.strictEqual(
+                parsed.program.body[0].declarations[0].init.properties[0]
+                  .computed,
+                computed,
+              );
+              assert.deepStrictEqual(
+                new Function(output + "; return result;")(),
+                { [JSON.parse(source)]: 1 },
+              );
+            },
+          );
+        });
+        it(
+          parserName +
+            " " +
+            method +
+            " preserves literal expression grouping " +
+            source,
+          function () {
+            const { ast, value } = extract(source);
+            ast.program.body = [
+              b.variableDeclaration("const", [
+                b.variableDeclarator(b.identifier("result"), value),
+              ]),
+            ];
+            const output = print(ast);
+            assert.match(output, /note/);
+            assert.match(output, /\(\s*(?:"key"|'key'|7)\s*\)/);
+            recast.parse(output, { parser });
+            assert.strictEqual(
+              new Function(output + "; return result;")(),
+              JSON.parse(source),
+            );
+          },
+        );
+      });
+      if (parserName !== "esprima") {
+        it(
+          parserName +
+            " " +
+            method +
+            " preserves a dynamic import expression argument",
+          function () {
+            const { ast, value } = extract('"key"');
+            const expression = recast.parse('import("placeholder");', {
+              parser,
+            }).program.body[0].expression;
+            if (expression.type === "ImportExpression") {
+              expression.source = value;
+            } else {
+              expression.arguments[0] = value;
+            }
+            ast.program.body = [b.expressionStatement(expression)];
+            const output = print(ast);
+            assert.match(output, /note/);
+            assert.match(output, /\(\s*(?:"key"|'key')\s*\)/);
+            recast.parse(output, { parser });
+          },
+        );
+      }
+      [
+        {
+          name: "import",
+          build: (value: any) =>
+            b.importDeclaration(
+              [b.importDefaultSpecifier(b.identifier("value"))],
+              value,
+            ),
+        },
+        {
+          name: "named export",
+          build: (value: any) => b.exportNamedDeclaration(null, [], value),
+        },
+        {
+          name: "star export",
+          build: (value: any) => b.exportAllDeclaration(value),
+        },
+      ].forEach(function (context) {
+        it(
+          parserName +
+            " " +
+            method +
+            " keeps a static " +
+            context.name +
+            " source valid",
+          function () {
+            const { ast, value } = extract('"key"');
+            ast.program.body = [context.build(value)];
+            const output = print(ast);
+            assert.match(output, /note/);
+            const parsed = recast.parse(output, { parser });
+            assert.strictEqual(parsed.program.body[0].source.value, "key");
+          },
+        );
+      });
+    });
+  });
+});

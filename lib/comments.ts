@@ -338,17 +338,21 @@ function isExpressionPosition(path: any) {
   if (!n.Expression.check(value)) {
     return false;
   }
-  if (!n.Identifier.check(value)) {
-    return true;
-  }
-
-  // Identifiers also represent bindings and names, where parentheses may be
-  // parameter delimiters rather than expression grouping.
+  // Expression nodes can also occur in name-only roles: identifiers may be
+  // bindings, and literals may be property keys or static module sources.
   const parent = path.getParentNode();
   if (!parent) {
     return true;
   }
   const name = path.getName();
+  if (
+    name === "source" &&
+    (n.ImportDeclaration.check(parent) ||
+      n.ExportNamedDeclaration.check(parent) ||
+      n.ExportAllDeclaration.check(parent))
+  ) {
+    return false;
+  }
   if (
     [
       "id",
