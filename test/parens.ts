@@ -218,6 +218,30 @@ describe("parens", function () {
     check("async () => [...(await obj)]");
     check("async () => (await a) ? b : c");
     check("async () => (await a).b");
+    check("async () => await (a || b)");
+    check("async () => await (a + b)");
+    check("async () => await (a ? b : c)");
+    check("async () => await (a = b)");
+    check("async () => await (() => a)");
+    check("async () => await -a");
+    check("async () => await await a");
+    check("async () => await (a, b)");
+  });
+
+  it("AwaitExpression argument", function () {
+    const aw = (arg: any) =>
+      printer.printGenerically(b.awaitExpression(arg)).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+
+    assert.strictEqual(aw(b.logicalExpression("||", x, y)), "await (x || y)");
+    assert.strictEqual(aw(b.binaryExpression("+", x, y)), "await (x + y)");
+    assert.strictEqual(
+      aw(b.conditionalExpression(x, y, x)),
+      "await (x ? y : x)",
+    );
+    assert.strictEqual(aw(b.assignmentExpression("=", x, y)), "await (x = y)");
+    assert.strictEqual(aw(b.yieldExpression(x)), "await (yield x)");
+    assert.strictEqual(aw(b.unaryExpression("-", x)), "await -x");
   });
 
   it("YieldExpression", function () {
