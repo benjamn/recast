@@ -414,6 +414,26 @@ FPp.needsParens = function (assumeExpressionContext) {
     }
   }
 
+  // The operand of `await` is a UnaryExpression, so anything that binds more
+  // loosely than a unary operator must be wrapped in parentheses. Without
+  // them `await (a || b)` would print as `await a || b`, which parses as
+  // `(await a) || b`, and `await (() => x)` would print as a SyntaxError.
+  if (
+    parent.type === "AwaitExpression" &&
+    name === "argument" &&
+    parent.argument === node
+  ) {
+    switch (node.type) {
+      case "BinaryExpression":
+      case "LogicalExpression":
+      case "ConditionalExpression":
+      case "AssignmentExpression":
+      case "ArrowFunctionExpression":
+      case "YieldExpression":
+        return true;
+    }
+  }
+
   switch (node.type) {
     case "UnaryExpression":
     case "SpreadElement":
