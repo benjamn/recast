@@ -49,6 +49,14 @@
     "tiny-invariant": "^1.3.3",
     "tslib": "^2.0.1"
   },
+  "peerDependencies": {
+    "acorn": ">=6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "acorn": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@babel/core": "7.29.17",
     "@babel/parser": "7.20.5",
@@ -58,6 +66,7 @@
     "@types/mocha": "10.0.1",
     "@types/node": "22.20.1",
     "@typescript-eslint/parser": "^8.74.0",
+    "acorn": "8.19.0",
     "eslint": "^8.40.0",
     "esprima-fb": "15001.1001.0-dev-harmony-fb",
     "flow-parser": "0.195.0",
