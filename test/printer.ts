@@ -193,6 +193,24 @@ describe("printer", function () {
     done();
   });
 
+  it("keeps an empty block on the if header line", function () {
+    const test = b.identifier("isValid");
+    const call = b.expressionStatement(
+      b.callExpression(b.identifier("run"), []),
+    );
+    const printer = new Printer({ tabWidth: 2 });
+    assert.strictEqual(
+      printer.print(
+        b.ifStatement(test, b.blockStatement([]), b.blockStatement([call])),
+      ).code,
+      ["if (isValid) {} else {", "  run();", "}"].join(eol),
+    );
+    assert.strictEqual(
+      printer.print(b.ifStatement(test, call, b.blockStatement([]))).code,
+      ["if (isValid)", "  run();", "else {}"].join(eol),
+    );
+  });
+
   it("preserves the outer else with dangling if consequents", function () {
     const dangling = b.ifStatement(
       b.identifier("b"),
