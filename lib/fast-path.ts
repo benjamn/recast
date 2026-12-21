@@ -440,6 +440,77 @@ FPp.needsParens = function (assumeExpressionContext) {
     }
   }
 
+  // The operand of `as` / `satisfies` is a RelationalExpression, so anything
+  // that binds more loosely than a relational operator must be wrapped in
+  // parentheses. Without them `(a || b) as T` would print as `a || b as T`,
+  // which parses as `a || (b as T)`.
+  if (
+    (parent.type === "TSAsExpression" ||
+      parent.type === "TSSatisfiesExpression") &&
+    name === "expression" &&
+    parent.expression === node
+  ) {
+    switch (node.type) {
+      case "LogicalExpression":
+      case "ConditionalExpression":
+      case "AssignmentExpression":
+      case "YieldExpression":
+      case "ArrowFunctionExpression":
+        return true;
+
+      case "BinaryExpression":
+        return PRECEDENCE[node.operator] < PRECEDENCE["<"];
+    }
+  }
+
+  // The operand of a non-null assertion `x!` is a postfix operator applied to
+  // a LeftHandSideExpression, so every operator expression needs parentheses,
+  // just like the object of a member expression. Without them `(a || b)!`
+  // would print as `a || b!` and `(-a)!` as `-a!`, which parses as `-(a!)`.
+  if (
+    parent.type === "TSNonNullExpression" &&
+    name === "expression" &&
+    parent.expression === node
+  ) {
+    switch (node.type) {
+      case "UnaryExpression":
+      case "UpdateExpression":
+      case "AwaitExpression":
+      case "BinaryExpression":
+      case "LogicalExpression":
+      case "ConditionalExpression":
+      case "AssignmentExpression":
+      case "YieldExpression":
+      case "ArrowFunctionExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
+      case "TSTypeAssertion":
+        return true;
+    }
+  }
+
+  // The operand of an angle-bracket type assertion `<T>x` is a
+  // UnaryExpression, so binary operators and everything looser than them need
+  // parentheses, as does a trailing `as` / `satisfies`, which would otherwise
+  // apply to the whole assertion.
+  if (
+    parent.type === "TSTypeAssertion" &&
+    name === "expression" &&
+    parent.expression === node
+  ) {
+    switch (node.type) {
+      case "BinaryExpression":
+      case "LogicalExpression":
+      case "ConditionalExpression":
+      case "AssignmentExpression":
+      case "YieldExpression":
+      case "ArrowFunctionExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
+        return true;
+    }
+  }
+
   switch (node.type) {
     case "UnaryExpression":
     case "SpreadElement":
