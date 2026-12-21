@@ -296,6 +296,16 @@ describe("parens", function () {
     check("(() => {}) + (() => {})");
   });
 
+  it("wraps arrow functions in unary operands and conditional tests", () => {
+    check("typeof (x => x)");
+    check("!(x => x)");
+    check("(x => x) ? yes : no");
+
+    const branches = "ok ? x => x : y => y";
+    const ast = parseExpression(branches);
+    assert.strictEqual(printer.printGenerically(ast).code, branches);
+  });
+
   it("ReprintedParens", function () {
     const code = "a(function g(){}.call(this));";
     const ast1 = parse(code);

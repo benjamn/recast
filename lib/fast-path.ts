@@ -611,6 +611,15 @@ FPp.needsParens = function (assumeExpressionContext) {
       }
 
     case "ArrowFunctionExpression":
+      if (parent.type === "UnaryExpression") {
+        return true;
+      }
+
+      if (parent.type === "ConditionalExpression") {
+        // Without parens, the conditional becomes the arrow's body.
+        return name === "test" && parent.test === node;
+      }
+
       if (
         n.CallExpression.check(parent) &&
         name === "callee" &&
