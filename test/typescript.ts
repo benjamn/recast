@@ -459,6 +459,89 @@ describe("TypeScript", function () {
     assert.strictEqual(recast.prettyPrint(ast).code, code);
   });
 
+  it("parenthesizes operands of as, satisfies, ! and <T> assertions", function () {
+    const b = types.builders;
+    const id = (name: string) => b.identifier(name);
+    const type = () => b.tsTypeReference(id("T"));
+    const print = (node: any) => recast.prettyPrint(node).code;
+    const [x, y] = [id("x"), id("y")];
+
+    const or = () => b.logicalExpression("||", x, y);
+    const eq = () => b.binaryExpression("==", x, y);
+    const add = () => b.binaryExpression("+", x, y);
+    const cond = () => b.conditionalExpression(x, y, x);
+    const assign = () => b.assignmentExpression("=", x, y);
+    const neg = () => b.unaryExpression("-", x);
+
+    assert.strictEqual(print(b.tsAsExpression(or(), type())), "(x || y) as T");
+    assert.strictEqual(print(b.tsAsExpression(eq(), type())), "(x == y) as T");
+    assert.strictEqual(
+      print(b.tsAsExpression(cond(), type())),
+      "(x ? y : x) as T",
+    );
+    assert.strictEqual(
+      print(b.tsAsExpression(assign(), type())),
+      "(x = y) as T",
+    );
+    assert.strictEqual(
+      print(b.tsSatisfiesExpression(or(), type())),
+      "(x || y) satisfies T",
+    );
+    // Operators that bind tighter than `as` stay unparenthesized.
+    assert.strictEqual(print(b.tsAsExpression(add(), type())), "x + y as T");
+    assert.strictEqual(print(b.tsAsExpression(neg(), type())), "-x as T");
+
+    assert.strictEqual(print(b.tsNonNullExpression(or())), "(x || y)!");
+    assert.strictEqual(print(b.tsNonNullExpression(add())), "(x + y)!");
+    assert.strictEqual(print(b.tsNonNullExpression(neg())), "(-x)!");
+    assert.strictEqual(
+      print(b.tsNonNullExpression(b.updateExpression("++", x, false))),
+      "(x++)!",
+    );
+    assert.strictEqual(
+      print(b.tsNonNullExpression(b.tsAsExpression(x, type()))),
+      "(x as T)!",
+    );
+
+    assert.strictEqual(print(b.tsTypeAssertion(type(), add())), "<T> (x + y)");
+    assert.strictEqual(print(b.tsTypeAssertion(type(), neg())), "<T> -x");
+
+    // The printed code must parse back to the same tree shape.
+    const roundTrip = (node: any) => {
+      const code = print(node);
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(ast.program.body[0].expression.type, node.type, code);
+    };
+
+    [
+      b.tsAsExpression(or(), type()),
+      b.tsAsExpression(eq(), type()),
+      b.tsAsExpression(cond(), type()),
+      b.tsAsExpression(assign(), type()),
+      b.tsSatisfiesExpression(or(), type()),
+      b.tsNonNullExpression(or()),
+      b.tsNonNullExpression(neg()),
+      b.tsNonNullExpression(b.updateExpression("++", x, false)),
+      b.tsNonNullExpression(b.tsAsExpression(x, type())),
+      b.tsTypeAssertion(type(), add()),
+      b.tsTypeAssertion(type(), assign()),
+    ].forEach((node) => roundTrip(b.expressionStatement(node).expression));
+  });
+
+  it("reprints a replaced operand of an as expression with parentheses", function () {
+    const ast = recast.parse("const v = foo as unknown;", { parser });
+    const asExpr = ast.program.body[0].declarations[0].init;
+    asExpr.expression = types.builders.logicalExpression(
+      "||",
+      types.builders.identifier("foo"),
+      types.builders.identifier("bar"),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      "const v = (foo || bar) as unknown;",
+    );
+  });
+
   it("type parameters: leading line comment on first parameter", function () {
     [
       {
