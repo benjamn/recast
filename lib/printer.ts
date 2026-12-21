@@ -3317,7 +3317,9 @@ function printVariance(path: any, print: any) {
 }
 
 function adjustClause(clause: any, options: any) {
-  if (clause.length > 1) return concat([" ", clause]);
+  if (clause.length > 1 || clause.charAt(clause.firstPos()) === "{") {
+    return concat([" ", clause]);
+  }
 
   return concat(["\n", maybeAddSemicolon(clause).indent(options.tabWidth)]);
 }
