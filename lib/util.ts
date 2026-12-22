@@ -26,6 +26,78 @@ export function hasDanglingElse(
   }
 }
 
+// Returns true if the code of this statement (or class member) can end with
+// an expression. If it does and there is no semicolon, a next line starting
+// with e.g. `[` or `(` is parsed as a continuation of that expression.
+export function canEndWithExpression(node: any): boolean {
+  switch (node && node.type) {
+    case "ExpressionStatement":
+    case "Directive":
+    case "VariableDeclaration":
+    case "ReturnStatement":
+    case "ThrowStatement":
+    case "TSExportAssignment":
+      return true;
+    case "ClassProperty":
+    case "ClassPrivateProperty":
+    case "ClassAccessorProperty":
+    case "PropertyDefinition":
+      return !!node.value;
+    case "ExportNamedDeclaration":
+    case "ExportDefaultDeclaration":
+      return (
+        n.Expression.check(node.declaration) ||
+        canEndWithExpression(node.declaration)
+      );
+    case "IfStatement":
+      return canEndWithExpression(node.alternate || node.consequent);
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return canEndWithExpression(node.body);
+    default:
+      return false;
+  }
+}
+
+// If the first token of these lines would continue an unterminated expression
+// on the line before it, returns the position of that token, otherwise null.
+export function getContinuationPos(lines: any) {
+  let pos = lines.skipSpaces(lines.firstPos());
+
+  while (pos) {
+    const char = lines.charAt(pos);
+    const nextChar = lines.charAt({ line: pos.line, column: pos.column + 1 });
+
+    if (char === "/" && nextChar === "/") {
+      pos =
+        pos.line < lines.length
+          ? lines.skipSpaces({ line: pos.line + 1, column: 0 })
+          : null;
+    } else if (char === "/" && nextChar === "*") {
+      pos.column += 2;
+      let prevChar = "";
+      while (!(prevChar === "*" && lines.charAt(pos) === "/")) {
+        prevChar = lines.charAt(pos);
+        if (!lines.nextPos(pos)) return null;
+      }
+      lines.nextPos(pos);
+      pos = lines.skipSpaces(pos);
+    } else if (char === "+" || char === "-") {
+      // A `++` or `--` never applies to an operand on the line before it.
+      return char === nextChar ? null : pos;
+    } else {
+      return char && "[(`/*<".indexOf(char) >= 0 ? pos : null;
+    }
+  }
+
+  return null;
+}
+
 export function getLineTerminator() {
   return isBrowser() ? "\n" : require("os").EOL || "\n";
 }
