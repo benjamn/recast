@@ -192,6 +192,41 @@ describe("patcher", function () {
     }
   });
 
+  ["esprima", "acorn", "babel", "typescript", "flow"].forEach(
+    function (parserName) {
+      it(
+        "should not add spaces inside template literals with " + parserName,
+        function () {
+          const parser = require(`../parsers/${parserName}`);
+          const cases: [string, string[], string][] = [
+            // The text before ${ used to get a trailing space whenever it
+            // ended with an identifier character.
+            ["x = `item-${i}`;", ["item_", ""], "x = `item_${i}`;"],
+            ["x = `${i}-${j}`;", ["a", "b", "c"], "x = `a${i}b${j}c`;"],
+            ["x = tag`-${i}`;", ["$", ""], "x = tag`$${i}`;"],
+            ["x = `-\n-${i}`;", ["a\n  b", ""], "x = `a\n  b${i}`;"],
+          ];
+
+          for (const [code, quasis, expected] of cases) {
+            const ast = recast.parse(code, { parser });
+            recast.visit(ast, {
+              visitTemplateLiteral(path) {
+                path.node.quasis.forEach((quasi, i) => {
+                  quasi.value = { raw: quasis[i], cooked: quasis[i] };
+                });
+                return false;
+              },
+            });
+            assert.strictEqual(
+              recast.print(ast, { lineTerminator: "\n" }).code,
+              expected,
+            );
+          }
+        },
+      );
+    },
+  );
+
   it("should not add spaces to the beginnings of lines", function () {
     const twoLineCode = [
       "return", // Because of ASI rules, these two lines will

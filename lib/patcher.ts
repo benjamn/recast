@@ -5,6 +5,7 @@ const Printable = types.namedTypes.Printable;
 const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
+const TemplateElement = types.namedTypes.TemplateElement;
 import {
   comparePos,
   copyPos,
@@ -221,8 +222,10 @@ export function getReprinter(path: any) {
       // return"asdf" with e.g. a literal null expression, we run the risk
       // of ending up with returnnull, so we need to add an extra leading
       // space in situations where that might happen. Likewise for
-      // "asdf"in obj. See #170.
-      if (nls || nts) {
+      // "asdf"in obj. See #170. The text of a TemplateElement can't fuse
+      // with the code around it, and a space added there would become part
+      // of the string.
+      if ((nls || nts) && !TemplateElement.check(oldNode)) {
         const newParts = [];
         nls && newParts.push(" ");
         newParts.push(newLines);
