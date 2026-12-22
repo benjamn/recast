@@ -53,6 +53,13 @@ const operators = [
 ];
 
 describe("parens", function () {
+  it("preserves parentheses as written in concise arrow bodies", function () {
+    check("const a = b => function(a) {};");
+    check("const a = b => function(a) {}();");
+    check("const a = b => class {};");
+    check("const a = b => ({ method() {} }).method();");
+  });
+
   it("Arithmetic", function () {
     check("1 - 2");
     check("  2 +2 ");
