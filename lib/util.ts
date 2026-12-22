@@ -419,6 +419,23 @@ export function isTrailingCommaEnabled(
   return !!trailingComma;
 }
 
+// Specifier names are identifiers or, since ES2022, string literals
+// (export { "a" as "b" } from "m"), which have no name property.
+function getModuleExportName(node: any): string | undefined {
+  if (node.type === "Identifier") {
+    return "identifier:" + node.name;
+  }
+  if (typeof node.value === "string") {
+    return "string:" + node.value;
+  }
+  return undefined;
+}
+
+function isSameModuleExportName(a: any, b: any) {
+  const name = getModuleExportName(a);
+  return name !== undefined && name === getModuleExportName(b);
+}
+
 // Returns true if node is an import/export specifier whose alias the
 // printer omits because both of its names are the same.
 export function isShorthandSpecifier(node: any) {
@@ -426,12 +443,12 @@ export function isShorthandSpecifier(node: any) {
     case "ImportSpecifier":
       return (
         !!node.imported &&
-        (!node.local || node.local.name === node.imported.name)
+        (!node.local || isSameModuleExportName(node.local, node.imported))
       );
     case "ExportSpecifier":
       return (
         !!node.local &&
-        (!node.exported || node.exported.name === node.local.name)
+        (!node.exported || isSameModuleExportName(node.exported, node.local))
       );
     default:
       return false;
