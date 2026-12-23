@@ -373,13 +373,25 @@ FPp.needsParens = function (assumeExpressionContext) {
 
   if (!parent) return false;
 
-  // Wrap e.g. `-1` in parentheses inside `(-1) ** 2`.
+  // Wrap e.g. `-1` in parentheses inside `(-1) ** 2`, and `await x` inside
+  // `(await x) ** 2`.
   if (
-    node.type === "UnaryExpression" &&
+    (node.type === "UnaryExpression" || node.type === "AwaitExpression") &&
     parent.type === "BinaryExpression" &&
     name === "left" &&
     parent.left === node &&
     parent.operator === "**"
+  ) {
+    return true;
+  }
+
+  // The minimal pipeline proposal rejects `a |> await b`.
+  if (
+    node.type === "AwaitExpression" &&
+    parent.type === "BinaryExpression" &&
+    name === "right" &&
+    parent.right === node &&
+    parent.operator === "|>"
   ) {
     return true;
   }
@@ -420,12 +432,13 @@ FPp.needsParens = function (assumeExpressionContext) {
     }
   }
 
-  // The operand of `await` is a UnaryExpression, so anything that binds more
-  // loosely than a unary operator must be wrapped in parentheses. Without
-  // them `await (a || b)` would print as `await a || b`, which parses as
-  // `(await a) || b`, and `await (() => x)` would print as a SyntaxError.
+  // The operand of `await` or another unary operator is a UnaryExpression, so
+  // anything that binds more loosely than a unary operator must be wrapped in
+  // parentheses. Without them `await (a || b)` would print as `await a || b`,
+  // which parses as `(await a) || b`, and `await (() => x)` would print as a
+  // SyntaxError.
   if (
-    parent.type === "AwaitExpression" &&
+    (parent.type === "AwaitExpression" || parent.type === "UnaryExpression") &&
     name === "argument" &&
     parent.argument === node
   ) {
@@ -436,6 +449,8 @@ FPp.needsParens = function (assumeExpressionContext) {
       case "AssignmentExpression":
       case "ArrowFunctionExpression":
       case "YieldExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
         return true;
     }
   }
@@ -523,11 +538,13 @@ FPp.needsParens = function (assumeExpressionContext) {
         parent.object === node
       );
 
+    case "AwaitExpression":
     case "UpdateExpression":
-      // An UpdateExpression binds looser than a MemberExpression /
-      // CallExpression, so it needs parentheses in those positions, e.g.
-      // `(a++).b`, `(a++)()`, `new (a++)`. Without them the output is invalid
-      // syntax (`a++.b`) or changes meaning (`++a.b` parses as `++(a.b)`).
+      // An UpdateExpression or AwaitExpression binds looser than a
+      // MemberExpression / CallExpression, so it needs parentheses in those
+      // positions, e.g. `(a++).b`, `(a++)()`, `new (a++)`. Without them the
+      // output is invalid syntax (`a++.b`) or changes meaning (`++a.b` parses
+      // as `++(a.b)`, `await a.b` as `await (a.b)`).
       switch (parent.type) {
         case "MemberExpression":
         case "OptionalMemberExpression":
@@ -654,7 +671,6 @@ FPp.needsParens = function (assumeExpressionContext) {
       );
 
     case "YieldExpression":
-    case "AwaitExpression":
     case "AssignmentExpression":
     case "ConditionalExpression":
       switch (parent.type) {
@@ -665,7 +681,7 @@ FPp.needsParens = function (assumeExpressionContext) {
         case "LogicalExpression":
           return true;
 
-        // Optional-chaining parents, e.g. `(await x)?.y` like `(await x).y`.
+        // Optional-chaining parents, e.g. `(a = b)?.c` like `(a = b).c`.
         case "CallExpression":
         case "OptionalCallExpression":
           return name === "callee" && parent.callee === node;
