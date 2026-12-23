@@ -3423,7 +3423,7 @@ function jsxAttributeStr(path: any, options: any) {
   const wasJsxString =
     node.original && path.getParentNode().original?.value === node.original;
   const raw = wasJsxString ? getUnchangedRaw(node) : undefined;
-  const str: string = raw?.slice(1, -1) ?? node.value;
+  const str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
   const doubles = str.split('"').length;
   const singles = str.split("'").length;
   let quote =

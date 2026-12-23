@@ -333,6 +333,25 @@ for (const { title, parser } of [
       checkPretty('<b title="&quot;a&quot; &amp;lt; b" />');
     });
 
+    it("round-trips literal entities in edited and built attributes", function () {
+      const { ast, element } = parseElement('<b title="&lt;" />');
+      const attribute = element.openingElement.attributes[0];
+      const text = "&#65; &amp; &quot;";
+      attribute.value.value = text;
+
+      function check(code: string) {
+        const { element } = parseElement(code);
+        assert.strictEqual(
+          element.openingElement.attributes[0].value.value,
+          text,
+        );
+      }
+
+      check(printer.print(ast).code);
+      attribute.value = b.literal(text);
+      check(printer.printGenerically(ast).code);
+    });
+
     it("does not escape backslashes in attributes", function () {
       checkPretty('<b pattern="\\d+" />');
     });
