@@ -2931,6 +2931,64 @@ describe("printer", function () {
     );
   });
 
+  describe("import attributes stored in `attributes`", function () {
+    // The version of @babel/parser used in these tests only knows about
+    // `assertions`, but acorn produces the ESTree `attributes` array that
+    // newer versions of @babel/parser also use.
+    const acornParser = {
+      parse: (source: string) =>
+        require("acorn").parse(source, {
+          ecmaVersion: "latest",
+          sourceType: "module",
+          locations: true,
+        }),
+    };
+
+    const lines = [
+      'import "./a.css" with { type: "css" };',
+      'import a from "./a.json" with { type: "json" };',
+      'import * as b from "./b.json" with { "type": "json" };',
+      'export { default } from "./c.json" with { type: "json" };',
+      'export * from "./d.json" with { type: "json" };',
+      'export * as e from "./e.json" with { type: "json" };',
+    ];
+
+    lines.forEach((code) => {
+      it(`prints ${code}`, function () {
+        const ast = parse(code, { parser: acornParser });
+        assert.strictEqual(new Printer().printGenerically(ast).code, code);
+      });
+    });
+
+    it("keeps them when another part of the declaration changes", function () {
+      const ast = parse('import a from "./a.json" with { type: "json" };', {
+        parser: acornParser,
+      });
+      ast.program.body[0].specifiers.push(b.importSpecifier(b.identifier("b")));
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        'import a, { b } from "./a.json" with { type: "json" };',
+      );
+    });
+
+    it("prints the `assert` keyword if the source used it", function () {
+      const ast = parse('import a from "./a.json" with { type: "json" };', {
+        parser: acornParser,
+      });
+      ast.program.body[0].extra = { deprecatedAssertSyntax: true };
+      assert.strictEqual(
+        new Printer().printGenerically(ast).code,
+        'import a from "./a.json" assert { type: "json" };',
+      );
+    });
+
+    it("prints the options of a dynamic import", function () {
+      const code = "import(source, options);";
+      const ast = parse(code, { parser: acornParser });
+      assert.strictEqual(new Printer().printGenerically(ast).code, code);
+    });
+  });
+
   it("can pretty-print RecordExpression syntax", function () {
     const code = [
       "const rec = #{",
