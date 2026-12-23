@@ -3423,7 +3423,34 @@ function jsxAttributeStr(path: any, options: any) {
   const wasJsxString =
     node.original && path.getParentNode().original?.value === node.original;
   const raw = wasJsxString ? getUnchangedRaw(node) : undefined;
-  const str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
+  let str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
+  // The parser sees expanded indentation. Recover tabs from the source.
+  const loc = node.original?.loc;
+  if (raw && loc?.lines && raw.includes("\n")) {
+    // Esprima reports multiline JSX strings as ending on the first line.
+    const parts = raw.split("\n");
+    const end = {
+      line: loc.start.line + parts.length - 1,
+      column: parts[parts.length - 1].length,
+    };
+    if (end.line <= loc.lines.length) {
+      const source = loc.lines.sliceString(loc.start, end, {
+        lineTerminator: "\n",
+      });
+      if (
+        source.includes("\t") &&
+        source.startsWith(raw[0]) &&
+        source.endsWith(raw[0])
+      ) {
+        str = source.slice(1, -1);
+      }
+    }
+  }
+  // Lines treats tabs as indentation and Unicode separators as newlines.
+  str = str.replace(
+    /\n(?=\t)|[\t\u2028\u2029]/g,
+    (ch) => "&#" + ch.charCodeAt(0) + ";",
+  );
   const doubles = str.split('"').length;
   const singles = str.split("'").length;
   let quote =

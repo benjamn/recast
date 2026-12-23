@@ -364,6 +364,25 @@ for (const { title, parser } of [
       );
     });
 
+    it("preserves formatting-sensitive characters in attributes", function () {
+      const { ast } = parseElement('<b title="one\n\ttwo" />');
+
+      function check(code: string, expected: string) {
+        const { element } = parseElement(code);
+        const [printed] = element.openingElement.attributes;
+        assert.strictEqual(printed.value.value, expected);
+      }
+
+      check(printer.printGenerically(ast).code, "one\n\ttwo");
+      const edited = parseElement('<b title="old" />');
+      const attribute = edited.element.openingElement.attributes[0];
+      const text = "a\u2028b\u2029c";
+      attribute.value.value = text;
+      check(printer.print(edited.ast).code, text);
+      attribute.value = b.literal(text);
+      check(printer.printGenerically(edited.ast).code, text);
+    });
+
     it("does not escape quotes in changed attributes", function () {
       const { ast, element } = parseElement('<b title="&lt;" />');
       const { value } = element.openingElement.attributes[0];
