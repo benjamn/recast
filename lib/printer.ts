@@ -571,7 +571,14 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     // whose callee has type Import.
     // https://github.com/benjamn/ast-types/pull/365#issuecomment-605214486
     case "ImportExpression":
-      return concat(["import(", path.call(print, "source"), ")"]);
+      parts.push("import(", path.call(print, "source"));
+
+      if (n.options) {
+        parts.push(", ", path.call(print, "options"));
+      }
+
+      parts.push(")");
+      return concat(parts);
 
     case "ImportDeclaration": {
       parts.push("import ");
@@ -3151,11 +3158,21 @@ function maybePrintImportAssertions(
   print: any,
 ): Lines {
   const n = path.getValue();
-  if (n.assertions && (n.assertions.length > 0 || n.importAttributesKeyword)) {
-    const keyword =
-      n.importAttributesKeyword === "with" ? " with {" : " assert {";
+  // ESTree and newer versions of Babel store these in `attributes`, while
+  // older versions of Babel use `assertions`. A node can have both, in which
+  // case the unused one is empty.
+  const hasAttributes = n.attributes && n.attributes.length > 0;
+  const field = hasAttributes ? "attributes" : "assertions";
+  if (
+    hasAttributes ||
+    (n.assertions && (n.assertions.length > 0 || n.importAttributesKeyword))
+  ) {
+    const usesWith =
+      n.importAttributesKeyword === "with" ||
+      (hasAttributes && !(n.extra && n.extra.deprecatedAssertSyntax));
+    const keyword = usesWith ? " with {" : " assert {";
     const parts: (string | Lines)[] = [keyword];
-    const printed = path.map(print, "assertions");
+    const printed = path.map(print, field);
     if (printed.length === 0) {
       return concat([keyword, "}"]);
     }
