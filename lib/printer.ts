@@ -282,7 +282,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return fromString("");
 
     case "ExpressionStatement":
-      return concat([path.call(print, "expression"), ";"]);
+      return concat([
+        path.call(print, "expression"),
+        options.semi ? ";" : "",
+      ]);
 
     case "ParenthesizedExpression": // Babel extension.
       return concat(["(", path.call(print, "expression"), ")"]);
@@ -548,7 +551,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         " from ",
         path.call(print, "source"),
         maybePrintImportAssertions(path, options, print),
-        ";",
+        options.semi ? ";" : "",
       );
 
       return concat(parts);
@@ -638,7 +641,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       parts.push(
         path.call(print, "source"),
         maybePrintImportAssertions(path, options, print),
-        ";",
+        options.semi ? ";" : "",
       );
 
       return concat(parts);
@@ -716,7 +719,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         }
       }
 
-      parts.push(";");
+      if (options.semi) {
+        parts.push(";");
+      }
 
       return concat(parts);
     }
@@ -1111,7 +1116,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
           namedTypes.ForAwaitStatement.check(parentNode)
         )
       ) {
-        parts.push(";");
+        if (options.semi) {
+          parts.push(";");
+        }
       }
 
       return concat(parts);
@@ -1222,7 +1229,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       if (endsWithBrace(doBody)) parts.push(" while");
       else parts.push("\nwhile");
 
-      parts.push(" (", path.call(print, "test"), ");");
+      parts.push(" (", path.call(print, "test"), options.semi ? ");" : ")");
 
       return concat(parts);
     }
@@ -1239,13 +1246,13 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     case "BreakStatement":
       parts.push("break");
       if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "ContinueStatement":
       parts.push("continue");
       if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "LabeledStatement":
@@ -1293,7 +1300,11 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat(parts);
 
     case "ThrowStatement":
-      return concat(["throw ", path.call(print, "argument"), ";"]);
+      return concat([
+        "throw ",
+        path.call(print, "argument"),
+        options.semi ? ";" : "",
+    ]);
 
     case "SwitchStatement":
       return concat([
@@ -1326,7 +1337,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat(parts);
 
     case "DebuggerStatement":
-      return fromString("debugger;");
+      return fromString(options.semi ? "debugger;" : "debugger");
 
     // JSX extensions below.
 
@@ -1485,7 +1496,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
     case "ClassPropertyDefinition":
       parts.push("static ", path.call(print, "definition"));
-      if (!namedTypes.MethodDefinition.check(n.definition)) parts.push(";");
+      if (options.semi && !namedTypes.MethodDefinition.check(n.definition)) {
+        parts.push(";");
+      }
       return concat(parts);
 
     case "ClassProperty": {
@@ -1538,7 +1551,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
     }
 
@@ -1557,7 +1570,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
       return concat(parts);
 
     case "ClassAccessorProperty": {
@@ -1585,7 +1598,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(" = ", path.call(print, "value"));
       }
 
-      parts.push(";");
+      if (options.semi) parts.push(";");
 
       return concat(parts);
     }
@@ -3284,6 +3297,7 @@ function printExportDeclaration(path: any, options: any, print: any) {
 
   let lines = concat(parts);
   if (
+    options.semi &&
     lastNonSpaceCharacter(lines) !== ";" &&
     !(
       decl.declaration &&
