@@ -2913,6 +2913,7 @@ function printStatementSequence(path: any, options: any, print: any) {
   }
 
   let prevTrailingSpace: any = null;
+  let prevStatement: any = null;
   const len = filtered.length;
   const parts: any[] = [];
 
@@ -2954,7 +2955,27 @@ function printStatementSequence(path: any, options: any, print: any) {
       trailingSpace = "";
     }
 
-    parts.push(maxSpace(prevTrailingSpace, leadingSpace), printed);
+    parts.push(maxSpace(prevTrailingSpace, leadingSpace));
+
+    // A statement reprinted from its original source might not have a
+    // semicolon, so make sure this one isn't parsed as part of it.
+    const continuationPos = prevStatement && util.getContinuationPos(printed);
+    if (continuationPos && isUnterminated(prevStatement)) {
+      parts.push(
+        printed.slice(printed.firstPos(), continuationPos),
+        ";",
+        printed.slice(continuationPos),
+      );
+    } else {
+      parts.push(printed);
+    }
+
+    if (
+      namedTypes.Statement.check(stmt) &&
+      !namedTypes.EmptyStatement.check(stmt)
+    ) {
+      prevStatement = info;
+    }
 
     if (notLast) {
       prevTrailingSpace = trailingSpace;
@@ -2964,6 +2985,29 @@ function printStatementSequence(path: any, options: any, print: any) {
   });
 
   return concat(parts);
+}
+
+// Returns true if the printed statement ends with an expression that has no
+// semicolon after it.
+function isUnterminated({ node, printed }: { node: any; printed: Lines }) {
+  if (!util.canEndWithExpression(node)) {
+    return false;
+  }
+
+  // Look past the trailing comments, which are printed after the semicolon.
+  const comments = (node.comments || []).filter((c: any) => c.trailing);
+  let code = printed.toString().trim();
+  while (comments.length > 0) {
+    const { type, value } = comments.pop();
+    const opening = type === "Line" || type === "CommentLine" ? "//" : "/*";
+    const firstLine = value.split("\n")[0].replace(/\s+$/, "");
+    const start = code.lastIndexOf(opening + firstLine);
+    if (start >= 0) {
+      code = code.slice(0, start).trim();
+    }
+  }
+
+  return !code.endsWith(";");
 }
 
 function maxSpace(s1: any, s2: any) {

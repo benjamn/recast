@@ -430,3 +430,176 @@ describe("sibling children with shared source ranges", function () {
     },
   );
 });
+
+describe("code after a statement without a semicolon", function () {
+  ["esprima", "acorn", "babel", "typescript", "flow"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+
+      function check(
+        source: string,
+        mutate: (body: any[]) => void,
+        expected: string,
+      ) {
+        const ast = recast.parse(source, { parser });
+        mutate(ast.program.body);
+        const output = recast.print(ast).code;
+        assert.strictEqual(output, expected);
+        types.astNodesAreEquivalent.assert(
+          recast.parse(output, { parser }).program,
+          ast.program,
+        );
+      }
+
+      function callOnArray() {
+        return b.expressionStatement(
+          b.callExpression(
+            b.memberExpression(
+              b.arrayExpression([b.identifier("a")]),
+              b.identifier("map"),
+            ),
+            [b.identifier("f")],
+          ),
+        );
+      }
+
+      function replaceObject(object: any) {
+        return (body: any[]) => {
+          body[1].expression.callee.object = object;
+        };
+      }
+
+      it(parserName + " guards replaced code (issue #394)", function () {
+        check(
+          "foo = 1\nbar.concat([1, 2, 3])",
+          (body) => {
+            const call = body[1].expression;
+            const bar = call.callee.object;
+            call.callee.object = call.arguments[0];
+            call.arguments[0] = bar;
+          },
+          "foo = 1\n;[1, 2, 3].concat(bar)",
+        );
+        check(
+          "foo = {}\n// comment\nbar.map(f)",
+          replaceObject(
+            b.assignmentExpression("=", b.identifier("a"), b.identifier("c")),
+          ),
+          "foo = {}\n// comment\n;(a = c).map(f)",
+        );
+        check(
+          "if (foo) bar()\nelse baz()\nbar.map(f)",
+          replaceObject(b.arrayExpression([])),
+          "if (foo) bar()\nelse baz()\n;[].map(f)",
+        );
+        check(
+          "foo = 1\nbar",
+          (body) => {
+            body[1].expression = b.unaryExpression("-", b.identifier("a"));
+          },
+          "foo = 1\n;-a",
+        );
+      });
+
+      it(parserName + " guards code after a directive", function () {
+        check(
+          "'use strict'\nbar.map(f)",
+          (body) => {
+            body[body.length - 1].expression.callee.object = b.arrayExpression(
+              [],
+            );
+          },
+          "'use strict'\n;[].map(f)",
+        );
+      });
+
+      it(parserName + " guards inserted statements", function () {
+        check(
+          "foo = 1\n",
+          (body) => body.push(callOnArray()),
+          "foo = 1\n;[a].map(f);\n",
+        );
+        check(
+          "const foo = 1 // comment;\n",
+          (body) => body.push(callOnArray()),
+          "const foo = 1 // comment;\n;[a].map(f);\n",
+        );
+        check(
+          "function g() {\n  foo = 1\n}",
+          (body) => body[0].body.body.push(callOnArray()),
+          "function g() {\n  foo = 1\n  ;[a].map(f);\n}",
+        );
+      });
+
+      it(parserName + " guards code after a removed statement", function () {
+        check(
+          "foo = 1\nbar()\n;[a].map(f)",
+          (body) => body.splice(1, 1),
+          "foo = 1\n;[a].map(f)",
+        );
+        check(
+          "foo = 1\nbar();\n// comment\n[a].map(f)",
+          (body) => body.splice(1, 1),
+          "foo = 1\n// comment\n;[a].map(f)",
+        );
+      });
+
+      it(parserName + " adds no semicolon when none is needed", function () {
+        check(
+          "foo = 1;\nbar.map(f)",
+          replaceObject(b.arrayExpression([])),
+          "foo = 1;\n[].map(f)",
+        );
+        check(
+          "foo = 1; // comment\n",
+          (body) => body.push(callOnArray()),
+          "foo = 1; // comment\n[a].map(f);\n",
+        );
+        check(
+          "function foo() {}\n",
+          (body) => body.push(callOnArray()),
+          "function foo() {}\n[a].map(f);\n",
+        );
+        check(
+          "if (foo) {\n  bar()\n}\nbar.map(f)",
+          replaceObject(b.arrayExpression([])),
+          "if (foo) {\n  bar()\n}\n[].map(f)",
+        );
+        check(
+          "foo = 1\nbar()\n++i",
+          (body) => body.splice(1, 1),
+          "foo = 1\n++i",
+        );
+        check(
+          "foo = 1\nbar(baz)",
+          (body) => {
+            body[1].expression.arguments[0] = b.arrayExpression([]);
+          },
+          "foo = 1\nbar([])",
+        );
+      });
+    },
+  );
+
+  ["babel", "typescript", "flow"].forEach(function (parserName) {
+    it(parserName + " guards class members", function () {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse(
+        "class A {\n  a = 1\n  b() {}\n  [c]() {}\n  d = 2\n  e() {}\n  *f() {}\n}",
+        { parser },
+      );
+      const members = ast.program.body[0].body.body;
+      members.splice(4, 1);
+      members.splice(1, 1);
+      const output = recast.print(ast).code;
+      assert.strictEqual(
+        output,
+        "class A {\n  a = 1\n  ;[c]() {}\n  d = 2\n  ;*f() {}\n}",
+      );
+      types.astNodesAreEquivalent.assert(
+        recast.parse(output, { parser }).program,
+        ast.program,
+      );
+    });
+  });
+});

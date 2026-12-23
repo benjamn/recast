@@ -5,10 +5,13 @@ const Printable = types.namedTypes.Printable;
 const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
+const Statement = types.namedTypes.Statement;
 const TemplateElement = types.namedTypes.TemplateElement;
 import {
+  canEndWithExpression,
   comparePos,
   copyPos,
+  getContinuationPos,
   getUnionOfKeys,
   hasDanglingElse,
   isShorthandSpecifier,
@@ -233,6 +236,20 @@ export function getReprinter(path: any) {
         newLines = linesModule.concat(newParts);
       }
 
+      // If the statement before this one has no semicolon, code starting
+      // with e.g. `[` or `(` would become part of that statement. See #394.
+      const continuationPos = getContinuationPos(newLines);
+      if (
+        continuationPos &&
+        followsUnterminatedStatement(lines, reprint.oldPath)
+      ) {
+        newLines = linesModule.concat([
+          newLines.slice(newLines.firstPos(), continuationPos),
+          ";",
+          newLines.slice(continuationPos),
+        ]);
+      }
+
       patcher.replace(oldNode.loc, newLines);
     });
 
@@ -291,6 +308,39 @@ function needsTrailingSpace(oldLines: any, oldLoc: any, newLines: any) {
     charAfterOldLoc &&
     riskyAdjoiningCharExp.test(charAfterOldLoc)
   );
+}
+
+// Returns true if the node at oldPath is the first thing in a statement (or
+// class member) and the code before that statement ends with an expression
+// that has no semicolon after it.
+function followsUnterminatedStatement(oldLines: any, oldPath: any) {
+  const stack = oldPath.stack;
+  const start = oldPath.getValue().loc.start;
+
+  // The stack alternates between values and the property names leading to
+  // the next value, so a statement in a list looks like this:
+  // [..., parent, "body", statements, index, statement, ...]
+  for (let i = stack.length - 1; i >= 4; i -= 2) {
+    const node = stack[i];
+
+    if (isArray.check(node)) continue;
+    if (!node.loc || comparePos(node.loc.start, start) !== 0) return false;
+
+    const siblings = stack[i - 2];
+    if (Statement.check(node) && isArray.check(siblings)) {
+      const index = stack[i - 1];
+      const directives = stack[i - 4].directives || [];
+      const prev =
+        index > 0 ? siblings[index - 1] : directives[directives.length - 1];
+
+      if (!canEndWithExpression(prev) || !prev.loc) return false;
+
+      const pos = copyPos(prev.loc.end);
+      return oldLines.prevPos(pos) && oldLines.charAt(pos) !== ";";
+    }
+  }
+
+  return false;
 }
 
 function findReprints(newPath: any, reprints: any) {
