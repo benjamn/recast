@@ -211,6 +211,28 @@ describe("printer", function () {
     );
   });
 
+  it("keeps the alias of string export specifiers", function () {
+    const parser = require("../parsers/babel");
+    const options = { tabWidth: 2 };
+
+    function check(code: string) {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast, options).code, code);
+    }
+
+    check('export { "☿" as "Ami" } from "./x";');
+    check('export { "a" as "b", "c", d as "d", "e" as e } from "m";');
+    check(["let a, c;", 'export { a as "b", c };'].join(eol));
+    check('import { "a" as a, "b" as c } from "m";');
+
+    const ast = recast.parse('export { "a" as "a" } from "m";', { parser });
+    ast.program.body[0].specifiers[0].exported.value = "b";
+    assert.strictEqual(
+      recast.print(ast).code,
+      'export { "a" as "b" } from "m";',
+    );
+  });
+
   it("preserves the outer else with dangling if consequents", function () {
     const dangling = b.ifStatement(
       b.identifier("b"),
