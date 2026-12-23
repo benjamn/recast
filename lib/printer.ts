@@ -985,10 +985,19 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return fromString(getPossibleRaw(n) || n.value + "m", options);
 
     case "StringLiteral":
+      if (namedTypes.JSXAttribute.check(path.getParentNode())) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(nodeStr(n.value, options));
 
     case "BooleanLiteral": // Babel 6 Literal split
     case "Literal":
+      if (
+        typeof n.value === "string" &&
+        namedTypes.JSXAttribute.check(path.getParentNode())
+      ) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(
         getPossibleRaw(n) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
@@ -1379,7 +1388,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
             namedTypes.Literal.check(child) &&
             typeof child.value === "string"
           ) {
-            if (/\S/.test(child.value)) {
+            const text =
+              (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
+              child.value;
+            if (/\S/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
               // is safe to strip entirely (indentation is reapplied via
@@ -1392,14 +1404,14 @@ function genericPrintNoParens(path: any, options: any, print: any) {
               // Likewise, the indentation after a trailing newline is source
               // indentation of the closing tag, which indentTail would
               // otherwise stack on top of the existing indentation.
-              return child.value
+              return text
                 .replace(/^\s+/, (whitespace: string) =>
                   /\n/.test(whitespace) ? "" : " ",
                 )
                 .replace(/\n[ \t]+$/, "\n");
-            } else if (/\n\s*\n/.test(child.value)) {
+            } else if (/\n\s*\n/.test(text)) {
               return "\n\n";
-            } else if (/\n/.test(child.value)) {
+            } else if (/\n/.test(text)) {
               return "\n";
             }
           }
@@ -1454,7 +1466,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return fromString("</>");
 
     case "JSXText":
-      return fromString(n.value, options);
+      return fromString(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression":
       return fromString("");
@@ -3384,6 +3396,46 @@ function nodeStr(str: string, options: any) {
     default:
       return jsSafeStringify(str);
   }
+}
+
+// Parsers decode HTML entities in the value of JSX text and attribute strings,
+// so the raw source has to be used to print them again. Returns undefined if
+// the value was changed after parsing, or if the node was not parsed.
+function getUnchangedRaw(node: any): string | undefined {
+  const { extra, original } = node;
+  if (typeof extra?.raw === "string" && extra.rawValue === node.value) {
+    return extra.raw;
+  }
+  if (
+    typeof node.raw === "string" &&
+    original?.raw === node.raw &&
+    original.value === node.value
+  ) {
+    return node.raw;
+  }
+  return undefined;
+}
+
+// JSX attribute strings have no backslash escapes, and may contain newlines.
+function jsxAttributeStr(path: any, options: any) {
+  const node = path.getValue();
+  // A string moved here from JS code has raw source with JS escapes.
+  const wasJsxString =
+    node.original && path.getParentNode().original?.value === node.original;
+  const raw = wasJsxString ? getUnchangedRaw(node) : undefined;
+  const str: string = raw?.slice(1, -1) ?? node.value;
+  const doubles = str.split('"').length;
+  const singles = str.split("'").length;
+  let quote =
+    options.quote === "single" ||
+    (options.quote === "auto" && doubles > singles)
+      ? "'"
+      : '"';
+  // Prefer the other quote over an entity if that avoids escaping.
+  if (quote === '"' && doubles > 1 && singles === 1) quote = "'";
+  else if (quote === "'" && singles > 1 && doubles === 1) quote = '"';
+  const escaped = str.split(quote).join(quote === '"' ? "&quot;" : "&apos;");
+  return fromString(quote + escaped + quote, options).lockIndentTail();
 }
 
 function maybeAddSemicolon(lines: any) {
