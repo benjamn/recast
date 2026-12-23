@@ -2277,6 +2277,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         readonly,
         "[",
         path.call(print, "typeParameter"),
+        n.nameType ? concat([" as ", path.call(print, "nameType")]) : "",
         "]",
         optional,
       );
