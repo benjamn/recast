@@ -83,6 +83,10 @@ describe("TypeScript", function () {
       "type Pick<T, K extends keyof T> = {",
       "  [P in K]: T[P];",
       "};",
+      "",
+      "type Getters<T> = {",
+      "  readonly [K in keyof T as `get${Capitalize<K>}`]?: () => T[K];",
+      "};",
     ]);
 
     check([
@@ -445,6 +449,22 @@ describe("TypeScript", function () {
     assert.strictEqual(
       recast.print(ast).code,
       ["type A = {", "  x: boolean;", "  y: number;", "}"].join(eol),
+    );
+  });
+
+  it("TSMappedType: keeps the as clause when reprinting", function () {
+    const code = 'type A<T> = { [K in keyof T as Exclude<K, "x">]: T[K] };';
+    const ast = recast.parse(code, { parser });
+
+    ast.program.body[0].typeAnnotation.optional = true;
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "type A<T> = {",
+        '  [K in keyof T as Exclude<K, "x">]?: T[K];',
+        "};",
+      ].join(eol),
     );
   });
 
