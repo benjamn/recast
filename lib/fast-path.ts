@@ -854,7 +854,9 @@ FPp.firstInStatement = function () {
 
     if (n.ArrowFunctionExpression.check(parent) && childName === "body") {
       invariant(parent.body === child);
-      return true;
+      // A leading brace starts a block here. Function and class expressions
+      // can begin a concise body without parentheses.
+      return n.ObjectExpression.check(this.getNode());
     }
 
     // s[i + 1] and s[i + 2] represent the array between the parent
