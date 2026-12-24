@@ -1126,12 +1126,29 @@ function runTestsForParser(parserId: any) {
       "try {} // {one}\ncatch (e) {} finally {}",
       "if (a) {} // {one}\nelse {}",
       "do {} // {one}\nwhile (a);",
+      "try {} /* one */ // {two}\ncatch (e) {}",
     ].forEach(function (code) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
       assert.strictEqual(output, code.split("\n").join(eol));
     });
   });
+
+  pit(
+    "keeps the next clause out of // comments on their own line",
+    function () {
+      [
+        ["try {}\n  // {one}", "catch (e) {}"],
+        ["if (a) {}\n  // {one}", "else {}"],
+        ["do {}\n  // {one}", "while (a);"],
+      ].forEach(function (parts) {
+        const ast = recast.parse(parts.join("\n"), { parser });
+        const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+        const lines = parts.join("\n").split(/\n */);
+        assert.strictEqual(output, lines.join(eol));
+      });
+    },
+  );
 
   pit("adds a finally clause after a // comment", function () {
     const ast = recast.parse("try {\n  a();\n} // one\ncatch (e) {}", {

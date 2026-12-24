@@ -3320,9 +3320,11 @@ function lastNonSpaceCharacter(lines: any) {
 }
 
 function endsWithBrace(lines: any) {
-  // The brace must not be part of a // comment that follows a block.
+  // The brace must not be part of a // comment on the last line, either on its
+  // own or after a block or a block comment.
   const lastLine = lines.slice({ line: lines.length, column: 0 }).toString();
-  return lastNonSpaceCharacter(lines) === "}" && !/\}\s*\/\//.test(lastLine);
+  const endsInComment = /(^|\}|\*\/)\s*\/\//.test(lastLine);
+  return lastNonSpaceCharacter(lines) === "}" && !endsInComment;
 }
 
 function swapQuotes(str: string) {
