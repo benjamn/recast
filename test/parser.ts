@@ -269,6 +269,16 @@ function runTestsForParser(parserId: string) {
     check("`\\n\\x41\\u0042\\u{1F600}\n\ta`", "\nAB\u{1F600}\n\ta");
     check("`a\\\n\tb\\\\\n\tc`", "a\tb\\\n\tc");
   });
+
+  // Esprima rejects this syntax.
+  if (parserName !== "esprima") {
+    it("[" + parserName + "] keeps tabs after invalid escapes", function () {
+      const code = "x`\\u{\n\t}\n  \t\tb`";
+      const ast = parse(code, { parser });
+      const [quasi] = ast.program.body[0].expression.quasi.quasis;
+      assert.strictEqual(quasi.value.raw, code.slice(2, -1));
+    });
+  }
 }
 
 // The token indices recast records on every node.loc are computed incrementally

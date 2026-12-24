@@ -148,7 +148,7 @@ function hasLineContinuation(node: any) {
 
 // A line break with the spaces after it, an escape sequence, or other text.
 const templateTextExp =
-  /(\\?\r?\n)( *)|\\(?:u\{([^}]*)\}|u.{4}|x..|[^])|[^\\\r\n]+/g;
+  /(\\?\r?\n)( *)|\\(?:u\{([^}\r\n]*)\}|u.{4}|x..|[^])|[^\\\r\n]+/g;
 
 // The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
 // at the start of a line in a template literal is part of its value, so put
