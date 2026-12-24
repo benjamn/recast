@@ -2855,6 +2855,8 @@ function printStatementSequence(path: any, options: any, print: any) {
   }
 
   let prevTrailingSpace: any = null;
+  let prevLines: any = null;
+  let prevEnd: any = null;
   const len = filtered.length;
   const parts: any[] = [];
 
@@ -2876,6 +2878,16 @@ function printStatementSequence(path: any, options: any, print: any) {
         const beforeStartLine = beforeStart ? beforeStart.line : 1;
         const leadingGap = trueLoc.start.line - beforeStartLine;
         leadingSpace = Array(leadingGap + 1).join("\n");
+
+        // Statements can only share a line without a separator if they did so
+        // in the original source. Anywhere else, the previous statement may
+        // have no semicolon, or may end with a line comment.
+        const afterPrev = lines === prevLines && lines.skipSpaces(prevEnd);
+        const wasNextToPrev =
+          afterPrev && util.comparePos(afterPrev, trueLoc.start) === 0;
+        if (!prevTrailingSpace && !leadingSpace && !wasNextToPrev) {
+          leadingSpace = "\n";
+        }
       } else {
         leadingSpace = multiLine ? "\n\n" : "\n";
       }
@@ -2897,6 +2909,9 @@ function printStatementSequence(path: any, options: any, print: any) {
     }
 
     parts.push(maxSpace(prevTrailingSpace, leadingSpace), printed);
+
+    prevLines = trueLoc && lines;
+    prevEnd = trueLoc && trueLoc.end;
 
     if (notLast) {
       prevTrailingSpace = trailingSpace;
