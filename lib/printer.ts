@@ -68,12 +68,30 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   invariant(this instanceof Printer);
 
   const explicitTabWidth = userConfig && userConfig.tabWidth;
+  const explicitLineTerminator = userConfig && userConfig.lineTerminator;
   const config = normalizeOptions(userConfig);
 
   // It's common for client code to pass the same options into both
   // recast.parse and recast.print, but the Printer doesn't need (and
   // can be confused by) config.sourceFileName, so we null it out.
   config.sourceFileName = null;
+
+  // The original source of the first node we print that has one. This is
+  // usually the root node, unless the root node is new.
+  let sourceLines: Lines | null = null;
+
+  // Unless told otherwise, use the same line terminator as the original
+  // source, since using a different one would modify every line.
+  function linesToString(lines: Lines) {
+    return lines.toString(
+      Object.assign({}, config, {
+        lineTerminator:
+          explicitLineTerminator ||
+          sourceLines?.lineTerminator ||
+          config.lineTerminator,
+      }),
+    );
+  }
 
   // Non-destructively modifies options with overrides, and returns a
   // new print function that uses the modified options.
@@ -96,10 +114,12 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const oldTabWidth = config.tabWidth;
+    const loc = path.getNode()?.loc;
 
-    if (!explicitTabWidth) {
-      const loc = path.getNode().loc;
-      if (loc && loc.lines && loc.lines.guessTabWidth) {
+    if (loc && loc.lines) {
+      sourceLines = sourceLines || loc.lines;
+
+      if (!explicitTabWidth && loc.lines.guessTabWidth) {
         config.tabWidth = loc.lines.guessTabWidth();
       }
     }
@@ -135,13 +155,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       return emptyPrintResult;
     }
 
+    sourceLines = null;
+
     const lines = print(FastPath.from(ast), {
       includeComments: true,
       avoidRootParens: false,
     });
 
     return new PrintResult(
-      lines.toString(config),
+      linesToString(lines),
       util.composeSourceMaps(
         config.inputSourceMap,
         lines.getSourceMap(config.sourceMapName, config.sourceRoot),
@@ -156,6 +178,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: any) {
+      sourceLines = sourceLines || path.getNode()?.loc?.lines;
+
       return printComments(path, (path: any) =>
         genericPrint(
           path,
@@ -176,8 +200,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     // when printing generically.
     config.reuseWhitespace = false;
 
+    sourceLines = null;
+
     // TODO Allow printing of comments?
-    const pr = new PrintResult(printGenerically(path).toString(config));
+    const pr = new PrintResult(linesToString(printGenerically(path)));
     config.reuseWhitespace = oldReuseWhitespace;
     return pr;
   };
