@@ -519,24 +519,24 @@ FPp.needsParens = function (assumeExpressionContext) {
   }
 
   switch (node.type) {
-    case "UnaryExpression":
     case "SpreadElement":
     case "SpreadProperty":
       // `n.MemberExpression.check` also matches `OptionalMemberExpression`, so
-      // e.g. `(-a)?.b` is parenthesized just like `(-a).b`.
+      // both kinds of member expression are handled the same way.
       return (
         n.MemberExpression.check(parent) &&
         name === "object" &&
         parent.object === node
       );
 
+    case "UnaryExpression":
     case "AwaitExpression":
     case "UpdateExpression":
-      // An UpdateExpression or AwaitExpression binds looser than a
-      // MemberExpression / CallExpression, so it needs parentheses in those
-      // positions, e.g. `(a++).b`, `(a++)()`, `new (a++)`. Without them the
-      // output is invalid syntax (`a++.b`) or changes meaning (`++a.b` parses
-      // as `++(a.b)`, `await a.b` as `await (a.b)`).
+      // These bind looser than a MemberExpression / CallExpression, so they
+      // need parentheses in those positions, e.g. `(a++).b`, `(a++)()`,
+      // `(!a)()`. Without them the output is invalid syntax (`a++.b`) or
+      // changes meaning (`++a.b` parses as `++(a.b)`, `await a.b` as
+      // `await (a.b)`, `!a()` as `!(a())`).
       switch (parent.type) {
         case "MemberExpression":
         case "OptionalMemberExpression":
