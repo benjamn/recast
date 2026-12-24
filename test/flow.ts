@@ -289,6 +289,13 @@ describe("type syntax", function () {
 
     // Classes
     check("class A {" + eol + "  a: number;" + eol + "}");
+    const babel = { parser: require("../parsers/babel") };
+    check("class A {" + eol + "  +a: number;" + eol + "}", babel);
+    check("class A {" + eol + "  +#a: number;" + eol + "}", babel);
+    check(
+      "class A {" + eol + "  declare static -#a: number;" + eol + "}",
+      babel,
+    );
     check("class A {" + eol + "  foo(a: number): string {}" + eol + "}");
     check("class A {" + eol + "  static foo(a: number): string {}" + eol + "}");
 
