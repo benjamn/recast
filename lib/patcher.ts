@@ -3,6 +3,7 @@ import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
+const Comment = types.namedTypes.Comment;
 const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
@@ -171,6 +172,14 @@ Pp.deleteComments = function (node) {
   });
 };
 
+function isCommentOutside(node: any, { start, end }: any) {
+  return (
+    Comment.check(node) &&
+    (comparePos(node.loc!.end, start) <= 0 ||
+      comparePos(node.loc!.start, end) >= 0)
+  );
+}
+
 export function getReprinter(path: any) {
   invariant(path instanceof FastPath);
 
@@ -186,10 +195,17 @@ export function getReprinter(path: any) {
 
   if (!lines || !findReprints(path, reprints)) return;
 
+  // The comments before and after this node are outside origLoc, so they
+  // can't be patched here. They are printed together with the node instead,
+  // see printComments and tryToReprintComments.
+  const innerReprints = reprints.filter(
+    (reprint) => !isCommentOutside(reprint.oldPath.getValue(), origLoc),
+  );
+
   return function (print: any) {
     const patcher = new Patcher(lines);
 
-    reprints.forEach(function (reprint) {
+    innerReprints.forEach(function (reprint) {
       const newNode = reprint.newPath.getValue();
       const oldNode = reprint.oldPath.getValue();
 

@@ -1032,6 +1032,39 @@ function runTestsForParser(parserId: any) {
     },
   );
 
+  // See issue #391.
+  pit("can edit the comment after a return argument", function () {
+    const ast = recast.parse("function f() {\n  return x/*old*/;\n}", {
+      parser,
+    });
+    ast.program.body[0].body.body[0].argument.comments[0].value = "new";
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", "  return x/*new*/;", "}"].join(eol),
+    );
+  });
+
+  pit("can edit a trailing comment and add a statement", function () {
+    const ast = recast.parse("a(); // old\nb();", { parser });
+    ast.program.body[0].comments[0].value = " new";
+    ast.program.body.push(b.expressionStatement(b.identifier("c")));
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["a(); // new", "b();", "c;"].join(eol),
+    );
+  });
+
+  // Babel also lists this comment among the trailingComments of a().
+  pit("can edit a leading comment and remove a statement", function () {
+    const ast = recast.parse("a();\n\n// old\nb();\nc();", { parser });
+    ast.program.body[1].comments[0].value = " new";
+    ast.program.body.pop();
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["a();", "", "// new", "b();"].join(eol),
+    );
+  });
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",
