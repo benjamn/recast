@@ -12,10 +12,11 @@ const linesModule = require("../lib/lines");
 import * as tsParser from "../parsers/typescript";
 
 describe("printer", function () {
-  // Text after a newline in a template literal is part of the string's
-  // value, so reusing the template's source somewhere with different
-  // indentation must leave those lines alone (issue #1419).
-  describe("reused template literal indentation", function () {
+  // Text after a newline in a template literal, or after a line continuation
+  // in a string literal, is part of the string's value, so reusing its source
+  // somewhere with different indentation must leave those lines alone (issue
+  // #1419).
+  describe("reused multiline string indentation", function () {
     const wrapInIf = (ast: any) => {
       ast.program.body = [
         b.ifStatement(b.identifier("c"), b.blockStatement(ast.program.body)),
@@ -60,6 +61,34 @@ describe("printer", function () {
         source: ["if (c) {", "  foo(`a", "  b`);", "}"],
         mutate: unwrapIf,
         expected: ["foo(`a", "  b`);"],
+      },
+      {
+        name: "a string with line continuations moved into a new block",
+        parsers: allParsers,
+        source: ["foo('a\\", "b\\", "  c');", "d;"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  foo('a\\", "b\\", "  c');", "  d;", "}"],
+      },
+      {
+        name: "a string with line continuations moved out of a block",
+        parsers: allParsers,
+        source: ["if (c) {", "  foo('a\\", "  b');", "}"],
+        mutate: unwrapIf,
+        expected: ["foo('a\\", "  b');"],
+      },
+      {
+        name: "a directive with a line continuation",
+        parsers: allParsers,
+        source: ["function f() {", "'a\\", "b';", "}"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  function f() {", "  'a\\", "b';", "  }", "}"],
+      },
+      {
+        name: "a string type with a line continuation",
+        parsers: ["babel", "flow", "typescript"],
+        source: ["type T = 'a\\", "b';"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  type T = 'a\\", "b';", "}"],
       },
       {
         // The edited quasi originally ended at the start of a line, so the
