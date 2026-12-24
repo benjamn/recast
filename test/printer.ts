@@ -77,6 +77,20 @@ describe("printer", function () {
         expected: ["foo('a\\", "  b');"],
       },
       {
+        name: "a directive with a line continuation",
+        parsers: allParsers,
+        source: ["function f() {", "'a\\", "b';", "}"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  function f() {", "  'a\\", "b';", "  }", "}"],
+      },
+      {
+        name: "a string type with a line continuation",
+        parsers: ["babel", "flow", "typescript"],
+        source: ["type T = 'a\\", "b';"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  type T = 'a\\", "b';", "}"],
+      },
+      {
         // The edited quasi originally ended at the start of a line, so the
         // rest of that line is reused after the new text and must not stop
         // the joined line from being reindented.

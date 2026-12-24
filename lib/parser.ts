@@ -123,8 +123,15 @@ export function parse(source: string, options?: Partial<Options>) {
   return new TreeCopier(lines, tokens).copy(file);
 }
 
+const stringTypes = [
+  "Literal",
+  "StringLiteral",
+  "DirectiveLiteral",
+  "StringLiteralTypeAnnotation",
+];
+
 function hasLineContinuation(node: any) {
-  if (node.type !== "Literal" && node.type !== "StringLiteral") {
+  if (!stringTypes.includes(node.type)) {
     return false;
   }
   const raw = node.extra?.raw ?? node.raw;
