@@ -4,6 +4,7 @@ import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
 const Expression = types.namedTypes.Expression;
+const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
@@ -15,6 +16,7 @@ import {
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
+  isCommentToken,
   isShorthandSpecifier,
 } from "./util";
 import FastPath from "./fast-path";
@@ -467,6 +469,43 @@ function lacksArrowParens(path: any) {
   return !!nextToken && nextToken.value === "=>";
 }
 
+// Whether the parent continues this expression with a property, arguments, a
+// template literal or `!`.
+function isFollowedByAccess(path: any) {
+  const node = path.getValue();
+  const parent = path.getParentNode();
+  switch (parent && parent.type) {
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return parent.object === node;
+    case "CallExpression":
+    case "OptionalCallExpression":
+    case "NewExpression":
+      return parent.callee === node;
+    case "TaggedTemplateExpression":
+      return parent.tag === node;
+    case "TSNonNullExpression":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Whether the source of a new expression looks like `new A` instead of
+// `new A()`.
+function lacksArguments(node: any) {
+  if (node.arguments.length > 0 || !node.loc?.tokens) {
+    return false;
+  }
+
+  const { tokens, start, end } = node.loc;
+  const [open, close] = tokens
+    .slice(start.token, end.token)
+    .filter((token: any) => !isCommentToken(token))
+    .slice(-2);
+  return open.value !== "(" || close.value !== ")";
+}
+
 function findChildReprints(newPath: any, oldPath: any, reprints: any) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
@@ -501,6 +540,17 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
     ArrowFunctionExpression.check(newNode) &&
     !canOmitArrowParens(newNode) &&
     lacksArrowParens(oldPath)
+  ) {
+    return false;
+  }
+
+  // Without its own `()`, `new A` would take the arguments or the property
+  // that follows it, as in `new A.b`.
+  if (
+    NewExpression.check(newNode) &&
+    isFollowedByAccess(newPath) &&
+    lacksArguments(oldNode) &&
+    !oldPath.hasParens()
   ) {
     return false;
   }

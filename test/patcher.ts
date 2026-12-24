@@ -488,3 +488,49 @@ describe("sibling children with shared source ranges", function () {
     },
   );
 });
+
+describe("new expressions without arguments", function () {
+  ["esprima", "acorn", "babel", "typescript", "flow"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+      const id = b.identifier("b");
+
+      function check(
+        source: string,
+        wrap: (node: any) => any,
+        expected: string,
+      ) {
+        const ast = recast.parse(source, { parser });
+        const statement = ast.program.body[0];
+        statement.expression = wrap(statement.expression);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+
+      it(parserName + " adds the arguments when needed", function () {
+        const template = b.templateLiteral(
+          [b.templateElement({ cooked: "b", raw: "b" }, true)],
+          [],
+        );
+        check("new A;", (n) => b.memberExpression(n, id), "new A().b;");
+        check("new A.c;", (n) => b.memberExpression(n, id), "new A.c().b;");
+        check("new (a());", (n) => b.memberExpression(n, id), "new (a())().b;");
+        check("new A;", (n) => b.callExpression(n, [id]), "new A()(b);");
+        check(
+          "new A;",
+          (n) => b.taggedTemplateExpression(n, template),
+          "new A()`b`;",
+        );
+      });
+
+      it(parserName + " keeps the source otherwise", function () {
+        check("new A;", (n) => b.callExpression(id, [n]), "b(new A);");
+        check("new A( );", (n) => b.memberExpression(n, id), "new A( ).b;");
+        check(
+          "(new A).c;",
+          (n) => Object.assign(n, { property: id }),
+          "(new A).b;",
+        );
+      });
+    },
+  );
+});
