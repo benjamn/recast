@@ -4,7 +4,7 @@ const b = types.builders;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
-import { fromString } from "./lines";
+import { fromString, Lines } from "./lines";
 import { attach as attachComments } from "./comments";
 import * as util from "./util";
 import { Options } from "./options";
@@ -146,6 +146,49 @@ function hasLineContinuation(node: any) {
   return typeof raw === "string" && /\\[\r\n]/.test(raw);
 }
 
+// A line break with the spaces after it, an escape sequence, or other text.
+const templateTextExp =
+  /(\\?\r?\n)( *)|\\(?:u\{([^}]*)\}|u.{4}|x..|[^])|[^\\\r\n]+/g;
+
+// The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
+// at the start of a line in a template literal is part of its value, so put
+// back what the real source has there.
+function restoreTemplateWhitespace(node: any, lines: Lines) {
+  const { raw, cooked } = node.value;
+  // The cooked value is null if a tagged template has an invalid escape.
+  const hasCooked = typeof cooked === "string";
+  let line = node.loc.start.line;
+  let cookedPos = 0;
+  let newCooked = "";
+
+  node.value.raw = raw.replace(
+    templateTextExp,
+    (text: string, lineBreak?: string, spaces?: string, codePoint?: string) => {
+      let cookedLength = text.length;
+      let whitespace = "";
+      if (lineBreak) {
+        // A backslash before the line break removes it from the cooked value.
+        cookedLength = lineBreak[0] === "\\" ? 0 : 1;
+        whitespace = lines.getLeadingWhitespace(++line);
+      } else if (text[0] === "\\") {
+        cookedLength = parseInt(codePoint!, 16) > 0xffff ? 2 : 1;
+      }
+
+      if (hasCooked) {
+        newCooked += cooked.slice(cookedPos, cookedPos + cookedLength);
+        newCooked += whitespace;
+        cookedPos += cookedLength + (spaces ? spaces.length : 0);
+      }
+
+      return lineBreak ? lineBreak + whitespace : text;
+    },
+  );
+
+  if (hasCooked) {
+    node.value.cooked = newCooked;
+  }
+}
+
 interface TreeCopierType {
   lines: any;
   tokens: any[];
@@ -257,6 +300,9 @@ TCp.copy = function (node) {
       loc.end.line > loc.start.line
     ) {
       this.lines.lockIndentation(loc.start.line + 1, loc.end.line);
+      if (type === "TemplateElement") {
+        restoreTemplateWhitespace(node, this.lines);
+      }
     }
   }
 

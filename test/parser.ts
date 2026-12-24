@@ -247,6 +247,28 @@ function runTestsForParser(parserId: string) {
     check("`a\n${3}\nb`");
     check("`${`${3}`}`");
   });
+
+  it("[" + parserName + "] keeps tabs in template literal values", function () {
+    function check(template: string, ...cooked: string[]) {
+      const ast = parse("x = " + template, { parser });
+      const { quasis } = ast.program.body[0].expression.right;
+      assert.deepStrictEqual(
+        quasis.map((quasi: any) => quasi.value.cooked),
+        cooked,
+      );
+      assert.strictEqual(
+        quasis.map((quasi: any) => quasi.value.raw).join("${y}"),
+        template.slice(1, -1),
+      );
+    }
+
+    check("`\n\ta\n\t\tb\n`", "\n\ta\n\t\tb\n");
+    check("`\n  \ta\n\t b\n\t`", "\n  \ta\n\t b\n\t");
+    check("`a\n\t${y}\n\tb`", "a\n\t", "\n\tb");
+    // Escape sequences have different lengths in the raw and cooked values.
+    check("`\\n\\x41\\u0042\\u{1F600}\n\ta`", "\nAB\u{1F600}\n\ta");
+    check("`a\\\n\tb\\\\\n\tc`", "a\tb\\\n\tc");
+  });
 }
 
 // The token indices recast records on every node.loc are computed incrementally

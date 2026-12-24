@@ -276,6 +276,13 @@ export class Lines {
     }
   }
 
+  // The whitespace that line (1-based) starts with in the source, where a tab
+  // is still a tab.
+  getLeadingWhitespace(line: number) {
+    const info = this.infos[line - 1];
+    return info.line.slice(0, info.sliceStart);
+  }
+
   getIndentAt(line: number) {
     invariant(line >= 1, "no line " + line + " (line numbers start from 1)");
     return Math.max(this.infos[line - 1].indent, 0);
@@ -794,6 +801,21 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable) fromStringCache[string] = lines;
 
   return lines;
+}
+
+// Like fromString, but for text that must be printed exactly as it is, such as
+// that of a template literal: leading whitespace is not indentation here, so
+// no option may change it.
+export function fromVerbatimString(string: string): Lines {
+  return new Lines(
+    string.split(lineTerminatorSeqExp).map((line) => ({
+      line: line,
+      indent: 0,
+      locked: false,
+      sliceStart: 0,
+      sliceEnd: line.length,
+    })),
+  ).lockIndentTail();
 }
 
 function isOnlyWhitespace(string: string) {
