@@ -76,10 +76,17 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   config.sourceFileName = null;
 
   // Non-destructively modifies options with overrides, and returns a
-  // new print function that uses the modified options.
+  // new print function that uses the modified options. Its caller can omit
+  // the comments of a node to print them separately.
   function makePrintFunctionWith(options: any, overrides: any) {
     options = Object.assign({}, options, overrides);
-    return (path: any) => print(path, options);
+    return (path: any, { includeComments = options.includeComments } = {}) =>
+      print(
+        path,
+        includeComments === options.includeComments
+          ? options
+          : Object.assign({}, options, { includeComments }),
+      );
   }
 
   function print(path: any, options: any) {
@@ -155,8 +162,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     // Print the entire AST generically.
-    function printGenerically(path: any) {
-      return printComments(path, (path: any) =>
+    function printGenerically(path: any, { includeComments = true } = {}) {
+      const printWithoutComments = (path: any) =>
         genericPrint(
           path,
           config,
@@ -165,8 +172,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
             avoidRootParens: false,
           },
           printGenerically,
-        ),
-      );
+        );
+
+      return includeComments
+        ? printComments(path, printWithoutComments)
+        : printWithoutComments(path);
     }
 
     const path = FastPath.from(ast);
@@ -2282,22 +2292,12 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         path.call(print, "typeAnnotation"),
       ]);
 
-    case "TSTypeLiteral": {
-      const members = fromString("\n").join(
-        path.map(print, "members").map((member: Lines) => {
-          if (lastNonSpaceCharacter(member) !== ";") {
-            return member.concat(";");
-          }
-          return member;
-        }),
-      );
-
+    case "TSTypeLiteral":
       return printBracedBody(
         printDanglingComments(path, print),
-        members,
+        printTypeMembers(path, "members", options, print),
         options,
       );
-    }
 
     case "TSEnumMember":
       parts.push(path.call(print, "id"));
@@ -2568,21 +2568,12 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         path.call(print, "typeParameters"),
       ]);
 
-    case "TSInterfaceBody": {
-      const lines = fromString("\n").join(
-        path.map(print, "body").map((element: Lines) => {
-          if (lastNonSpaceCharacter(element) !== ";") {
-            return element.concat(";");
-          }
-          return element;
-        }),
-      );
+    case "TSInterfaceBody":
       return printBracedBody(
         printDanglingComments(path, print),
-        lines,
+        printTypeMembers(path, "body", options, print),
         options,
       );
-    }
 
     case "TSImportType":
       parts.push("import(", path.call(print, "argument"));
@@ -2734,6 +2725,34 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       debugger;
       throw new Error("unknown type: " + JSON.stringify(n.type));
   }
+}
+
+// Prints the members of an interface or a type literal, each one followed by
+// a separator.
+function printTypeMembers(
+  path: any,
+  name: "body" | "members",
+  options: any,
+  print: any,
+): Lines {
+  // Keep commas if the original source uses them.
+  const usesCommas = path.getValue()[name].some(({ loc }: any) => {
+    const next =
+      options.reuseWhitespace && loc?.lines && loc.lines.skipSpaces(loc.end);
+    return next && loc.lines.charAt(next) === ",";
+  });
+  const separator = usesCommas ? "," : ";";
+
+  return fromString("\n").join(
+    path.map((memberPath: any) => {
+      const member = memberPath.getValue();
+      return printComments(memberPath, (path: any) => {
+        const lines = print(path, { includeComments: false });
+        // The separator goes in front of any trailing comments.
+        return path.getValue() === member ? lines.concat(separator) : lines;
+      });
+    }, name),
+  );
 }
 
 // Prints `{}` when there is nothing inside, and otherwise puts any

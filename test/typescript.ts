@@ -471,6 +471,137 @@ describe("TypeScript", function () {
     );
   });
 
+  describe("separators of interface and type literal members", function () {
+    const b = recast.types.builders;
+
+    function addMember(members: any[]) {
+      members.push(
+        b.tsPropertySignature(
+          b.identifier("c"),
+          b.tsTypeAnnotation(b.tsBooleanKeyword()),
+        ),
+      );
+    }
+
+    function makeOptional(members: any[]) {
+      members[0].optional = true;
+    }
+
+    function check(
+      edit: (members: any[]) => void,
+      input: string[],
+      expected: string[],
+    ) {
+      const ast = recast.parse(input.join(eol), { parser });
+      const [node] = ast.program.body;
+      edit(node.body ? node.body.body : node.typeAnnotation.members);
+
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected.join(eol));
+      recast.parse(code, { parser });
+    }
+
+    it("keeps commas when a member is added", function () {
+      check(
+        addMember,
+        ["interface A {", "  a: string,", "  b(): void,", "}"],
+        ["interface A {", "  a: string,", "  b(): void,", "  c: boolean,", "}"],
+      );
+      check(
+        addMember,
+        ["type A = { a: string, b: number };"],
+        ["type A = {", "  a: string,", "  b: number,", "  c: boolean,", "};"],
+      );
+    });
+
+    it("prints separators in front of trailing comments", function () {
+      check(
+        addMember,
+        ["interface A {", "  a: string; // one", "  b: number // two", "}"],
+        [
+          "interface A {",
+          "  a: string; // one",
+          "  b: number; // two",
+          "  c: boolean;",
+          "}",
+        ],
+      );
+    });
+
+    it("doesn't move separators into comments", function () {
+      check(
+        addMember,
+        ["interface A {", "  a: string // one", "  ;", "}"],
+        ["interface A {", "  a: string // one", "  ;", "  c: boolean;", "}"],
+      );
+      check(
+        addMember,
+        ["type A = {", "  a: string // one", "  , b(): void", "};"],
+        [
+          "type A = {",
+          "  a: string // one",
+          "  ,",
+          "  b(): void,",
+          "  c: boolean,",
+          "};",
+        ],
+      );
+    });
+
+    it("keeps the separator of a changed member", function () {
+      check(
+        makeOptional,
+        ["type A = { a: string; b: number };"],
+        ["type A = { a?: string; b: number };"],
+      );
+      check(
+        makeOptional,
+        ["type A = { a: string, b: number };"],
+        ["type A = { a?: string, b: number };"],
+      );
+      check(
+        makeOptional,
+        ["interface A {", "  a: string; // one", "  b: number;", "}"],
+        ["interface A {", "  a?: string; // one", "  b: number;", "}"],
+      );
+    });
+
+    it("prints separators in front of trailing comments in prettyPrint", function () {
+      const input = [
+        "interface A {",
+        "  a: string // one",
+        "  b(): void",
+        "}",
+        "type B = {",
+        "  a: string // one",
+        "};",
+      ];
+      const ast = recast.parse(input.join(eol), { parser });
+
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        [
+          "interface A {",
+          "  a: string; // one",
+          "  b(): void;",
+          "}",
+          "",
+          "type B = {",
+          "  a: string; // one",
+          "};",
+        ].join(eol),
+      );
+    });
+
+    it("doesn't add a separator to a changed member without one", function () {
+      check(
+        makeOptional,
+        ["interface A {", "  a: string // one", "  b: number", "}"],
+        ["interface A {", "  a?: string // one", "  b: number", "}"],
+      );
+    });
+  });
+
   it("TSMappedType: keeps the as clause when reprinting", function () {
     const code = 'type A<T> = { [K in keyof T as Exclude<K, "x">]: T[K] };';
     const ast = recast.parse(code, { parser });
