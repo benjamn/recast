@@ -373,3 +373,57 @@ describe("ecmaVersion option", function () {
     );
   });
 });
+
+describe("tokens of custom parsers", function () {
+  // The README suggests passing Acorn itself as the parser. It leaves
+  // ast.tokens undefined, so recast used to tokenize the source again with
+  // Esprima, which threw for syntax that only Acorn knows (#834).
+  const acorn = require("acorn");
+  const unknownToEsprima = [
+    ["BigInt literals", "const n = 1n;\n"],
+    ["numeric separators", "const n = 1_000;\n"],
+    ["private fields", "class A {\n  #x = 1;\n}\n"],
+  ];
+
+  unknownToEsprima.forEach(function ([label, code]) {
+    it(`parses and reprints ${label} with acorn as the parser`, function () {
+      const ast = parse(code, { parser: acorn, ecmaVersion: 2022 } as any);
+      assert.strictEqual(new Printer().print(ast).code, code);
+    });
+  });
+
+  it("uses the same tokens as the preconfigured acorn parser", function () {
+    const code = "const n = 1n; // comment\n";
+    const getTokens = (parser: any) =>
+      parse(code, { parser }).tokens.map(({ value, loc }: any) => [
+        value,
+        loc.start.line,
+        loc.start.column,
+        loc.end.column,
+      ]);
+    assert.deepStrictEqual(
+      getTokens(acorn),
+      getTokens(require("../parsers/acorn")),
+    );
+  });
+
+  [
+    ["no tokens", { onToken: null }],
+    ["tokens without locations", { locations: false }],
+  ].forEach(function ([label, overrides]: any) {
+    it(`falls back to esprima for a parser that reports ${label}`, function () {
+      const code = "var x = 1;\n";
+      const ast = parse(code, {
+        parser: {
+          parse: (source: string, options: any) =>
+            acorn.parse(source, { ...options, ...overrides }),
+        },
+      });
+      assert.deepStrictEqual(
+        ast.tokens.map((token: any) => token.value),
+        ["var", "x", "=", "1", ";"],
+      );
+      assert.strictEqual(new Printer().print(ast).code, code);
+    });
+  });
+});

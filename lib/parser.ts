@@ -21,6 +21,7 @@ export function parse(source: string, options?: Partial<Options>) {
   });
 
   let comments: any[] = [];
+  const collectedTokens: any[] = [];
   const ast = options.parser.parse(sourceWithoutTabs, {
     jsx: true,
     loc: true,
@@ -28,20 +29,27 @@ export function parse(source: string, options?: Partial<Options>) {
     range: options.range,
     comment: true,
     onComment: comments,
+    onToken: collectedTokens,
     tolerant: util.getOption(options, "tolerant", true),
     ecmaVersion: util.getOption(options, "ecmaVersion", 2020),
     sourceType: util.getOption(options, "sourceType", "module"),
   });
 
-  // Use ast.tokens if possible, and otherwise fall back to the Esprima
-  // tokenizer. All the preconfigured ../parsers/* expose ast.tokens
-  // automatically, but custom parsers might need additional configuration
-  // to avoid this fallback.
-  const tokens: any[] = Array.isArray(ast.tokens)
-    ? ast.tokens
-    : require("esprima").tokenize(sourceWithoutTabs, {
-        loc: true,
-      });
+  // Use ast.tokens if possible, then the tokens the parser reported through
+  // onToken (as Acorn does), and otherwise fall back to the Esprima tokenizer,
+  // which rejects syntax that Esprima does not know. All the preconfigured
+  // ../parsers/* expose ast.tokens automatically, but custom parsers might
+  // need additional configuration to avoid this fallback.
+  let tokens: any[];
+  if (Array.isArray(ast.tokens)) {
+    tokens = ast.tokens;
+  } else if (collectedTokens[0]?.loc) {
+    tokens = collectedTokens;
+  } else {
+    tokens = require("esprima").tokenize(sourceWithoutTabs, {
+      loc: true,
+    });
+  }
 
   // We will reattach the tokens array to the file object below.
   delete ast.tokens;
