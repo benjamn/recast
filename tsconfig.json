@@ -2,6 +2,7 @@
   "compilerOptions": {
     "target": "es2022",
     "lib": ["es2022"],
+    "types": ["mocha", "node"],
     "module": "node16",
     "declaration": true,
     "rootDir": ".",

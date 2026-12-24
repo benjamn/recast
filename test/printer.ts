@@ -3167,7 +3167,7 @@ describe("printer", function () {
     it("prints optional calls, binding patterns, and modifiers", function () {
       [
         "const optional = factory?.<number>();",
-        "const array = ([value]?: [number]) => value;",
+        "type ArrayFn = ([value]?: [number]) => void;",
         "type Factory = abstract new () => X;",
         "type Query = typeof Foo<string>;",
         "interface Variance<in T, out U> {}",
@@ -3196,16 +3196,16 @@ describe("printer", function () {
 
       check(
         [
-          "const object = (",
+          "type ObjectFn = (",
           "    {",
           "        value",
           "    }?: {",
           "        value: number;",
           "    }",
-          ") => value;",
+          ") => void;",
         ].join(eol),
         undefined,
-        "const object = ({ value }?: { value: number }) => value;",
+        "type ObjectFn = ({ value }?: { value: number }) => void;",
       );
 
       check(
