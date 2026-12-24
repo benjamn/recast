@@ -696,6 +696,47 @@ function runTestsForParser(parserId: any) {
       changed: ["class A {", "  // c", "  m() {}", "}"],
     },
     {
+      name: "call, block comment",
+      source: ["f(/* c */);"],
+      append: (ast) =>
+        ast.program.body[0].expression.arguments.push(b.literal(1)),
+      pretty: ["f(/* c */);"],
+      changed: ["f(/* c */ 1);"],
+    },
+    {
+      name: "new, line comment",
+      source: ["new A(", "  // c", ");"],
+      append: (ast) =>
+        ast.program.body[0].expression.arguments.push(b.literal(1)),
+      pretty: ["new A(", "  // c", ");"],
+      changed: ["new A(", "  // c", "  1", ");"],
+    },
+    {
+      name: "exported function, line comment",
+      source: ["export function f(", "  // c", ") {}"],
+      append: (ast) =>
+        ast.program.body[0].declaration.params.push(b.identifier("a")),
+      pretty: ["export function f(", "  // c", ") {}"],
+      changed: ["export function f(", "  // c", "  a", ") {}"],
+    },
+    {
+      name: "arrow function, several comments",
+      source: ["const f = (/* c */ /* d */) => {};"],
+      append: (ast) => declaration(ast).init.params.push(b.identifier("a")),
+      pretty: ["const f = (", "  /* c */", "  /* d */", ") => {};"],
+      changed: ["const f = (", "  /* c */", "  /* d */", "  a", ") => {};"],
+    },
+    {
+      name: "method, block comment",
+      source: ["class A {", "  m(/* c */) {}", "}"],
+      append: (ast) => {
+        const [method] = ast.program.body[0].body.body;
+        (method.value || method).params.push(b.identifier("a"));
+      },
+      pretty: ["class A {", "  m(/* c */) {}", "}"],
+      changed: ["class A {", "  m(/* c */ a) {}", "}"],
+    },
+    {
       name: "program",
       source: ["// c", ""],
       append: (ast) =>
@@ -838,9 +879,9 @@ function runTestsForParser(parserId: any) {
     funExp.original = null;
 
     const comments = funExp.body.comments;
-    assert.strictEqual(comments.length, 4);
+    assert.strictEqual(comments.length, 3);
     funExp.id = comments.shift();
-    funExp.params.push(comments.shift());
+    funExp.params.push(funExp.comments.shift());
     funExp.body.body.push(comments.pop());
 
     assert.strictEqual(recast.print(ast).code, code);

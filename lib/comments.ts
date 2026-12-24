@@ -4,7 +4,7 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
 import { Lines, concat } from "./lines";
-import { comparePos, fixFaultyLocations } from "./util";
+import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -127,6 +127,58 @@ function decorateComment(node: Node, comment: Comment, lines: Lines) {
   }
 }
 
+// Whether there is nothing but whitespace and other comments between the
+// given comment and a pair of parentheses around it.
+function isAloneInParens(comments: any[], index: number, lines: Lines) {
+  const areAdjacent = (i: number) =>
+    lines
+      .slice(comments[i].loc.end, comments[i + 1].loc.start)
+      .isOnlyWhitespace();
+
+  let first = index;
+  while (first > 0 && areAdjacent(first - 1)) {
+    --first;
+  }
+
+  let last = index;
+  while (last < comments.length - 1 && areAdjacent(last)) {
+    ++last;
+  }
+
+  const open = lines.skipSpaces(comments[first].loc.start, true);
+  const close = lines.skipSpaces(comments[last].loc.end);
+  return (
+    !!open &&
+    lines.prevPos(open) &&
+    lines.charAt(open) === "(" &&
+    !!close &&
+    lines.charAt(close) === ")"
+  );
+}
+
+// Finds the call without arguments or the function without parameters that
+// has the given comment between its parentheses, as in `f(/* none */)`.
+function getEmptyParensOwner(comments: any[], index: number, lines: Lines) {
+  let owner = comments[index].enclosingNode;
+  if (!owner) {
+    return null;
+  }
+
+  // These functions have no .loc of their own, see fixFaultyLocations.
+  if (owner.declaration && isExportDeclaration(owner)) {
+    owner = owner.declaration;
+  } else if (n.Function.check(owner.value)) {
+    owner = owner.value;
+  }
+
+  const contents = owner.arguments || owner.params || owner.parameters;
+  return isArray.check(contents) &&
+    contents.length === 0 &&
+    isAloneInParens(comments, index, lines)
+    ? owner
+    : null;
+}
+
 export function attach(comments: any[], ast: any, lines: any) {
   if (!isArray.check(comments)) {
     return;
@@ -134,15 +186,19 @@ export function attach(comments: any[], ast: any, lines: any) {
 
   const tiesToBreak: any[] = [];
 
-  comments.forEach(function (comment) {
+  comments.forEach(function (comment, index) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
 
     const pn = comment.precedingNode;
     const en = comment.enclosingNode;
     const fn = comment.followingNode;
+    const emptyParensOwner = getEmptyParensOwner(comments, index, lines);
 
-    if (pn && fn) {
+    if (emptyParensOwner) {
+      breakTies(tiesToBreak, lines);
+      addDanglingComment(emptyParensOwner, comment);
+    } else if (pn && fn) {
       const tieCount = tiesToBreak.length;
       if (tieCount > 0) {
         const lastTie = tiesToBreak[tieCount - 1];
