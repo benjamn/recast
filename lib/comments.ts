@@ -127,39 +127,42 @@ function decorateComment(node: Node, comment: Comment, lines: Lines) {
   }
 }
 
-// Whether there is nothing but whitespace and other comments between the
-// given comment and a pair of parentheses around it.
-function isAloneInParens(comments: any[], index: number, lines: Lines) {
-  const areAdjacent = (i: number) =>
-    lines
-      .slice(comments[i].loc.end, comments[i + 1].loc.start)
-      .isOnlyWhitespace();
+// Finds the comments that have nothing but whitespace and other comments
+// between them and a pair of parentheses, as in `f(/* none */)`.
+function findCommentsAloneInParens(comments: any[], lines: Lines) {
+  const found = new Set<any>();
+  let group: any[] = [];
 
-  let first = index;
-  while (first > 0 && areAdjacent(first - 1)) {
-    --first;
-  }
+  comments.forEach(function (comment, index) {
+    group.push(comment);
 
-  let last = index;
-  while (last < comments.length - 1 && areAdjacent(last)) {
-    ++last;
-  }
+    const close = lines.skipSpaces(comment.loc.end);
+    const next = comments[index + 1];
+    if (close && next && comparePos(close, next.loc.start) === 0) {
+      return;
+    }
 
-  const open = lines.skipSpaces(comments[first].loc.start, true);
-  const close = lines.skipSpaces(comments[last].loc.end);
-  return (
-    !!open &&
-    lines.prevPos(open) &&
-    lines.charAt(open) === "(" &&
-    !!close &&
-    lines.charAt(close) === ")"
-  );
+    const open = lines.skipSpaces(group[0].loc.start, true);
+    if (
+      open &&
+      lines.prevPos(open) &&
+      lines.charAt(open) === "(" &&
+      close &&
+      lines.charAt(close) === ")"
+    ) {
+      group.forEach((comment) => found.add(comment));
+    }
+
+    group = [];
+  });
+
+  return found;
 }
 
 // Finds the call without arguments or the function without parameters that
-// has the given comment between its parentheses, as in `f(/* none */)`.
-function getEmptyParensOwner(comments: any[], index: number, lines: Lines) {
-  let owner = comments[index].enclosingNode;
+// has the given comment, which is alone in parentheses, between its own.
+function getEmptyParensOwner(comment: any) {
+  let owner = comment.enclosingNode;
   if (!owner) {
     return null;
   }
@@ -172,11 +175,7 @@ function getEmptyParensOwner(comments: any[], index: number, lines: Lines) {
   }
 
   const contents = owner.arguments || owner.params || owner.parameters;
-  return isArray.check(contents) &&
-    contents.length === 0 &&
-    isAloneInParens(comments, index, lines)
-    ? owner
-    : null;
+  return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
 export function attach(comments: any[], ast: any, lines: any) {
@@ -185,15 +184,18 @@ export function attach(comments: any[], ast: any, lines: any) {
   }
 
   const tiesToBreak: any[] = [];
+  const aloneInParens = findCommentsAloneInParens(comments, lines);
 
-  comments.forEach(function (comment, index) {
+  comments.forEach(function (comment) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
 
     const pn = comment.precedingNode;
     const en = comment.enclosingNode;
     const fn = comment.followingNode;
-    const emptyParensOwner = getEmptyParensOwner(comments, index, lines);
+    const emptyParensOwner = aloneInParens.has(comment)
+      ? getEmptyParensOwner(comment)
+      : null;
 
     if (emptyParensOwner) {
       breakTies(tiesToBreak, lines);

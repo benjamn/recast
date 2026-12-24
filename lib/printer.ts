@@ -1836,7 +1836,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
       const hasTypeParameters = !!n.typeParameters;
       const needsParens =
-        hasTypeParameters || n.params.length !== 1 || n.params[0].name;
+        hasTypeParameters ||
+        n.params.length !== 1 ||
+        n.params[0].name ||
+        !printDanglingComments(path, print).isEmpty();
 
       parts.push(
         hasTypeParameters ? path.call(print, "typeParameters") : "",
