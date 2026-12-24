@@ -300,7 +300,11 @@ function breakTies(tiesToBreak: any[], lines: any) {
   // An exported declaration has no .loc of its own, see fixFaultyLocations.
   const enclosingNode = tiesToBreak[0].enclosingNode;
   const declaration = enclosingNode?.declaration || enclosingNode;
-  if (/^TS(TypeAlias|Interface|Module)Declaration$/.test(declaration?.type)) {
+  if (
+    n.TSTypeAliasDeclaration.check(declaration) ||
+    n.TSInterfaceDeclaration.check(declaration) ||
+    n.TSModuleDeclaration.check(declaration)
+  ) {
     const indexOfFirstLineComment = tiesToBreak.findIndex(
       ({ type }) => type === "Line" || type === "CommentLine",
     );
