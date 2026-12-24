@@ -275,14 +275,6 @@ FPp.hasParens = function () {
   return false;
 };
 
-function isCommentToken(token: any) {
-  // The babel, babel-ts, typescript and flow parsers include comments in
-  // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
-  // whereas syntactic tokens carry a token-type object.
-  const type = token && token.type;
-  return type === "CommentLine" || type === "CommentBlock";
-}
-
 FPp.getPrevToken = function (node) {
   node = node || this.getNode();
   const loc = node && node.loc;
@@ -291,11 +283,11 @@ FPp.getPrevToken = function (node) {
     let index = loc.start.token - 1;
     // Comments are not syntax. Skip them so that a comment between a node and
     // its opening parenthesis does not hide the parenthesis from hasParens.
-    while (index > 0 && isCommentToken(tokens[index])) {
+    while (index > 0 && util.isCommentToken(tokens[index])) {
       index--;
     }
     const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(rootLoc.start, token.loc.start) <= 0) {
@@ -312,11 +304,11 @@ FPp.getNextToken = function (node) {
   const tokens = loc && loc.tokens;
   if (tokens && loc.end.token < tokens.length) {
     let index = loc.end.token;
-    while (index < tokens.length - 1 && isCommentToken(tokens[index])) {
+    while (index < tokens.length - 1 && util.isCommentToken(tokens[index])) {
       index++;
     }
     const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(token.loc.end, rootLoc.end) <= 0) {

@@ -487,6 +487,80 @@ describe("TypeScript", function () {
     );
   });
 
+  describe("definite assignment assertions of variables", function () {
+    const b = recast.types.builders;
+
+    it("prints them", function () {
+      const code = "export let a!: string, b: number, c!: T<U>;";
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+
+    function check(
+      input: string,
+      edit: (declarator: any, declaration: any) => void,
+      expected: string,
+    ) {
+      const ast = recast.parse(input, { parser });
+      const [declaration] = ast.program.body;
+      edit(declaration.declarations[0], declaration);
+
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      recast.parse(code, { parser });
+    }
+
+    it("keeps them when the variable is renamed", function () {
+      check(
+        "let a!: number, b  = 1;",
+        (declarator) => {
+          declarator.id.name = "c";
+        },
+        "let c!: number, b  = 1;",
+      );
+    });
+
+    it("adds and removes them", function () {
+      check(
+        "let a: number;",
+        (declarator) => {
+          declarator.definite = true;
+        },
+        "let a!: number;",
+      );
+      check(
+        "let a! /* why? */: number;",
+        (declarator) => {
+          declarator.definite = false;
+        },
+        "let a/* why? */: number;",
+      );
+    });
+
+    it("doesn't mistake a comment for one", function () {
+      check(
+        "let a/*!*/: number;",
+        (declarator) => {
+          declarator.definite = true;
+        },
+        "let a!/*!*/: number;",
+      );
+      check("let   a /*!*/  : number;", () => {}, "let   a /*!*/  : number;");
+    });
+
+    it("doesn't copy them into a new declarator", function () {
+      check(
+        "let a!: number;",
+        (declarator, declaration) => {
+          declaration.declarations = [
+            b.variableDeclarator(declarator.id, b.numericLiteral(1)),
+          ];
+        },
+        "let a: number = 1;",
+      );
+    });
+  });
+
   it("TSInstantiationExpression: round trip", function () {
     const code = [
       "const makeHammerBox = makeBox<Hammer>;",
