@@ -671,6 +671,30 @@ describe("TypeScript", function () {
       recast.parse(code, { parser });
     });
   });
+
+  it("keeps line comments out of the head of a declaration", function () {
+    [
+      'type A = // one\n"a" | "b";',
+      'export type A = // one\n// two\n"a";',
+      "declare type A<T> /* one */ = // two\nT;",
+      "interface A // one\n{\n  a: 1;\n}",
+      "interface A<T> extends B<T> // one\n{}",
+      "namespace A // one\n{}",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, code.split("\n").join(eol));
+    });
+  });
+
+  it("keeps a line comment before the type of a changed alias", function () {
+    const ast = recast.parse('type A = // one\n  | "a"\n  | "b";', { parser });
+    ast.program.body[0].declare = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["declare type A = // one", '| "a"', '| "b";'].join(eol),
+    );
+  });
 });
 
 testReprinting(
