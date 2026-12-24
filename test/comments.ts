@@ -1118,4 +1118,29 @@ function runTestsForParser(parserId: any) {
       assert.strictEqual(recast.print(ast).code, code);
     });
   });
+
+  pit("keeps the next clause out of // comments after a block", function () {
+    [
+      "try {} // one\ncatch (e) {}",
+      "try {} // one\nfinally {}",
+      "try {} // {one}\ncatch (e) {} finally {}",
+      "if (a) {} // {one}\nelse {}",
+      "do {} // {one}\nwhile (a);",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, code.split("\n").join(eol));
+    });
+  });
+
+  pit("adds a finally clause after a // comment", function () {
+    const ast = recast.parse("try {\n  a();\n} // one\ncatch (e) {}", {
+      parser,
+    });
+    ast.program.body[0].finalizer = b.blockStatement([]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["try {", "  a();", "} // one", "catch (e) {} finally {}"].join(eol),
+    );
+  });
 }

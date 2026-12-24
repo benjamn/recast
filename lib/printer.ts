@@ -1253,22 +1253,27 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         path.call(print, "body"),
       ]);
 
-    case "TryStatement":
-      parts.push("try ", path.call(print, "block"));
+    case "TryStatement": {
+      const clauses = [path.call(print, "block")];
 
       if (n.handler) {
-        parts.push(" ", path.call(print, "handler"));
+        clauses.push(path.call(print, "handler"));
       } else if (n.handlers) {
-        path.each(function (handlerPath: any) {
-          parts.push(" ", print(handlerPath));
-        }, "handlers");
+        clauses.push(...path.map(print, "handlers"));
       }
 
       if (n.finalizer) {
-        parts.push(" finally ", path.call(print, "finalizer"));
+        clauses.push(concat(["finally ", path.call(print, "finalizer")]));
       }
 
+      parts.push("try ");
+      clauses.forEach((clause: any, i: number) => {
+        if (i > 0) parts.push(endsWithBrace(clauses[i - 1]) ? " " : "\n");
+        parts.push(clause);
+      });
+
       return concat(parts);
+    }
 
     case "CatchClause":
       parts.push("catch ");
@@ -3315,7 +3320,9 @@ function lastNonSpaceCharacter(lines: any) {
 }
 
 function endsWithBrace(lines: any) {
-  return lastNonSpaceCharacter(lines) === "}";
+  // The brace must not be part of a // comment that follows a block.
+  const lastLine = lines.slice({ line: lines.length, column: 0 }).toString();
+  return lastNonSpaceCharacter(lines) === "}" && !/\}\s*\/\//.test(lastLine);
 }
 
 function swapQuotes(str: string) {
