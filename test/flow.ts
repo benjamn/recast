@@ -378,4 +378,61 @@ describe("type syntax", function () {
       "type F = (/* c */ number) => void;",
     );
   });
+
+  describe("type arguments in fields used by newer parsers", () => {
+    const { typeParameterInstantiation, stringTypeAnnotation } = types.builders;
+
+    // Moves `Foo<T>` arguments to the fields that newer parsers put them in.
+    function renameTypeArguments(node: any) {
+      if (!node || typeof node !== "object") return;
+      for (const [from, to] of [
+        ["typeParameters", "typeArguments"],
+        ["superTypeParameters", "superTypeArguments"],
+      ]) {
+        if (node[from]?.type === "TypeParameterInstantiation") {
+          node[to] = node[from];
+          delete node[from];
+        }
+      }
+      for (const key of Object.keys(node)) {
+        if (key !== "loc" && key !== "original") renameTypeArguments(node[key]);
+      }
+    }
+
+    [
+      "type A = X<T>;",
+      "type A = X.Y<T<U>>;",
+      "opaque type A<T>: X<T> = B<T>;",
+      "interface A extends B<T> {}",
+      "declare class A extends B<T> {}",
+      "class A extends B<T> implements C<T> {}",
+    ].forEach((source) => {
+      it(`prints ${source}`, () => {
+        const ast = parse(source, flowParserParseOptions);
+        renameTypeArguments(ast.program);
+        assert.strictEqual(printer.printGenerically(ast).code, source);
+      });
+    });
+
+    it("prints type arguments of typeof types", () => {
+      const ast = parse("type A = typeof x;", flowParserParseOptions);
+      ast.program.body[0].right.typeArguments = typeParameterInstantiation([
+        stringTypeAnnotation(),
+      ]);
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        "type A = typeof x<string>;",
+      );
+    });
+
+    it("prints type arguments of JSX elements", () => {
+      const ast = parse("<Foo a />;", flowParserParseOptions);
+      ast.program.body[0].expression.openingElement.typeArguments =
+        typeParameterInstantiation([stringTypeAnnotation()]);
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        "<Foo<string> a />;",
+      );
+    });
+  });
 });

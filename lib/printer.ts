@@ -1424,6 +1424,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       parts.push("<", path.call(print, "name"));
       const typeDefPart = path.call(print, "typeParameters");
       if (typeDefPart.length) parts.push(typeDefPart);
+      parts.push(path.call(print, "typeArguments"));
       const attrParts: any[] = [];
 
       path.each(function (attrPath: any) {
@@ -1556,6 +1557,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
           " extends ",
           path.call(print, "superClass"),
           path.call(print, "superTypeParameters"),
+          path.call(print, "superTypeArguments"),
         );
       }
 
@@ -1886,6 +1888,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         path.call(print, "id"),
         path.call(print, "typeParameters"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "DeclareInterface":
@@ -1924,6 +1927,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         path.call(print, "id"),
         path.call(print, "typeParameters"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "IntersectionTypeAnnotation":
@@ -2085,6 +2089,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         fromString("typeof ", options),
         path.call(print, "argument"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "IndexedAccessType":
