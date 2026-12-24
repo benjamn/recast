@@ -537,6 +537,17 @@ describe("TypeScript", function () {
       );
     });
 
+    it("doesn't mistake a comment for one", function () {
+      check(
+        "let a/*!*/: number;",
+        (declarator) => {
+          declarator.definite = true;
+        },
+        "let a!/*!*/: number;",
+      );
+      check("let   a /*!*/  : number;", () => {}, "let   a /*!*/  : number;");
+    });
+
     it("doesn't copy them into a new declarator", function () {
       check(
         "let a!: number;",

@@ -421,6 +421,14 @@ export function hasDefiniteAssertion(path: any) {
   );
 }
 
+export function isCommentToken(token: any) {
+  // The babel, babel-ts, typescript and flow parsers include comments in
+  // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
+  // whereas syntactic tokens carry a token-type object.
+  const type = token && token.type;
+  return type === "CommentLine" || type === "CommentBlock";
+}
+
 // Whether the source of an identifier looks like `x!: T`.
 export function hasDefiniteToken({ loc, typeAnnotation }: any) {
   return (
@@ -428,7 +436,7 @@ export function hasDefiniteToken({ loc, typeAnnotation }: any) {
     !!typeAnnotation?.loc &&
     loc.tokens
       .slice(loc.start.token, typeAnnotation.loc.start.token)
-      .some((token: any) => token.value === "!")
+      .some((token: any) => token.value === "!" && !isCommentToken(token))
   );
 }
 
