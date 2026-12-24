@@ -393,6 +393,35 @@ FPp.needsParens = function (assumeExpressionContext) {
     name === "callee" &&
     parent.callee === node;
 
+  // Parentheses end an optional chain. Without them `(a?.b).c` would print as
+  // `a?.b.c`, which does not evaluate `.c` when `a` is nullish, and
+  // `new (a?.b)()` would print as a SyntaxError. ESTree marks the end of a
+  // chain with a ChainExpression, Babel by using a MemberExpression or
+  // CallExpression, not an optional one, for the parent.
+  if (
+    (node.type === "ChainExpression" &&
+      (isNewCallee ||
+        (n.MemberExpression.check(parent) &&
+          name === "object" &&
+          parent.object === node) ||
+        (n.CallExpression.check(parent) &&
+          name === "callee" &&
+          parent.callee === node) ||
+        (parent.type === "TaggedTemplateExpression" &&
+          name === "tag" &&
+          parent.tag === node))) ||
+    ((node.type === "OptionalMemberExpression" ||
+      node.type === "OptionalCallExpression") &&
+      ((parent.type === "MemberExpression" &&
+        name === "object" &&
+        parent.object === node) ||
+        (parent.type === "CallExpression" &&
+          name === "callee" &&
+          parent.callee === node)))
+  ) {
+    return true;
+  }
+
   // The tag of a tagged template literal occupies a MemberExpression /
   // CallExpression (LeftHandSideExpression) position, so a lower-precedence
   // tag expression must be wrapped in parentheses, just like the callee of a
@@ -885,6 +914,11 @@ FPp.firstInStatement = function () {
 
     if (n.MemberExpression.check(parent) && childName === "object") {
       invariant(parent.object === child);
+      continue;
+    }
+
+    if (n.ChainExpression.check(parent) && childName === "expression") {
+      invariant(parent.expression === child);
       continue;
     }
 

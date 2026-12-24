@@ -6,6 +6,8 @@ import { Printer } from "../lib/printer";
 import * as types from "ast-types";
 import { EOL as eol } from "os";
 
+const acornParser = require("../parsers/acorn");
+const babelParser = require("../parsers/babel");
 const printer = new Printer();
 const { namedTypes: n, builders: b, NodePath } = types;
 
@@ -715,5 +717,50 @@ describe("parens", function () {
       ).code,
       "a?.b?.c",
     );
+  });
+
+  it("keeps parentheses that end an optional chain", function () {
+    // Prints the AST without the original source, for both AST formats.
+    function checkChain(code: string, parsers = [acornParser, babelParser]) {
+      parsers.forEach((parser) => {
+        const ast = parse(code, { parser });
+        types.visit(ast, {
+          visitNode(path) {
+            delete (path.node as any).extra;
+            this.traverse(path);
+          },
+        });
+        assert.strictEqual(printer.printGenerically(ast).code, code);
+      });
+    }
+
+    checkChain("(a?.b).c;");
+    checkChain("(a?.b)[c];");
+    checkChain("(a?.b)();");
+    checkChain("(a?.()).b;");
+    checkChain("(a?.b.c)();");
+    checkChain("(a?.b)?.c;", [acornParser]);
+
+    // Babel's parser rejects these two.
+    checkChain("new (a?.b)();", [acornParser]);
+    checkChain("(a?.b)`x`;", [acornParser]);
+
+    // No parentheses inside a chain, or where nothing continues it.
+    checkChain("a?.b.c;");
+    checkChain("a?.b.c();");
+    checkChain("a?.[b]?.(c).d;");
+    checkChain("!a?.b;");
+    checkChain("f(a?.b);");
+
+    // An object or function that starts a statement still needs them.
+    checkChain("({})?.a;");
+    checkChain("(function() {})?.();");
+
+    // The object is replaced in code that is otherwise kept as is.
+    const ast = parse("x.c( y );", { parser: acornParser });
+    ast.program.body[0].expression.callee.object = parse("a?.b", {
+      parser: acornParser,
+    }).program.body[0].expression;
+    assert.strictEqual(printer.print(ast).code, "(a?.b).c( y );");
   });
 });
