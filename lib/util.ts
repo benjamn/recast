@@ -454,3 +454,18 @@ export function isShorthandSpecifier(node: any) {
       return false;
   }
 }
+
+// Whether an arrow function can be printed as `a => a` instead of
+// `(a) => a`.
+export function canOmitArrowParens(node: any) {
+  const [param] = node.params;
+  return (
+    node.params.length === 1 &&
+    param.type === "Identifier" &&
+    !param.optional &&
+    !param.typeAnnotation &&
+    !node.rest &&
+    !node.typeParameters &&
+    !node.returnType
+  );
+}
