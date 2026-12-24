@@ -1488,80 +1488,16 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       if (!namedTypes.MethodDefinition.check(n.definition)) parts.push(";");
       return concat(parts);
 
-    case "ClassProperty": {
-      if (n.declare) {
-        parts.push("declare ");
-      }
-
-      const access = n.accessibility || n.access;
-      if (typeof access === "string") {
-        parts.push(access, " ");
-      }
-
-      if (n.static) {
-        parts.push("static ");
-      }
-
-      if (n.abstract) {
-        parts.push("abstract ");
-      }
-
-      if (n.readonly) {
-        parts.push("readonly ");
-      }
-
-      let key = path.call(print, "key");
-
-      if (n.computed) {
-        key = concat(["[", key, "]"]);
-      }
-
-      if (n.variance) {
-        key = concat([printVariance(path, print), key]);
-      }
-
-      parts.push(key);
-
-      if (n.optional) {
-        parts.push("?");
-      }
-
-      if (n.definite) {
-        parts.push("!");
-      }
-
-      if (n.typeAnnotation) {
-        parts.push(path.call(print, "typeAnnotation"));
-      }
-
-      if (n.value) {
-        parts.push(" = ", path.call(print, "value"));
-      }
-
-      parts.push(";");
-      return concat(parts);
-    }
-
+    case "ClassProperty":
     case "ClassPrivateProperty":
-      if (n.static) {
-        parts.push("static ");
+    case "ClassAccessorProperty":
+      parts.push(...printClassMemberModifiers(n));
+
+      if (n.type === "ClassAccessorProperty") {
+        parts.push("accessor ");
       }
 
-      parts.push(path.call(print, "key"));
-
-      if (n.typeAnnotation) {
-        parts.push(path.call(print, "typeAnnotation"));
-      }
-
-      if (n.value) {
-        parts.push(" = ", path.call(print, "value"));
-      }
-
-      parts.push(";");
-      return concat(parts);
-
-    case "ClassAccessorProperty": {
-      parts.push(...printClassMemberModifiers(n), "accessor ");
+      parts.push(printVariance(path, print));
 
       if (n.computed) {
         parts.push("[", path.call(print, "key"), "]");
@@ -1586,9 +1522,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       }
 
       parts.push(";");
-
       return concat(parts);
-    }
 
     case "ClassDeclaration":
     case "ClassExpression":
@@ -2438,7 +2372,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
     case "TSIndexSignature":
       return concat([
-        n.readonly ? "readonly " : "",
+        ...printClassMemberModifiers(n),
         "[",
         path.map(print, "parameters"),
         "]",
@@ -3005,12 +2939,12 @@ function printClassMemberModifiers(node: any): string[] {
     parts.push("static ");
   }
 
-  if (node.override) {
-    parts.push("override ");
-  }
-
   if (node.abstract) {
     parts.push("abstract ");
+  }
+
+  if (node.override) {
+    parts.push("override ");
   }
 
   if (node.readonly) {
