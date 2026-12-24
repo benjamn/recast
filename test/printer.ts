@@ -1375,6 +1375,16 @@ describe("printer", function () {
     assert.strictEqual(pretty, code);
   });
 
+  it("adds parentheses around a single arrow function arg when the syntax needs them", function () {
+    const parser = require("../parsers/typescript");
+    const printer = new Printer();
+
+    ["(a?) => a;", "<T>(a) => a;", "async <T>(a) => a;"].forEach((code) => {
+      const ast = parse(code, { parser });
+      assert.strictEqual(printer.printGenerically(ast).code, code);
+    });
+  });
+
   it("adds parenthesis around arrow function when binding", function () {
     const code = "var a = (x => y).bind(z);";
 
