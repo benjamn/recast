@@ -528,6 +528,26 @@ describe("TypeScript", function () {
       );
     });
 
+    it("doesn't move separators into comments", function () {
+      check(
+        addMember,
+        ["interface A {", "  a: string // one", "  ;", "}"],
+        ["interface A {", "  a: string // one", "  ;", "  c: boolean;", "}"],
+      );
+      check(
+        addMember,
+        ["type A = {", "  a: string // one", "  , b(): void", "};"],
+        [
+          "type A = {",
+          "  a: string // one",
+          "  ,",
+          "  b(): void,",
+          "  c: boolean,",
+          "};",
+        ],
+      );
+    });
+
     it("keeps the separator of a changed member", function () {
       check(
         makeOptional,

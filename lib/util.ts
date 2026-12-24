@@ -292,10 +292,13 @@ function excludeSeparator(loc: any, lines: any) {
     return;
   }
 
-  let end = copyPos(loc.end);
-  if (lines.prevPos(end) && /[,;]/.test(lines.charAt(end))) {
-    if ((end = lines.skipSpaces(end, true, true))) {
-      loc.end = end;
+  const separator = copyPos(loc.end);
+  if (lines.prevPos(separator) && /[,;]/.test(lines.charAt(separator))) {
+    const end = lines.skipSpaces(separator, true);
+    if (end) {
+      // Keep the line break before a separator on its own line, because there
+      // may be a line comment in front of it.
+      loc.end = end.line === separator.line ? end : separator;
     }
   }
 }
