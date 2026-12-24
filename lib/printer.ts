@@ -1463,8 +1463,13 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     case "JSXText":
       return fromString(n.value, options);
 
-    case "JSXEmptyExpression":
-      return fromString("");
+    case "JSXEmptyExpression": {
+      const dangling = printDanglingComments(path, print);
+      // The closing brace must not end up in a // comment.
+      return /^\/\//m.test(dangling.toString())
+        ? concat(["\n", dangling.indent(options.tabWidth), "\n"])
+        : dangling;
+    }
 
     case "TypeAnnotatedIdentifier":
       return concat([
