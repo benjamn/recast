@@ -783,6 +783,24 @@ function runTestsForParser(parserId: any) {
       pretty: ["type T = [", "  /* c */", "];"],
       changed: ["type T = [", "  /* c */", "  number", "];"],
     },
+    {
+      name: "JSX, block comment",
+      parsers: ["babel", "esprima", "flow"],
+      source: ["<div>{/* c */}</div>;"],
+      append: (ast) =>
+        ast.program.body[0].expression.children.push(b.jsxText("text")),
+      pretty: ["<div>{/* c */}</div>;"],
+      changed: ["<div>{/* c */}text</div>;"],
+    },
+    {
+      name: "JSX, line comment",
+      parsers: ["babel", "esprima", "flow"],
+      source: ["<div>{", "  // c", "}</div>;"],
+      append: (ast) =>
+        ast.program.body[0].expression.children.push(b.jsxText("text")),
+      pretty: ["<div>{", "    // c", "  }</div>;"],
+      changed: ["<div>{", "    // c", "  }text</div>;"],
+    },
   ];
 
   danglingCases.forEach(function (testCase) {
