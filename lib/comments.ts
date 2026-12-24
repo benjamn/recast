@@ -4,7 +4,7 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
 import { Lines, concat } from "./lines";
-import { comparePos, fixFaultyLocations } from "./util";
+import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -127,12 +127,64 @@ function decorateComment(node: Node, comment: Comment, lines: Lines) {
   }
 }
 
+// Finds the comments that have nothing but whitespace and other comments
+// between them and a pair of parentheses, as in `f(/* none */)`.
+function findCommentsAloneInParens(comments: any[], lines: Lines) {
+  const found = new Set<any>();
+  let group: any[] = [];
+
+  comments.forEach(function (comment, index) {
+    group.push(comment);
+
+    const close = lines.skipSpaces(comment.loc.end);
+    const next = comments[index + 1];
+    if (close && next && comparePos(close, next.loc.start) === 0) {
+      return;
+    }
+
+    const open = lines.skipSpaces(group[0].loc.start, true);
+    if (
+      open &&
+      lines.prevPos(open) &&
+      lines.charAt(open) === "(" &&
+      close &&
+      lines.charAt(close) === ")"
+    ) {
+      group.forEach((comment) => found.add(comment));
+    }
+
+    group = [];
+  });
+
+  return found;
+}
+
+// Finds the call without arguments or the function without parameters that
+// has the given comment, which is alone in parentheses, between its own.
+function getEmptyParensOwner(comment: any) {
+  let owner = comment.enclosingNode;
+  if (!owner) {
+    return null;
+  }
+
+  // These functions have no .loc of their own, see fixFaultyLocations.
+  if (owner.declaration && isExportDeclaration(owner)) {
+    owner = owner.declaration;
+  } else if (n.Function.check(owner.value)) {
+    owner = owner.value;
+  }
+
+  const contents = owner.arguments || owner.params || owner.parameters;
+  return isArray.check(contents) && contents.length === 0 ? owner : null;
+}
+
 export function attach(comments: any[], ast: any, lines: any) {
   if (!isArray.check(comments)) {
     return;
   }
 
   const tiesToBreak: any[] = [];
+  const aloneInParens = findCommentsAloneInParens(comments, lines);
 
   comments.forEach(function (comment) {
     comment.loc.lines = lines;
@@ -141,8 +193,14 @@ export function attach(comments: any[], ast: any, lines: any) {
     const pn = comment.precedingNode;
     const en = comment.enclosingNode;
     const fn = comment.followingNode;
+    const emptyParensOwner = aloneInParens.has(comment)
+      ? getEmptyParensOwner(comment)
+      : null;
 
-    if (pn && fn) {
+    if (emptyParensOwner) {
+      breakTies(tiesToBreak, lines);
+      addDanglingComment(emptyParensOwner, comment);
+    } else if (pn && fn) {
       const tieCount = tiesToBreak.length;
       if (tieCount > 0) {
         const lastTie = tiesToBreak[tieCount - 1];

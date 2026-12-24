@@ -363,4 +363,19 @@ describe("type syntax", function () {
       "type F = Obj['bar']?.[string][];",
     );
   });
+
+  it("keeps comments in the empty parentheses of a function type", () => {
+    const ast = parse("type F = (/* c */) => void;", flowParserParseOptions);
+    ast.program.body[0].right.params.push(
+      types.builders.functionTypeParam(
+        null,
+        types.builders.numberTypeAnnotation(),
+        false,
+      ),
+    );
+    assert.strictEqual(
+      new Printer().print(ast).code,
+      "type F = (/* c */ number) => void;",
+    );
+  });
 });

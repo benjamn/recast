@@ -414,7 +414,11 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(path.call(print, "typeParameters"));
       }
 
-      if (!options.arrowParensAlways && util.canOmitArrowParens(n)) {
+      if (
+        !options.arrowParensAlways &&
+        util.canOmitArrowParens(n) &&
+        printDanglingComments(path, print).isEmpty()
+      ) {
         parts.push(path.call(print, "params", 0));
       } else {
         parts.push(
@@ -1833,7 +1837,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
       const hasTypeParameters = !!n.typeParameters;
       const needsParens =
-        hasTypeParameters || n.params.length !== 1 || n.params[0].name;
+        hasTypeParameters ||
+        n.params.length !== 1 ||
+        n.params[0].name ||
+        !printDanglingComments(path, print).isEmpty();
 
       parts.push(
         hasTypeParameters ? path.call(print, "typeParameters") : "",
@@ -3019,12 +3026,34 @@ function printMethod(path: any, options: any, print: any) {
   return concat(parts);
 }
 
+// Adds the comments from the parentheses of a call or function that had no
+// arguments or parameters in the source, in front of any that it has now.
+// Returns whether these comments need lines of their own.
+function addCommentsInParens(path: any, print: any, printed: Lines[]) {
+  const comments = printDanglingComments(path, print);
+  if (comments.isEmpty()) {
+    return false;
+  }
+
+  const isInline =
+    comments.length === 1 && comments.toString().startsWith("/*");
+  if (printed.length > 0) {
+    printed[0] = concat([comments, isInline ? " " : "\n", printed[0]]);
+  } else {
+    printed.push(comments);
+  }
+
+  return !isInline;
+}
+
 function printArgumentsList(path: any, options: any, print: any) {
   const printed = path.map(print, "arguments");
-  const trailingComma = util.isTrailingCommaEnabled(options, "parameters");
+  const trailingComma =
+    printed.length > 0 && util.isTrailingCommaEnabled(options, "parameters");
+  const hasOwnLineComments = addCommentsInParens(path, print, printed);
 
   let joined = fromString(", ").join(printed);
-  if (joined.getLineLength(1) > options.wrapColumn) {
+  if (hasOwnLineComments || joined.getLineLength(1) > options.wrapColumn) {
     joined = fromString(",\n").join(printed);
     return concat([
       "(\n",
@@ -3063,12 +3092,19 @@ function printFunctionParams(path: any, options: any, print: any) {
     printed.push(concat(["...", path.call(print, "rest")]));
   }
 
+  const hasOwnLineComments = addCommentsInParens(path, print, printed);
+
   let joined = fromString(", ").join(printed);
-  if (joined.length > 1 || joined.getLineLength(1) > options.wrapColumn) {
+  if (
+    hasOwnLineComments ||
+    joined.length > 1 ||
+    joined.getLineLength(1) > options.wrapColumn
+  ) {
     joined = fromString(",\n").join(printed);
     if (
       util.isTrailingCommaEnabled(options, "parameters") &&
       !fun.rest &&
+      params.length > 0 &&
       params[params.length - 1].type !== "RestElement"
     ) {
       joined = concat([joined, ",\n"]);
