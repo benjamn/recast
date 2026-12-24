@@ -862,7 +862,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         return printMethod(path, options, print);
       }
 
-      if (n.shorthand && n.value.type === "AssignmentPattern") {
+      const isShorthand = util.isShorthandProperty(n);
+
+      if (isShorthand && n.value.type === "AssignmentPattern") {
         return path.call(print, "value");
       }
 
@@ -873,7 +875,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(key);
       }
 
-      if (!n.shorthand || n.key.name !== n.value.name) {
+      if (!isShorthand) {
         parts.push(": ", path.call(print, "value"));
       }
 

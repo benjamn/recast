@@ -485,6 +485,37 @@ describe("sibling children with shared source ranges", function () {
           assert.strictEqual(recast.print(ast).code, "({ foo: bar, x });");
         },
       );
+
+      it(parserName + " renames a shorthand property key", function () {
+        const ast = recast.parse("({ foo, x });", { parser });
+        ast.program.body[0].expression.properties[0].key.name = "bar";
+        assert.strictEqual(recast.print(ast).code, "({ bar: foo, x });");
+      });
+
+      it(
+        parserName + " renames a shorthand property with a default value",
+        function () {
+          const code = "const { foo = 1, x } = y;";
+          const parsePattern = () => {
+            const ast = recast.parse(code, { parser });
+            return { ast, pattern: ast.program.body[0].declarations[0].id };
+          };
+
+          const value = parsePattern();
+          value.pattern.properties[0].value.left.name = "bar";
+          assert.strictEqual(
+            recast.print(value.ast).code,
+            "const { foo: bar = 1, x } = y;",
+          );
+
+          const key = parsePattern();
+          key.pattern.properties[0].key.name = "bar";
+          assert.strictEqual(
+            recast.print(key.ast).code,
+            "const { bar: foo = 1, x } = y;",
+          );
+        },
+      );
     },
   );
 });

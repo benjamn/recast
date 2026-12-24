@@ -487,6 +487,21 @@ export function isShorthandSpecifier(node: any) {
   }
 }
 
+// Returns true if the key of a shorthand property still matches its value.
+// Codemods that rename one of them usually leave .shorthand alone.
+export function isShorthandProperty(node: any) {
+  if (
+    !node.shorthand ||
+    (node.type !== "Property" && node.type !== "ObjectProperty")
+  ) {
+    return false;
+  }
+
+  const { key, value } = node;
+  const target = value.type === "AssignmentPattern" ? value.left : value;
+  return key.name === target.name;
+}
+
 // Whether an arrow function can be printed as `a => a` instead of
 // `(a) => a`.
 export function canOmitArrowParens(node: any) {

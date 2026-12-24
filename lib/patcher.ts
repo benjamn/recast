@@ -15,6 +15,7 @@ import {
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
+  isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
 import FastPath from "./fast-path";
@@ -508,6 +509,11 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
   // Adding or removing an import/export alias changes syntax that belongs
   // to the specifier itself, not to either of its identifiers.
   if (isShorthandSpecifier(newNode) !== isShorthandSpecifier(oldNode)) {
+    return false;
+  }
+
+  // The same goes for `{ a }` turning into `{ a: b }`.
+  if (isShorthandProperty(newNode) !== isShorthandProperty(oldNode)) {
     return false;
   }
 
