@@ -408,6 +408,30 @@ export function getParentExportDeclaration(path: any) {
   return null;
 }
 
+// Whether the path is the `x` of a variable declaration with a definite
+// assignment assertion, as in `let x!: T`.
+export function hasDefiniteAssertion(path: any) {
+  const id = path.getValue();
+  const parent = path.getParentNode();
+  return (
+    parent?.type === "VariableDeclarator" &&
+    parent.id === id &&
+    !!parent.definite &&
+    !!id.typeAnnotation
+  );
+}
+
+// Whether the source of an identifier looks like `x!: T`.
+export function hasDefiniteToken({ loc, typeAnnotation }: any) {
+  return (
+    !!loc?.tokens &&
+    !!typeAnnotation?.loc &&
+    loc.tokens
+      .slice(loc.start.token, typeAnnotation.loc.start.token)
+      .some((token: any) => token.value === "!")
+  );
+}
+
 export function isTrailingCommaEnabled(
   options: Pick<Options, "trailingComma">,
   context: keyof TrailingCommaOptions,

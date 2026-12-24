@@ -10,6 +10,8 @@ import {
   comparePos,
   copyPos,
   getUnionOfKeys,
+  hasDefiniteAssertion,
+  hasDefiniteToken,
   hasDanglingElse,
   isShorthandSpecifier,
 } from "./util";
@@ -485,6 +487,16 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
   // Adding or removing an import/export alias changes syntax that belongs
   // to the specifier itself, not to either of its identifiers.
   if (isShorthandSpecifier(newNode) !== isShorthandSpecifier(oldNode)) {
+    return false;
+  }
+
+  // The `!` of `let x!: T` is within the source of the identifier, but
+  // belongs to the declarator.
+  if (
+    newNode.type === "Identifier" &&
+    newPath.getParentNode() &&
+    hasDefiniteAssertion(newPath) !== hasDefiniteToken(oldNode)
+  ) {
     return false;
   }
 

@@ -348,6 +348,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         fromString(n.name, options),
         n.optional ? "?" : "",
+        util.hasDefiniteAssertion(path) ? "!" : "",
         path.call(print, "typeAnnotation"),
       ]);
 
