@@ -357,6 +357,25 @@ describe("TypeScript", function () {
     ]);
   });
 
+  describe("modifiers of class members", function () {
+    [
+      "protected static override readonly size = 5;",
+      "abstract override size: number;",
+      "readonly #size?: number;",
+      "static #size!: number;",
+      "abstract override getSize(): number;",
+      "static readonly [name: string]: number",
+    ].forEach((member) => {
+      it(`prints ${member}`, function () {
+        const code = ["abstract class A extends B {", `  ${member}`, "}"].join(
+          eol,
+        );
+        const ast = recast.parse(code, { parser });
+        assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
+      });
+    });
+  });
+
   it("InterfaceBody: duplicate semicolon", function () {
     const code = [
       "interface Hello {",

@@ -2,11 +2,13 @@ import invariant from "tiny-invariant";
 import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
+const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
 const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
 import {
+  canOmitArrowParens,
   comparePos,
   copyPos,
   getUnionOfKeys,
@@ -457,6 +459,14 @@ function findObjectReprints(newPath: any, oldPath: any, reprints: any) {
   return findChildReprints(newPath, oldPath, reprints);
 }
 
+// Whether the source of an arrow function looks like `a => a` instead of
+// `(a) => a`.
+function lacksArrowParens(path: any) {
+  const { params } = path.getValue();
+  const nextToken = params.length === 1 && path.getNextToken(params[0]);
+  return !!nextToken && nextToken.value === "=>";
+}
+
 function findChildReprints(newPath: any, oldPath: any, reprints: any) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
@@ -481,6 +491,17 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
   // parentheses when reprinted, then return false to skip reprinting and
   // let it be printed generically.
   if (newPath.needsParens() && !oldPath.hasParens()) {
+    return false;
+  }
+
+  // The parentheses in `(a) => a` belong to the function, not to its
+  // parameter. If the parameter of `a => a` needs them now, reprint the
+  // function.
+  if (
+    ArrowFunctionExpression.check(newNode) &&
+    !canOmitArrowParens(newNode) &&
+    lacksArrowParens(oldPath)
+  ) {
     return false;
   }
 

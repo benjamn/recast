@@ -281,6 +281,64 @@ describe("patcher", function () {
   });
 });
 
+describe("parentheses of arrow function parameters", function () {
+  ["babel", "flow", "typescript"].forEach(function (parserName) {
+    const parser = require("../parsers/" + parserName);
+
+    function check(input: string, edit: (fn: any) => void, expected: string) {
+      const ast = recast.parse(input, { parser });
+      types.visit(ast, {
+        visitArrowFunctionExpression(path) {
+          edit(path.node);
+          return false;
+        },
+      });
+
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      types.astNodesAreEquivalent.assert(
+        recast.parse(code, { parser }).program,
+        ast.program,
+      );
+    }
+
+    function addType({ params: [param] }: any) {
+      const Props = b.identifier("Props");
+      param.typeAnnotation =
+        parserName === "typescript"
+          ? b.tsTypeAnnotation(b.tsTypeReference(Props))
+          : b.typeAnnotation(b.genericTypeAnnotation(Props, null));
+    }
+
+    // https://github.com/benjamn/recast/issues/264
+    it(parserName + " adds them when the parameter gets a type", function () {
+      check(
+        "const f = props => { /* keep */ };",
+        addType,
+        "const f = (props: Props) => { /* keep */ };",
+      );
+      check(
+        "list.map(async a => a, b);",
+        addType,
+        "list.map(async (a: Props) => a, b);",
+      );
+    });
+
+    it(parserName + " leaves existing ones alone", function () {
+      check(
+        "const f = ( props )  =>  0;",
+        addType,
+        "const f = ( props: Props )  =>  0;",
+      );
+      check(
+        "export default ( props )  =>  0;",
+        addType,
+        "export default ( props: Props )  =>  0;",
+      );
+    });
+  });
+});
+
 describe("import specifier aliases", function () {
   it("reprints an alias added to an existing specifier", function () {
     const ast = recast.parse('import { load, untouched } from "mod";');
