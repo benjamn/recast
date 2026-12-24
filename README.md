@@ -151,14 +151,17 @@ Any `parser` object that supports a `parser.parse(source)` method will work here
 ```js
 const acornAst = recast.parse(source, {
   parser: {
-    parse(source) {
+    parse(source, options) {
       return require("acorn").parse(source, {
+        ...options,
         // additional options
       });
     }
   }
 });
 ```
+
+Pass on the `options` that Recast gives to your `parse` method, as above. They let Recast collect the locations, comments and tokens it needs. Without an `ast.tokens` array or the `onToken` option, Recast tokenizes the source again with Esprima, which throws an error for syntax that Esprima does not support, such as JSX.
 
 To take some of the guesswork out of configuring common parsers, Recast provides [several preconfigured parsers](https://github.com/benjamn/recast/tree/master/parsers), so you can parse TypeScript (for example) without worrying about the configuration details:
 
