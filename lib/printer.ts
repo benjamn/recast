@@ -413,14 +413,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(path.call(print, "typeParameters"));
       }
 
-      if (
-        !options.arrowParensAlways &&
-        n.params.length === 1 &&
-        !n.rest &&
-        n.params[0].type === "Identifier" &&
-        !n.params[0].typeAnnotation &&
-        !n.returnType
-      ) {
+      if (!options.arrowParensAlways && util.canOmitArrowParens(n)) {
         parts.push(path.call(print, "params", 0));
       } else {
         parts.push(
