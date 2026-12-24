@@ -295,6 +295,27 @@ function breakTies(tiesToBreak: any[], lines: any) {
     }
   }
 
+  // TypeScript allows no line break between type, interface or namespace and
+  // the name, so a //-style comment after the name can only lead what follows.
+  // An exported declaration has no .loc of its own, see fixFaultyLocations.
+  const enclosingNode = tiesToBreak[0].enclosingNode;
+  const declaration = enclosingNode?.declaration || enclosingNode;
+  if (
+    n.TSTypeAliasDeclaration.check(declaration) ||
+    n.TSInterfaceDeclaration.check(declaration) ||
+    n.TSModuleDeclaration.check(declaration)
+  ) {
+    const indexOfFirstLineComment = tiesToBreak.findIndex(
+      ({ type }) => type === "Line" || type === "CommentLine",
+    );
+    if (indexOfFirstLineComment >= 0) {
+      indexOfFirstLeadingComment = Math.min(
+        indexOfFirstLeadingComment,
+        indexOfFirstLineComment,
+      );
+    }
+  }
+
   tiesToBreak.forEach(function (comment, i) {
     if (i < indexOfFirstLeadingComment) {
       addTrailingComment(pn, comment);
