@@ -566,6 +566,33 @@ describe("TypeScript", function () {
       );
     });
 
+    it("prints separators in front of trailing comments in prettyPrint", function () {
+      const input = [
+        "interface A {",
+        "  a: string // one",
+        "  b(): void",
+        "}",
+        "type B = {",
+        "  a: string // one",
+        "};",
+      ];
+      const ast = recast.parse(input.join(eol), { parser });
+
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        [
+          "interface A {",
+          "  a: string; // one",
+          "  b(): void;",
+          "}",
+          "",
+          "type B = {",
+          "  a: string; // one",
+          "};",
+        ].join(eol),
+      );
+    });
+
     it("doesn't add a separator to a changed member without one", function () {
       check(
         makeOptional,
