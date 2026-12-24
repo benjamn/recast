@@ -123,6 +123,14 @@ export function parse(source: string, options?: Partial<Options>) {
   return new TreeCopier(lines, tokens).copy(file);
 }
 
+function hasLineContinuation(node: any) {
+  if (node.type !== "Literal" && node.type !== "StringLiteral") {
+    return false;
+  }
+  const raw = node.extra?.raw ?? node.raw;
+  return typeof raw === "string" && /\\[\r\n]/.test(raw);
+}
+
 interface TreeCopierType {
   lines: any;
   tokens: any[];
@@ -226,9 +234,13 @@ TCp.copy = function (node) {
     // all the tokens that make up this node.
     this.findTokenRange(loc);
 
-    // The text after a newline in a template literal is part of the string's
-    // value, so reusing this source must never reindent those lines.
-    if (type === "TemplateElement" && loc.end.line > loc.start.line) {
+    // The text after a newline in a template literal, or after a line
+    // continuation in a string literal, is part of the string's value, so
+    // reusing this source must never reindent those lines.
+    if (
+      (type === "TemplateElement" || hasLineContinuation(node)) &&
+      loc.end.line > loc.start.line
+    ) {
       this.lines.lockIndentation(loc.start.line + 1, loc.end.line);
     }
   }
