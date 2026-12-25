@@ -1167,13 +1167,13 @@ function genericPrintNoParens(
       if (n.alternate && util.hasDanglingElse(n.consequent)) {
         con = concat(["{\n", con.indent(options.tabWidth), "\n}"]);
       }
-      con = adjustClause(con, options);
+      con = adjustClause(con, options, n.consequent);
       parts.push("if (", path.call(print, "test"), ")", con);
 
       if (n.alternate)
         parts.push(
           endsWithBrace(con) ? " else" : "\nelse",
-          adjustClause(path.call(print, "alternate"), options),
+          adjustClause(path.call(print, "alternate"), options, n.alternate),
         );
 
       return concat(parts);
@@ -1188,7 +1188,7 @@ function genericPrintNoParens(
         .join([init, path.call(print, "test"), path.call(print, "update")])
         .indentTail(forParen.length);
       const head = concat([forParen, indented, ")"]);
-      let clause = adjustClause(path.call(print, "body"), options);
+      let clause = adjustClause(path.call(print, "body"), options, n.body);
 
       parts.push(head);
 
@@ -1207,7 +1207,7 @@ function genericPrintNoParens(
         "while (",
         path.call(print, "test"),
         ")",
-        adjustClause(path.call(print, "body"), options),
+        adjustClause(path.call(print, "body"), options, n.body),
       ]);
 
     case "ForInStatement":
@@ -1218,7 +1218,7 @@ function genericPrintNoParens(
         " in ",
         path.call(print, "right"),
         ")",
-        adjustClause(path.call(print, "body"), options),
+        adjustClause(path.call(print, "body"), options, n.body),
       ]);
 
     case "ForOfStatement":
@@ -1235,7 +1235,7 @@ function genericPrintNoParens(
         " of ",
         path.call(print, "right"),
         ")",
-        adjustClause(path.call(print, "body"), options),
+        adjustClause(path.call(print, "body"), options, n.body),
       );
 
       return concat(parts);
@@ -1243,7 +1243,7 @@ function genericPrintNoParens(
     case "DoWhileStatement": {
       const doBody = concat([
         "do",
-        adjustClause(path.call(print, "body"), options),
+        adjustClause(path.call(print, "body"), options, n.body),
       ]);
 
       parts.push(doBody);
@@ -3396,12 +3396,46 @@ function printVariance(path: FastPathInstance, print: PrintFunction) {
   }, "variance");
 }
 
-function adjustClause(clause: Lines, options: NormalizedOptions) {
+function adjustClause(
+  clause: Lines,
+  options: NormalizedOptions,
+  node: types.namedTypes.Node | null | undefined,
+) {
   if (clause.length > 1 || clause.charAt(clause.firstPos()) === "{") {
     return concat([" ", clause]);
   }
 
-  return concat(["\n", maybeAddSemicolon(clause).indent(options.tabWidth)]);
+  return concat([
+    "\n",
+    addClauseSemicolon(clause, node).indent(options.tabWidth),
+  ]);
+}
+
+// Like maybeAddSemicolon, but looks at the code before trailing comments, so
+// that the semicolon is not added to a comment or after a complete statement.
+function addClauseSemicolon(
+  clause: Lines,
+  node: types.namedTypes.Node | null | undefined,
+) {
+  const trailing = (node?.comments || []).filter((c) => c.trailing);
+  if (trailing.length === 0) return maybeAddSemicolon(clause);
+
+  let code = clause.toString().trimEnd();
+  let endsWithLineComment = false;
+
+  for (const { value } of trailing.reverse()) {
+    if (code.endsWith(`/*${value}*/`)) {
+      code = code.slice(0, -`/*${value}*/`.length).trimEnd();
+    } else if (code.endsWith(`//${value.trimEnd()}`)) {
+      code = code.slice(0, -`//${value.trimEnd()}`.length).trimEnd();
+      endsWithLineComment = true;
+    }
+  }
+
+  // An empty statement is printed without its semicolon.
+  if (!code) return concat([";", clause]);
+  if (/[;}]$/.test(code) || endsWithLineComment) return clause;
+  return concat([clause, ";"]);
 }
 
 function lastNonSpaceCharacter(lines: Lines): string | void {

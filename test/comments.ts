@@ -1199,6 +1199,42 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  pit("doesn't add a semicolon after the comment of a clause", function () {
+    [
+      ["if (a) b(); // one\nelse c();", "if (a)\n  b(); // one\nelse\n  c();"],
+      ["if (a) b(); /* one */ else {}", "if (a)\n  b(); /* one */\nelse {}"],
+      ["if (a) ; // one\nelse {}", "if (a)\n  ; // one\nelse {}"],
+      ["do b(); /* one */ while (a);", "do\n  b(); /* one */\nwhile (a);"],
+      [
+        "do b(); /* one */ // two\nwhile (a);",
+        "do\n  b(); /* one */ // two\nwhile (a);",
+      ],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, expected.split("\n").join(eol));
+      recast.parse(output, { parser });
+    });
+  });
+
+  pit("keeps the comment of a reused clause without a semicolon", function () {
+    ["b() // one", 'b("; // c") // one'].forEach(function (clause) {
+      const ast = recast.parse(`if (a) ${clause}\nelse {}`, { parser });
+      const { consequent } = ast.program.body[0];
+      ast.program.body[0] = b.ifStatement(
+        b.identifier("z"),
+        consequent,
+        b.blockStatement([]),
+      );
+      const output = recast.print(ast).code;
+      assert.strictEqual(
+        output.replace(/\s+/g, " "),
+        `if (z) ${clause} else {}`,
+      );
+      recast.parse(output, { parser });
+    });
+  });
+
   pit("adds a finally clause after a // comment", function () {
     const ast = recast.parse("try {\n  a();\n} // one\ncatch (e) {}", {
       parser,
