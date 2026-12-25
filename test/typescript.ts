@@ -7,6 +7,21 @@ import * as recast from "../main";
 import * as parser from "../parsers/typescript";
 
 describe("TypeScript", function () {
+  it("keeps the tabs in the parameter of a reprinted index signature", function () {
+    const lines = [
+      "interface A {",
+      "\t[key: {",
+      "\t\ta: string",
+      "\t}]: number",
+      "}",
+    ];
+    const ast = recast.parse(lines.join(eol), { parser });
+    ast.program.body[0].body.body[0].readonly = true;
+
+    lines[1] = "\treadonly [key: {";
+    assert.strictEqual(recast.print(ast).code, lines.join(eol));
+  });
+
   it("basic printing", function () {
     function check(lines: any) {
       const code = lines.join(eol);

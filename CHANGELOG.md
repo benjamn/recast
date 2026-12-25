@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.24.7](https://github.com/benjamn/recast/compare/v0.24.6...v0.24.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* **printer:** keep catch and finally out of a comment after try ([#1512](https://github.com/benjamn/recast/issues/1512)) ([e90931c](https://github.com/benjamn/recast/commit/e90931cbba2cba8fd1d78c33ccaae9908dff25bd))
+* **printer:** keep source mappings and tabs in index signature parameters ([#1531](https://github.com/benjamn/recast/issues/1531)) ([68c3ee0](https://github.com/benjamn/recast/commit/68c3ee0f817b9e4c6b3d65d279d57ade75009703))
+* **printer:** print Flow type arguments stored in `typeArguments` ([#1527](https://github.com/benjamn/recast/issues/1527)) ([1504e18](https://github.com/benjamn/recast/commit/1504e18ac4502f28d60dca927bf45978792f7969))
+
+## [0.24.6](https://github.com/benjamn/recast/compare/v0.24.5...v0.24.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **comments:** keep comments inside empty parentheses ([#1510](https://github.com/benjamn/recast/issues/1510)) ([b5d81f4](https://github.com/benjamn/recast/commit/b5d81f4a97b7abad0d7894b3a7a3060f7396ef3e))
+* **comments:** keep line comments out of the head of type declarations ([#1513](https://github.com/benjamn/recast/issues/1513)) ([b6c99d0](https://github.com/benjamn/recast/commit/b6c99d00fd1ba2aefbf95ec6d521e962144c3582))
+* keep strings with line continuations when reindenting ([#1514](https://github.com/benjamn/recast/issues/1514)) ([a8176aa](https://github.com/benjamn/recast/commit/a8176aa00c8cae5b473549f2198a84c0235ef0f4))
+* **parser:** use the tokens that Acorn reports through onToken ([#1515](https://github.com/benjamn/recast/issues/1515)) ([71d0add](https://github.com/benjamn/recast/commit/71d0addfe6f2e77a7be210e3ba0509226d89844d)), refs [#834](https://github.com/benjamn/recast/issues/834)
+* **patcher:** don't fail when a comment next to a reprinted node was edited ([#1524](https://github.com/benjamn/recast/issues/1524)) ([57c2020](https://github.com/benjamn/recast/commit/57c202054f4cd24f2c2b8ce26c5a480b2db12887))
+* **printer:** don't parenthesize await where a unary expression is allowed ([#1503](https://github.com/benjamn/recast/issues/1503)) ([ec393f1](https://github.com/benjamn/recast/commit/ec393f1fe9c57f7294d83e6e6689d541aeb1ba98))
+* **printer:** keep comments in empty JSX expressions ([#1518](https://github.com/benjamn/recast/issues/1518)) ([4aed711](https://github.com/benjamn/recast/commit/4aed711398ca525b8ba737a4db8e72db55649130))
+* **printer:** keep import attributes stored in `attributes` ([#1505](https://github.com/benjamn/recast/issues/1505)) ([bc07d52](https://github.com/benjamn/recast/commit/bc07d5204882a05ef1b5b7bf69be7745a40409dd))
+* **printer:** keep statements from different places on separate lines ([#1522](https://github.com/benjamn/recast/issues/1522)) ([03682e9](https://github.com/benjamn/recast/commit/03682e92ed62f3fc750da83db47d26940c414f78))
+* **printer:** keep the ! of definite variable declarations ([#1511](https://github.com/benjamn/recast/issues/1511)) ([1e61c94](https://github.com/benjamn/recast/commit/1e61c94599e6a9e0928a5a7f63522cc4475591f5))
+* **printer:** keep the as clause of mapped types ([#1504](https://github.com/benjamn/recast/issues/1504)) ([3375d4e](https://github.com/benjamn/recast/commit/3375d4e019b4c8111ff7672ef7bf507d7e3d9f53))
+* **printer:** keep the key of renamed shorthand properties ([#1516](https://github.com/benjamn/recast/issues/1516)) ([829bdfa](https://github.com/benjamn/recast/commit/829bdfa556de11c11bd8c1f9e272e5590e9fb7ca))
+* **printer:** parenthesize arrow function parameters that need it ([#1508](https://github.com/benjamn/recast/issues/1508)) ([98100d0](https://github.com/benjamn/recast/commit/98100d0597e92998554068e7be16e4b635c91edf))
+* **printer:** parenthesize unary expressions that are called ([#1520](https://github.com/benjamn/recast/issues/1520)) ([a89aeca](https://github.com/benjamn/recast/commit/a89aeca3a2f554bc3c659bbc39509766362a6a78))
+* **printer:** print all modifiers of class members ([#1509](https://github.com/benjamn/recast/issues/1509)) ([cd3feb8](https://github.com/benjamn/recast/commit/cd3feb8883c7000162b7e70ad251105e07ca8b08))
+
 ## [0.24.5](https://github.com/benjamn/recast/compare/v0.24.4...v0.24.5) (2026-12-23)
 
 
