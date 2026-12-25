@@ -8,7 +8,7 @@ import type {
 } from "source-map";
 import type { FastPathInstance } from "./fast-path";
 import type { Lines } from "./lines";
-import type { Options, TrailingCommaOptions } from "./options";
+import type { InputSourceMap, Options, TrailingCommaOptions } from "./options";
 const SourceMapConsumer = sourceMap.SourceMapConsumer;
 const SourceMapGenerator = sourceMap.SourceMapGenerator;
 type Loc = types.namedTypes.SourceLocation;
@@ -97,9 +97,9 @@ export function copyPos(pos: Pos): Pos {
 }
 
 export function composeSourceMaps(
-  formerMap: RawSourceMap | null | undefined,
+  formerMap: InputSourceMap | null | undefined,
   latterMap: RawSourceMap | null | undefined,
-): RawSourceMap | null {
+): InputSourceMap | null {
   if (formerMap) {
     if (!latterMap) {
       return formerMap;
@@ -108,7 +108,7 @@ export function composeSourceMaps(
     return latterMap || null;
   }
 
-  const smcFormer = new SourceMapConsumer(formerMap);
+  const smcFormer = new SourceMapConsumer(formerMap as RawSourceMap);
   const smcLatter = new SourceMapConsumer(latterMap);
   const smg = new SourceMapGenerator({
     file: latterMap.file,

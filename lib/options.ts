@@ -16,6 +16,17 @@ export interface TrailingCommaOptions {
   parameters?: boolean;
 }
 
+/** A parsed version 3 source map, such as the `.map` of a print result. */
+export interface InputSourceMap {
+  version: number | string;
+  sources: string[];
+  names: string[];
+  mappings: string;
+  file?: string;
+  sourceRoot?: string;
+  sourcesContent?: (string | null)[];
+}
+
 /**
  * All Recast API functions take second parameter with configuration options,
  * documented in options.js
@@ -95,7 +106,7 @@ export interface Options extends DeprecatedOptions {
    * composed with the new source map.
    * @default null
    */
-  inputSourceMap?: string | null;
+  inputSourceMap?: InputSourceMap | null;
 
   /**
    * If you want esprima to generate .range information (recast only uses

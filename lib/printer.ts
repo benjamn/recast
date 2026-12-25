@@ -1,11 +1,11 @@
 import invariant from "tiny-invariant";
-import type { RawSourceMap } from "source-map";
 import * as types from "ast-types";
 import { printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
 import { concat, fromString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
+  InputSourceMap,
   NormalizedOptions,
   Options,
 } from "./options";
@@ -34,13 +34,13 @@ export interface PrintResultType {
 }
 
 interface PrintResultConstructor {
-  new (code: string, sourceMap?: RawSourceMap | null): PrintResultType;
+  new (code: string, sourceMap?: InputSourceMap | null): PrintResultType;
 }
 
 const PrintResult = function PrintResult(
   this: PrintResultType,
   code: string,
-  sourceMap?: RawSourceMap | null,
+  sourceMap?: InputSourceMap | null,
 ) {
   invariant(this instanceof PrintResult);
 
@@ -163,7 +163,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     return new PrintResult(
       lines.toString(config),
       util.composeSourceMaps(
-        config.inputSourceMap as RawSourceMap | null,
+        config.inputSourceMap,
         lines.getSourceMap(config.sourceMapName, config.sourceRoot),
       ),
     );
