@@ -1065,6 +1065,58 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  // See issue #297.
+  pit("keeps the indentation of an edited block comment", function () {
+    const code = [
+      "class A {",
+      "  /**",
+      "   * @param {string} a",
+      "",
+      "   */",
+      "  f(a) {}",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+    const comment = ast.program.body[0].body.body[0].comments[0];
+    comment.value = comment.value.replace("string", "number");
+    assert.strictEqual(
+      recast.print(ast).code,
+      code.replace("string", "number"),
+    );
+  });
+
+  pit("keeps the tabs before an edited block comment", function () {
+    const options = { parser, tabWidth: 4, useTabs: true };
+    const code = [
+      "class A {",
+      "\t/**",
+      "\t * @param {string} a",
+      "\t */",
+      "\tf(a) {}",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, options);
+    const comment = ast.program.body[0].body.body[0].comments[0];
+    comment.value = comment.value.replace("string", "number");
+    assert.strictEqual(
+      recast.print(ast, options).code,
+      code.replace("string", "number"),
+    );
+  });
+
+  pit("indents a block comment with a new value", function () {
+    const ast = recast.parse(
+      ["class A {", "  /** old */", "  f(a) {}", "}"].join(eol),
+      { parser },
+    );
+    const comment = ast.program.body[0].body.body[0].comments[0];
+    comment.value = "*\n * new\n ";
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["class A {", "  /**", "   * new", "   */", "  f(a) {}", "}"].join(eol),
+    );
+  });
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",
