@@ -343,6 +343,8 @@ function isAfterExtends(path: FastPathInstance) {
       case "TSTypeParameterDeclaration":
       case "TSTypeParameter":
       case "Identifier":
+      case "ObjectPattern":
+      case "ArrayPattern":
       case "RestElement":
         type = parent;
         break;
