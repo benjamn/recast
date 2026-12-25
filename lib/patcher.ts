@@ -163,6 +163,17 @@ function getSurroundingComments(node: any) {
   return result;
 }
 
+// Whether newNode has a comment that oldNode doesn't have in the same place.
+function hasNewComments(newNode: any, oldNode: any) {
+  const oldComments = oldNode.comments || [];
+  return (newNode.comments || []).some(
+    (comment: any, i: number) =>
+      comment.type !== oldComments[i]?.type ||
+      comment.value !== oldComments[i].value ||
+      comment.leading !== oldComments[i].leading,
+  );
+}
+
 Pp.deleteComments = function (node) {
   if (!node.comments) {
     return;
@@ -552,12 +563,12 @@ function findChildReprints(
 
   // The parentheses in `(a) => a` belong to the function, not to its
   // parameter. If the parameter of `a => a` needs them now, or could need
-  // them because of a new comment, reprint the function.
+  // them because of a new or edited comment, reprint the function.
   if (
     ArrowFunctionExpression.check(newNode) &&
     lacksArrowParens(oldPath) &&
     (!canOmitArrowParens(newNode) ||
-      (newNode.params[0].comments && !oldNode.params[0].comments))
+      hasNewComments(newNode.params[0], oldNode.params[0]))
   ) {
     return false;
   }

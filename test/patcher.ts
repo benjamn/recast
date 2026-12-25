@@ -376,6 +376,25 @@ describe("parentheses of arrow function parameters", function () {
           makeAsync,
           "const load = async id /* cached */ => fetch(id);",
         );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments[0].value = " cached\n ";
+          },
+          ["load(async (", "  id /* cached", "   */", ") => id);"].join(eol),
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments.unshift(b.commentLine(" cached", true));
+          },
+          [
+            "load(async (",
+            "  // cached",
+            "  id /* cached */",
+            ") => id);",
+          ].join(eol),
+        );
       },
     );
   });
