@@ -745,6 +745,24 @@ describe("parens", function () {
     checkChain("new (a?.b)();", [acornParser]);
     checkChain("(a?.b)`x`;", [acornParser]);
 
+    // Its AST for them can still be built.
+    const member = b.optionalMemberExpression(
+      b.identifier("a"),
+      b.identifier("b"),
+    );
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
+    assert.strictEqual(
+      printer.print(b.newExpression(member, [])).code,
+      "new (a?.b)()",
+    );
+    assert.strictEqual(
+      printer.print(b.taggedTemplateExpression(member, quasi)).code,
+      "(a?.b)`x`",
+    );
+
     // No parentheses inside a chain, or where nothing continues it.
     checkChain("a?.b.c;");
     checkChain("a?.b.c();");

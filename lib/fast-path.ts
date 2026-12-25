@@ -393,6 +393,11 @@ FPp.needsParens = function (assumeExpressionContext) {
     name === "callee" &&
     parent.callee === node;
 
+  const isTemplateTag =
+    parent.type === "TaggedTemplateExpression" &&
+    name === "tag" &&
+    parent.tag === node;
+
   // Parentheses end an optional chain. Without them `(a?.b).c` would print as
   // `a?.b.c`, which does not evaluate `.c` when `a` is nullish, and
   // `new (a?.b)()` would print as a SyntaxError. ESTree marks the end of a
@@ -401,20 +406,20 @@ FPp.needsParens = function (assumeExpressionContext) {
   if (
     (node.type === "ChainExpression" &&
       (isNewCallee ||
+        isTemplateTag ||
         (n.MemberExpression.check(parent) &&
           name === "object" &&
           parent.object === node) ||
         (n.CallExpression.check(parent) &&
           name === "callee" &&
-          parent.callee === node) ||
-        (parent.type === "TaggedTemplateExpression" &&
-          name === "tag" &&
-          parent.tag === node))) ||
+          parent.callee === node))) ||
     ((node.type === "OptionalMemberExpression" ||
       node.type === "OptionalCallExpression") &&
-      ((parent.type === "MemberExpression" &&
-        name === "object" &&
-        parent.object === node) ||
+      (isNewCallee ||
+        isTemplateTag ||
+        (parent.type === "MemberExpression" &&
+          name === "object" &&
+          parent.object === node) ||
         (parent.type === "CallExpression" &&
           name === "callee" &&
           parent.callee === node)))
@@ -431,9 +436,7 @@ FPp.needsParens = function (assumeExpressionContext) {
   // which would otherwise parse as `(new A) || B(x)`.
   if (
     isNewCallee ||
-    (parent.type === "TaggedTemplateExpression" &&
-      name === "tag" &&
-      parent.tag === node) ||
+    isTemplateTag ||
     ((parent.type === "ClassDeclaration" ||
       parent.type === "ClassExpression") &&
       name === "superClass" &&
