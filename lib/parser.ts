@@ -1,6 +1,7 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const b = types.builders;
+const n = types.namedTypes;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
@@ -226,6 +227,16 @@ const originalProperty: PropertyDescriptor = {
   writable: true,
 };
 
+// Whether the node is a method, getter or setter with its function in .value.
+function isMethodWithValue(node: any) {
+  return (
+    n.FunctionExpression.check(node.value) &&
+    (n.MethodDefinition.check(node) ||
+      (n.Property.check(node) &&
+        (node.method || node.kind === "get" || node.kind === "set")))
+  );
+}
+
 TCp.copy = function (node) {
   if (typeof node !== "object") {
     return node;
@@ -322,6 +333,14 @@ TCp.copy = function (node) {
     } else {
       copy[key] = this.copy(node[key]);
     }
+  }
+
+  if (isMethodWithValue(node)) {
+    // `(a) {}` in `foo(a) {}` is the source of a function, but it can't be reused
+    // as a function expression or replaced with one. Without the .loc of the
+    // original, the patcher reprints the whole method instead. This can't be part
+    // of fixFaultyLocations, because comments are attached by the same .loc.
+    node.value.loc = null;
   }
 
   this.indent = oldIndent;
