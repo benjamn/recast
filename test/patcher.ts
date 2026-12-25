@@ -80,7 +80,7 @@ describe("patcher", function () {
       const lines = fromString(trickyCode).indent(indent);
       const file = parse(lines.toString());
       const reprinter = FastPath.from(file).call(
-        (bodyPath: any) => getReprinter(bodyPath),
+        (bodyPath) => getReprinter(bodyPath)!,
         "program",
         "body",
         0,

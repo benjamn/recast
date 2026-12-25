@@ -4,7 +4,7 @@ const b = types.builders;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
-import { fromString } from "./lines";
+import { fromString, Lines } from "./lines";
 import { attach as attachComments } from "./comments";
 import * as util from "./util";
 import { Options } from "./options";
@@ -20,8 +20,8 @@ export function parse(source: string, options?: Partial<Options>) {
     useTabs: false,
   });
 
-  let comments: any[] = [];
-  const collectedTokens: any[] = [];
+  let comments: types.namedTypes.Comment[] = [];
+  const collectedTokens: util.Token[] = [];
   const ast = options.parser.parse(sourceWithoutTabs, {
     jsx: true,
     loc: true,
@@ -40,7 +40,7 @@ export function parse(source: string, options?: Partial<Options>) {
   // which rejects syntax that Esprima does not know. All the preconfigured
   // ../parsers/* expose ast.tokens automatically, but custom parsers might
   // need additional configuration to avoid this fallback.
-  let tokens: any[];
+  let tokens: util.Token[];
   if (Array.isArray(ast.tokens)) {
     tokens = ast.tokens;
   } else if (collectedTokens[0]?.loc) {
@@ -110,7 +110,7 @@ export function parse(source: string, options?: Partial<Options>) {
   // well), since sometimes program.loc.{start,end} will coincide with the
   // .loc.{start,end} of the first and last *statements*, mistakenly
   // excluding comments that fall outside that region.
-  const trueProgramLoc: any = util.getTrueLoc(
+  const trueProgramLoc = util.getTrueLoc(
     {
       type: program.type,
       loc: program.loc,
@@ -119,8 +119,8 @@ export function parse(source: string, options?: Partial<Options>) {
     },
     lines,
   );
-  program.loc.start = trueProgramLoc.start;
-  program.loc.end = trueProgramLoc.end;
+  program.loc.start = trueProgramLoc!.start;
+  program.loc.end = trueProgramLoc!.end;
 
   // Passing file.program here instead of just file means that initial
   // comments will be attached to program.body[0] instead of program.
@@ -147,24 +147,24 @@ function hasLineContinuation(node: any) {
 }
 
 interface TreeCopierType {
-  lines: any;
-  tokens: any[];
+  lines: Lines;
+  tokens: util.Token[];
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
-  seen: Map<any, any>;
+  seen: Map<object, any>;
   copy(node: any): any;
-  findTokenRange(loc: any): any;
+  findTokenRange(loc: util.TokenizedLoc): void;
 }
 
 interface TreeCopierConstructor {
-  new (lines: any, tokens: any): TreeCopierType;
+  new (lines: Lines, tokens: util.Token[]): TreeCopierType;
 }
 
 const TreeCopier = function TreeCopier(
   this: TreeCopierType,
-  lines: any,
-  tokens: any,
+  lines: Lines,
+  tokens: util.Token[],
 ) {
   invariant(this instanceof TreeCopier);
   this.lines = lines;
@@ -173,7 +173,7 @@ const TreeCopier = function TreeCopier(
   this.endTokenIndex = tokens.length;
   this.indent = 0;
   this.seen = new Map();
-} as any as TreeCopierConstructor;
+} as unknown as TreeCopierConstructor;
 
 const TCp: TreeCopierType = TreeCopier.prototype;
 
@@ -196,9 +196,9 @@ TCp.copy = function (node) {
   }
 
   if (isArray.check(node)) {
-    const copy: any = node.slice();
+    const copy = node.slice();
     this.seen.set(node, copy);
-    node.forEach(function (this: TreeCopierType, item: any, i: any) {
+    node.forEach(function (this: TreeCopierType, item, i) {
       copy[i] = this.copy(item);
     }, this);
     return copy;
