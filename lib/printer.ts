@@ -2,7 +2,7 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
-import { concat, fromString, Lines } from "./lines";
+import { concat, fromString, fromVerbatimString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
   InputSourceMap,
@@ -1619,7 +1619,7 @@ function genericPrintNoParens(
       }
 
     case "TemplateElement":
-      return fromString(n.value.raw, options).lockIndentTail();
+      return fromVerbatimString(n.value.raw);
 
     case "TemplateLiteral": {
       const expressions = path.map(print, "expressions");

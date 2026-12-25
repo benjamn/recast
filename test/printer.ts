@@ -200,6 +200,42 @@ describe("printer", function () {
       // reparsing the output can't tell a tab from spaces.
       assert.ok(output.includes(["`a", "\tb`"].join(eol)), output);
     });
+
+    it("preserves tabs inside a pretty-printed template", function () {
+      const code = ["const a = `", "\tb", "\t\t${c}", "`;"].join(eol);
+      assert.strictEqual(recast.prettyPrint(parse(code)).code, code);
+    });
+
+    it("preserves tabs inside an edited template", function () {
+      const code = ["\tstyle.textContent = `", "\t\t.a {}", "\t`;"].join(eol);
+      const ast = parse(code);
+      const { value } = ast.program.body[0].expression.right.quasis[0];
+      value.raw = value.cooked = value.raw.replace(".a", ".b");
+      assert.strictEqual(recast.print(ast).code, code.replace(".a", ".b"));
+    });
+
+    it("preserves tabs inside a new template", function () {
+      const ast = parse(["if (a) {", "  b();", "}"].join(eol));
+      const text = "\n\tc\n\t\td\n";
+      ast.program.body[0].consequent.body.push(
+        b.expressionStatement(
+          b.templateLiteral(
+            [b.templateElement({ raw: text, cooked: text }, true)],
+            [],
+          ),
+        ),
+      );
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["if (a) {", "  b();", "", "  `", "\tc", "\t\td", "`;", "}"].join(eol),
+      );
+    });
+
+    it("preserves spaces inside a template with useTabs", function () {
+      const code = ["const a = `", "    b", "`;"].join(eol);
+      const options = { tabWidth: 4, useTabs: true };
+      assert.strictEqual(recast.prettyPrint(parse(code), options).code, code);
+    });
   });
 
   it("Printer", function testPrinter(done) {
