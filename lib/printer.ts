@@ -2658,11 +2658,9 @@ function genericPrintNoParens(
       return concat(["require(", path.call(print, "expression"), ")"]);
 
     case "TSModuleDeclaration": {
-      const parent = path.getParentNode();
-
-      if (parent.type === "TSModuleDeclaration") {
-        parts.push(".");
-      } else {
+      // The names in `namespace A.B {}` are nested declarations, and only the
+      // outermost one has keywords.
+      if (path.getParentNode()?.type !== "TSModuleDeclaration") {
         if (n.declare) {
           parts.push("declare ");
         }
@@ -2699,7 +2697,9 @@ function genericPrintNoParens(
       parts.push(path.call(print, "id"));
 
       if (n.body) {
-        parts.push(" ");
+        // The original source of a nested declaration doesn't include the dot
+        // before it, so its parent has to print it.
+        parts.push(n.body.type === "TSModuleDeclaration" ? "." : " ");
         parts.push(path.call(print, "body"));
       }
 
