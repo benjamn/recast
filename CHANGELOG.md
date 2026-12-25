@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.24.7](https://github.com/benjamn/recast/compare/v0.24.6...v0.24.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* **printer:** keep catch and finally out of a comment after try ([#1512](https://github.com/benjamn/recast/issues/1512)) ([e90931c](https://github.com/benjamn/recast/commit/e90931cbba2cba8fd1d78c33ccaae9908dff25bd))
+* **printer:** keep source mappings and tabs in index signature parameters ([#1531](https://github.com/benjamn/recast/issues/1531)) ([68c3ee0](https://github.com/benjamn/recast/commit/68c3ee0f817b9e4c6b3d65d279d57ade75009703))
+* **printer:** print Flow type arguments stored in `typeArguments` ([#1527](https://github.com/benjamn/recast/issues/1527)) ([1504e18](https://github.com/benjamn/recast/commit/1504e18ac4502f28d60dca927bf45978792f7969))
+
 ## [0.24.6](https://github.com/benjamn/recast/compare/v0.24.5...v0.24.6) (2026-12-24)
 
 
