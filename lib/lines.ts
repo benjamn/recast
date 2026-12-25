@@ -648,8 +648,9 @@ export class Lines {
 
         const isLineEmpty =
           prevInfo.indent === 0 && prevInfo.sliceStart === prevInfo.sliceEnd;
+        const isPieceBlank = info.sliceStart === info.sliceEnd;
 
-        if (isLineEmpty && !prevInfo.locked && !info.locked) {
+        if (isLineEmpty && !isPieceBlank && !prevInfo.locked && !info.locked) {
           // Nothing comes before this piece on its line, so its indentation
           // is the indentation of the line. As literal spaces, it could not
           // be converted to tabs later.
