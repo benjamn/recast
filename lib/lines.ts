@@ -3,7 +3,11 @@ import sourceMap from "source-map";
 import type { RawSourceMap } from "source-map";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos, SourceMapGeneratorWithJSON } from "./util";
+import {
+  comparePos,
+  getLineTerminator,
+  SourceMapGeneratorWithJSON,
+} from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -31,7 +35,6 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: SourceMapGeneratorWithJSON | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -59,6 +62,7 @@ export class Lines {
   getSourceMap(
     sourceMapName: string | null | undefined,
     sourceRoot?: string | null,
+    options?: Options,
   ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
@@ -69,30 +73,29 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any): RawSourceMap {
-      json = json || {};
+    const smg = new sourceMap.SourceMapGenerator({
+      file: sourceMapName,
+      sourceRoot: sourceRoot || undefined,
+    }) as SourceMapGeneratorWithJSON;
+    const sourcesToContents: Record<string, string> = {};
+    const targetTextLines = targetLines
+      .toString({ ...options, lineTerminator: "\n" })
+      .split("\n");
 
-      json.file = sourceMapName;
-
-      if (sourceRoot) {
-        json.sourceRoot = sourceRoot;
+    // A column of a Lines object counts a tab in the indentation as tabWidth
+    // columns, but a column in a source map counts it as one character. The
+    // rest of the line is the same, so measure from the end of the line.
+    function getTextPos(lines: Lines, { line, column }: Pos, text: string) {
+      if (line === 1) {
+        // A byte order mark is not part of the code.
+        text = text.replace(/^\uFEFF/, "");
       }
 
-      return json;
+      return {
+        line,
+        column: text.length - (lines.getLineLength(line) - column),
+      };
     }
-
-    if (targetLines.cachedSourceMap) {
-      // Since Lines objects are immutable, we can reuse any source map
-      // that was previously generated. Nevertheless, we return a new
-      // JSON object here to protect the cached source map from outside
-      // modification.
-      return updateJSON(targetLines.cachedSourceMap.toJSON());
-    }
-
-    const smg = new sourceMap.SourceMapGenerator(
-      updateJSON(),
-    ) as SourceMapGeneratorWithJSON;
-    const sourcesToContents: Record<string, string> = {};
 
     targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
@@ -116,12 +119,24 @@ export class Lines {
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
           source: sourceName,
-          original: { line: sourceCursor.line, column: sourceCursor.column },
-          generated: { line: targetCursor.line, column: targetCursor.column },
+          original: getTextPos(
+            mapping.sourceLines,
+            sourceCursor,
+            mapping.sourceLines.infos[sourceCursor.line - 1].line,
+          ),
+          generated: getTextPos(
+            targetLines,
+            targetCursor,
+            targetTextLines[targetCursor.line - 1],
+          ),
         });
 
         if (!hasOwn.call(sourcesToContents, sourceName)) {
-          const sourceContent = mapping.sourceLines.toString();
+          // toString() would replace the tabs of a source that was parsed with
+          // a tabWidth other than the default.
+          const sourceContent = mapping.sourceLines.infos
+            .map((info) => info.line)
+            .join(getLineTerminator());
           smg.setSourceContent(sourceName, sourceContent);
           sourcesToContents[sourceName] = sourceContent;
         }
@@ -130,8 +145,6 @@ export class Lines {
         mapping.sourceLines.nextPos(sourceCursor, true);
       }
     });
-
-    targetLines.cachedSourceMap = smg;
 
     return smg.toJSON();
   }
