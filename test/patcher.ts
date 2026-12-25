@@ -80,7 +80,7 @@ describe("patcher", function () {
       const lines = fromString(trickyCode).indent(indent);
       const file = parse(lines.toString());
       const reprinter = FastPath.from(file).call(
-        (bodyPath: any) => getReprinter(bodyPath),
+        (bodyPath) => getReprinter(bodyPath)!,
         "program",
         "body",
         0,
@@ -485,6 +485,37 @@ describe("sibling children with shared source ranges", function () {
           assert.strictEqual(recast.print(ast).code, "({ foo: bar, x });");
         },
       );
+
+      it(parserName + " renames a shorthand property key", function () {
+        const ast = recast.parse("({ foo, x });", { parser });
+        ast.program.body[0].expression.properties[0].key.name = "bar";
+        assert.strictEqual(recast.print(ast).code, "({ bar: foo, x });");
+      });
+
+      it(
+        parserName + " renames a shorthand property with a default value",
+        function () {
+          const code = "const { foo = 1, x } = y;";
+          const parsePattern = () => {
+            const ast = recast.parse(code, { parser });
+            return { ast, pattern: ast.program.body[0].declarations[0].id };
+          };
+
+          const value = parsePattern();
+          value.pattern.properties[0].value.left.name = "bar";
+          assert.strictEqual(
+            recast.print(value.ast).code,
+            "const { foo: bar = 1, x } = y;",
+          );
+
+          const key = parsePattern();
+          key.pattern.properties[0].key.name = "bar";
+          assert.strictEqual(
+            recast.print(key.ast).code,
+            "const { bar: foo = 1, x } = y;",
+          );
+        },
+      );
     },
   );
 });
@@ -516,6 +547,16 @@ describe("new expressions without arguments", function () {
         check("new (a());", (n) => b.memberExpression(n, id), "new (a())().b;");
         check("new A;", (n) => b.callExpression(n, [id]), "new A()(b);");
         check(
+          "new new A();",
+          (n) => b.memberExpression(n, id),
+          "new new A()().b;",
+        );
+        check(
+          "new new A;",
+          (n) => b.newExpression(n.callee, [id]),
+          "new new A()(b);",
+        );
+        check(
           "new A;",
           (n) => b.taggedTemplateExpression(n, template),
           "new A()`b`;",
@@ -525,6 +566,15 @@ describe("new expressions without arguments", function () {
       it(parserName + " keeps the source otherwise", function () {
         check("new A;", (n) => b.callExpression(id, [n]), "b(new A);");
         check("new A( );", (n) => b.memberExpression(n, id), "new A( ).b;");
+        check("new new A;", (n) => n, "new new A;");
+        check(
+          "new new A().c;",
+          (n) =>
+            Object.assign(n, {
+              callee: Object.assign(n.callee, { property: id }),
+            }),
+          "new new A().b;",
+        );
         check(
           "(new A).c;",
           (n) => Object.assign(n, { property: id }),

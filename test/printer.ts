@@ -12,10 +12,11 @@ const linesModule = require("../lib/lines");
 import * as tsParser from "../parsers/typescript";
 
 describe("printer", function () {
-  // Text after a newline in a template literal is part of the string's
-  // value, so reusing the template's source somewhere with different
-  // indentation must leave those lines alone (issue #1419).
-  describe("reused template literal indentation", function () {
+  // Text after a newline in a template literal, or after a line continuation
+  // in a string literal, is part of the string's value, so reusing its source
+  // somewhere with different indentation must leave those lines alone (issue
+  // #1419).
+  describe("reused multiline string indentation", function () {
     const wrapInIf = (ast: any) => {
       ast.program.body = [
         b.ifStatement(b.identifier("c"), b.blockStatement(ast.program.body)),
@@ -60,6 +61,34 @@ describe("printer", function () {
         source: ["if (c) {", "  foo(`a", "  b`);", "}"],
         mutate: unwrapIf,
         expected: ["foo(`a", "  b`);"],
+      },
+      {
+        name: "a string with line continuations moved into a new block",
+        parsers: allParsers,
+        source: ["foo('a\\", "b\\", "  c');", "d;"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  foo('a\\", "b\\", "  c');", "  d;", "}"],
+      },
+      {
+        name: "a string with line continuations moved out of a block",
+        parsers: allParsers,
+        source: ["if (c) {", "  foo('a\\", "  b');", "}"],
+        mutate: unwrapIf,
+        expected: ["foo('a\\", "  b');"],
+      },
+      {
+        name: "a directive with a line continuation",
+        parsers: allParsers,
+        source: ["function f() {", "'a\\", "b';", "}"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  function f() {", "  'a\\", "b';", "  }", "}"],
+      },
+      {
+        name: "a string type with a line continuation",
+        parsers: ["babel", "flow", "typescript"],
+        source: ["type T = 'a\\", "b';"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  type T = 'a\\", "b';", "}"],
       },
       {
         // The edited quasi originally ended at the start of a line, so the
@@ -3270,5 +3299,86 @@ describe("printer", function () {
       replaceTypeReference("function f(): Bar {}"),
       "function f(): number {}",
     );
+  });
+
+  // See issue #222.
+  describe("statements reprinted next to new neighbors", function () {
+    ["esprima", "acorn", "babel", "flow", "typescript"].forEach((name) => {
+      const parser = require("../parsers/" + name);
+      const parseBody = (source: string) =>
+        parse(source, { parser }).program.body;
+
+      function check(
+        source: string,
+        mutate: (body: any[]) => any[],
+        expected: string[],
+      ) {
+        const ast = parse(source, { parser });
+        ast.program.body = mutate(ast.program.body);
+        const { code } = new Printer().print(ast);
+        assert.strictEqual(code, expected.join(eol));
+        types.astNodesAreEquivalent.assert(
+          parse(code, { parser }).program,
+          ast.program,
+        );
+      }
+
+      it(name + ": from separate sources", function () {
+        check(
+          "r\ns",
+          () => [...parseBody("if(a) b()"), ...parseBody("if(b) a()")],
+          ["if(a) b()", "if(b) a()"],
+        );
+      });
+
+      it(name + ": after a line comment", function () {
+        check("x()", (body) => [...parseBody("a(); // comment"), ...body], [
+          "a(); // comment",
+          "x()",
+        ]);
+      });
+
+      it(name + ": from different blocks on one line", function () {
+        check(
+          "if (x) {a()} else {b()}",
+          ([{ consequent, alternate }]) => [
+            ...consequent.body,
+            ...alternate.body,
+          ],
+          ["a()", "b()"],
+        );
+      });
+
+      it(name + ": moved before or after the last line", function () {
+        check("a()\nb()", ([x, y]) => [y, x, ...parseBody("c()")], [
+          "b()",
+          "a()",
+          "c()",
+        ]);
+      });
+
+      it(name + ": in a class body", function () {
+        const members = (source: string) => parseBody(source)[0].body.body;
+        check(
+          "class A {}",
+          (body) => {
+            body[0].body.body = [
+              ...members("class B { a() {} }"),
+              ...members("class C { b() {} }"),
+            ];
+            return body;
+          },
+          ["class A {", "  a() {}", "  b() {}", "}"],
+        );
+      });
+
+      it(name + ": but not if they already shared a line", function () {
+        check(
+          "function f() {}function g() {}",
+          (body) => [...body, ...parseBody("h()")],
+          ["function f() {}function g() {}", "h()"],
+        );
+      });
+    });
   });
 });

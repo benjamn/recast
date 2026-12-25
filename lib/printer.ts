@@ -1,14 +1,31 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { printComments } from "./comments";
-import FastPath from "./fast-path";
+import FastPath, { FastPathInstance } from "./fast-path";
 import { concat, fromString, Lines } from "./lines";
-import { normalize as normalizeOptions, Options } from "./options";
+import {
+  normalize as normalizeOptions,
+  InputSourceMap,
+  NormalizedOptions,
+  Options,
+} from "./options";
 import { getReprinter } from "./patcher";
 import * as util from "./util";
 const namedTypes = types.namedTypes;
 const isString = types.builtInTypes.string;
 const isObject = types.builtInTypes.object;
+
+export interface PrintOptions {
+  includeComments?: boolean;
+  avoidRootParens?: boolean;
+}
+
+export type PrintFunction = (path: FastPathInstance) => Lines;
+
+export type ReprintFunction = (
+  path: FastPathInstance,
+  options?: PrintOptions,
+) => Lines;
 
 export interface PrintResultType {
   code: string;
@@ -17,13 +34,13 @@ export interface PrintResultType {
 }
 
 interface PrintResultConstructor {
-  new (code: any, sourceMap?: any): PrintResultType;
+  new (code: string, sourceMap?: InputSourceMap | null): PrintResultType;
 }
 
 const PrintResult = function PrintResult(
   this: PrintResultType,
-  code: any,
-  sourceMap?: any,
+  code: string,
+  sourceMap?: InputSourceMap | null,
 ) {
   invariant(this instanceof PrintResult);
 
@@ -34,7 +51,7 @@ const PrintResult = function PrintResult(
     isObject.assert(sourceMap);
     this.map = sourceMap;
   }
-} as any as PrintResultConstructor;
+} as unknown as PrintResultConstructor;
 
 const PRp: PrintResultType = PrintResult.prototype;
 let warnedAboutToString = false;
@@ -77,12 +94,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
   // Non-destructively modifies options with overrides, and returns a
   // new print function that uses the modified options.
-  function makePrintFunctionWith(options: any, overrides: any) {
+  function makePrintFunctionWith(
+    options: PrintOptions,
+    overrides: PrintOptions,
+  ): PrintFunction {
     options = Object.assign({}, options, overrides);
-    return (path: any) => print(path, options);
+    return (path) => print(path, options);
   }
 
-  function print(path: any, options: any) {
+  function print(path: FastPathInstance, options?: PrintOptions): Lines {
     invariant(path instanceof FastPath);
     options = options || {};
 
@@ -155,8 +175,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     // Print the entire AST generically.
-    function printGenerically(path: any) {
-      return printComments(path, (path: any) =>
+    function printGenerically(path: FastPathInstance): Lines {
+      return printComments(path, (path) =>
         genericPrint(
           path,
           config,
@@ -181,11 +201,16 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     config.reuseWhitespace = oldReuseWhitespace;
     return pr;
   };
-} as any as PrinterConstructor;
+} as unknown as PrinterConstructor;
 
 export { Printer };
 
-function genericPrint(path: any, config: any, options: any, printPath: any) {
+function genericPrint(
+  path: FastPathInstance,
+  config: NormalizedOptions,
+  options: PrintOptions,
+  printPath: PrintFunction,
+) {
   invariant(path instanceof FastPath);
 
   const node = path.getValue();
@@ -226,7 +251,11 @@ function genericPrint(path: any, config: any, options: any, printPath: any) {
 // functions in this file call the `config` object (that is, the
 // configuration object originally passed into the Printer constructor).
 // Its properties are documented in lib/options.js.
-function genericPrintNoParens(path: any, options: any, print: any) {
+function genericPrintNoParens(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
   const n = path.getValue();
 
   if (!n) {
@@ -257,7 +286,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
       // Babel 6
       if (n.directives) {
-        path.each(function (childPath: any) {
+        path.each(function (childPath) {
           parts.push(maybeAddSemicolon(print(childPath)), "\n");
         }, "directives");
       }
@@ -269,7 +298,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
       parts.push(
         path.call(
-          (bodyPath: any) => printStatementSequence(bodyPath, options, print),
+          (bodyPath) => printStatementSequence(bodyPath, options, print),
           "body",
         ),
       );
@@ -586,10 +615,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       }
 
       if (n.specifiers && n.specifiers.length > 0) {
-        const unbracedSpecifiers: any[] = [];
-        const bracedSpecifiers: any[] = [];
+        const unbracedSpecifiers: Lines[] = [];
+        const bracedSpecifiers: Lines[] = [];
 
-        path.each(function (specifierPath: any) {
+        path.each(function (specifierPath) {
           const spec = specifierPath.getValue();
           if (spec.type === "ImportSpecifier") {
             bracedSpecifiers.push(print(specifierPath));
@@ -652,7 +681,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     case "BlockStatement": {
       const dangling = printDanglingComments(path, print);
       const naked = path.call(
-        (bodyPath: any) => printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -672,7 +701,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       }
       // Babel 6
       if (n.directives) {
-        path.each(function (childPath: any) {
+        path.each(function (childPath) {
           parts.push(
             maybeAddSemicolon(print(childPath).indent(options.tabWidth)),
             n.directives.length > 1 || !naked.isEmpty() ? "\n" : "",
@@ -784,7 +813,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
       let i = 0;
       fields.forEach(function (field) {
-        path.each(function (childPath: any) {
+        path.each(function (childPath) {
           let lines = print(childPath);
 
           if (!oneLine) {
@@ -862,7 +891,9 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         return printMethod(path, options, print);
       }
 
-      if (n.shorthand && n.value.type === "AssignmentPattern") {
+      const isShorthand = util.isShorthandProperty(n);
+
+      if (isShorthand && n.value.type === "AssignmentPattern") {
         return path.call(print, "value");
       }
 
@@ -873,7 +904,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(key);
       }
 
-      if (!n.shorthand || n.key.name !== n.value.name) {
+      if (!isShorthand) {
         parts.push(": ", path.call(print, "value"));
       }
 
@@ -897,7 +928,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     // Intentionally fall through to printing the tuple elements...
     case "ArrayExpression":
     case "ArrayPattern": {
-      const elems: any[] = n.elements;
+      const elems: unknown[] = n.elements;
       const len = elems.length;
       const printed = path.map(print, "elements");
       const joined = fromString(", ").join(printed);
@@ -918,8 +949,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(dangling.indent(options.tabWidth), "\n");
       }
 
-      path.each(function (elemPath: any) {
-        const i = elemPath.getName();
+      path.each(function (elemPath) {
+        const i = elemPath.getName() as number;
         const elem = elemPath.getValue();
         if (!elem) {
           // If the array expression ends with a hole, that hole
@@ -1076,7 +1107,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       parts.push(n.kind, " ");
 
       let maxLen = 0;
-      const printed = path.map(function (childPath: any) {
+      const printed = path.map(function (childPath) {
         const lines = print(childPath);
         maxLen = Math.max(lines.length, maxLen);
         return lines;
@@ -1227,7 +1258,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
     case "DoExpression": {
       const statements = path.call(
-        (bodyPath: any) => printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -1253,22 +1284,27 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         path.call(print, "body"),
       ]);
 
-    case "TryStatement":
-      parts.push("try ", path.call(print, "block"));
+    case "TryStatement": {
+      const clauses = [path.call(print, "block")];
 
       if (n.handler) {
-        parts.push(" ", path.call(print, "handler"));
+        clauses.push(path.call(print, "handler"));
       } else if (n.handlers) {
-        path.each(function (handlerPath: any) {
-          parts.push(" ", print(handlerPath));
-        }, "handlers");
+        clauses.push(...path.map(print, "handlers"));
       }
 
       if (n.finalizer) {
-        parts.push(" finally ", path.call(print, "finalizer"));
+        clauses.push(concat(["finally ", path.call(print, "finalizer")]));
       }
 
+      parts.push("try ");
+      clauses.forEach((clause: Lines, i: number) => {
+        if (i > 0) parts.push(endsWithBrace(clauses[i - 1]) ? " " : "\n");
+        parts.push(clause);
+      });
+
       return concat(parts);
+    }
 
     case "CatchClause":
       parts.push("catch ");
@@ -1313,7 +1349,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
           "\n",
           path
             .call(
-              (consequentPath: any) =>
+              (consequentPath) =>
                 printStatementSequence(consequentPath, options, print),
               "consequent",
             )
@@ -1377,7 +1413,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       }
 
       const childLines = concat(
-        path.map(function (childPath: any) {
+        path.map(function (childPath) {
           const child = childPath.getValue();
 
           if (
@@ -1422,9 +1458,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       parts.push("<", path.call(print, "name"));
       const typeDefPart = path.call(print, "typeParameters");
       if (typeDefPart.length) parts.push(typeDefPart);
-      const attrParts: any[] = [];
+      parts.push(path.call(print, "typeArguments"));
+      const attrParts: (string | Lines)[] = [];
 
-      path.each(function (attrPath: any) {
+      path.each(function (attrPath) {
         attrParts.push(" ", print(attrPath));
       }, "attributes");
 
@@ -1461,8 +1498,13 @@ function genericPrintNoParens(path: any, options: any, print: any) {
     case "JSXText":
       return fromString(n.value, options);
 
-    case "JSXEmptyExpression":
-      return fromString("");
+    case "JSXEmptyExpression": {
+      const dangling = printDanglingComments(path, print);
+      // The closing brace must not end up in a // comment.
+      return /^\/\//m.test(dangling.toString())
+        ? concat(["\n", dangling.indent(options.tabWidth), "\n"])
+        : dangling;
+    }
 
     case "TypeAnnotatedIdentifier":
       return concat([
@@ -1475,7 +1517,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return printBracedBody(
         printDanglingComments(path, print),
         path.call(
-          (bodyPath: any) => printStatementSequence(bodyPath, options, print),
+          (bodyPath) => printStatementSequence(bodyPath, options, print),
           "body",
         ),
         options,
@@ -1549,6 +1591,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
           " extends ",
           path.call(print, "superClass"),
           path.call(print, "superTypeParameters"),
+          path.call(print, "superTypeArguments"),
         );
       }
 
@@ -1582,8 +1625,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       const expressions = path.map(print, "expressions");
       parts.push("`");
 
-      path.each(function (childPath: any) {
-        const i = childPath.getName();
+      path.each(function (childPath) {
+        const i = childPath.getName() as number;
         parts.push(print(childPath));
         if (i < expressions.length) {
           parts.push("${", expressions[i], "}");
@@ -1684,8 +1727,8 @@ function genericPrintNoParens(path: any, options: any, print: any) {
         parts.push(dangling.indent(options.tabWidth), "\n");
       }
 
-      path.each(function (elemPath: any) {
-        const i = elemPath.getName();
+      path.each(function (elemPath) {
+        const i = elemPath.getName() as number;
         const elem = elemPath.getValue();
         if (!elem) {
           // If the array expression ends with a hole, that hole
@@ -1867,7 +1910,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       if (n.optional) {
         parts.push("?");
       }
-      if (name.infos[0].line) {
+      if (!name.isEmpty()) {
         parts.push(": ");
       }
       parts.push(path.call(print, "typeAnnotation"));
@@ -1879,6 +1922,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         path.call(print, "id"),
         path.call(print, "typeParameters"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "DeclareInterface":
@@ -1917,6 +1961,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         path.call(print, "id"),
         path.call(print, "typeParameters"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "IntersectionTypeAnnotation":
@@ -2078,6 +2123,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         fromString("typeof ", options),
         path.call(print, "argument"),
+        path.call(print, "typeArguments"),
       ]);
 
     case "IndexedAccessType":
@@ -2375,7 +2421,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       return concat([
         ...printClassMemberModifiers(n),
         "[",
-        path.map(print, "parameters"),
+        fromString(", ").join(path.map(print, "parameters")),
         "]",
         path.call(print, "typeAnnotation"),
       ]);
@@ -2524,7 +2570,10 @@ function genericPrintNoParens(path: any, options: any, print: any) {
       if (
         first &&
         first.comments &&
-        first.comments.some((c: any) => c.leading && c.type === "CommentLine")
+        first.comments.some(
+          (c: types.namedTypes.Comment & { type: string }) =>
+            c.leading && c.type === "CommentLine",
+        )
       ) {
         return concat(["<\n", params.indent(options.tabWidth), "\n>"]);
       }
@@ -2659,7 +2708,7 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
     case "TSModuleBlock": {
       const naked = path.call(
-        (bodyPath: any) => printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -2726,7 +2775,11 @@ function genericPrintNoParens(path: any, options: any, print: any) {
 
 // Prints `{}` when there is nothing inside, and otherwise puts any
 // dangling comments before the body on their own indented lines.
-function printBracedBody(dangling: Lines, body: Lines, options: any): Lines {
+function printBracedBody(
+  dangling: Lines,
+  body: Lines,
+  options: NormalizedOptions,
+): Lines {
   if (dangling.isEmpty() && body.isEmpty()) {
     return fromString("{}", options);
   }
@@ -2740,14 +2793,17 @@ function printBracedBody(dangling: Lines, body: Lines, options: any): Lines {
   return concat(["{\n", inner.indent(options.tabWidth), "\n}"]);
 }
 
-function printDanglingComments(path: any, print: any): Lines {
+function printDanglingComments(
+  path: FastPathInstance,
+  print: PrintFunction,
+): Lines {
   const comments = types.getFieldValue(path.getValue(), "comments");
   if (!comments || comments.length === 0) {
     return fromString("");
   }
 
   const parts: Lines[] = [];
-  path.each(function (commentPath: any) {
+  path.each(function (commentPath) {
     const comment = commentPath.getValue();
     if (
       !types.getFieldValue(comment, "leading") &&
@@ -2759,8 +2815,8 @@ function printDanglingComments(path: any, print: any): Lines {
   return fromString("\n").join(parts);
 }
 
-function printDecorators(path: any, printPath: any) {
-  const parts: any[] = [];
+function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
+  const parts: (string | Lines)[] = [];
   const node = path.getValue();
 
   if (
@@ -2770,7 +2826,7 @@ function printDecorators(path: any, printPath: any) {
     // responsible for printing node.decorators.
     !util.getParentExportDeclaration(path)
   ) {
-    path.each(function (decoratorPath: any) {
+    path.each(function (decoratorPath) {
       parts.push(printPath(decoratorPath), "\n");
     }, "decorators");
   } else if (
@@ -2781,7 +2837,7 @@ function printDecorators(path: any, printPath: any) {
     // Export declarations are responsible for printing any decorators
     // that logically apply to node.declaration.
     path.each(
-      function (decoratorPath: any) {
+      function (decoratorPath) {
         parts.push(printPath(decoratorPath), "\n");
       },
       "declaration",
@@ -2792,12 +2848,16 @@ function printDecorators(path: any, printPath: any) {
   return concat(parts);
 }
 
-function printStatementSequence(path: any, options: any, print: any) {
-  const filtered: any[] = [];
+function printStatementSequence(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
+  const filtered: { node: any; printed: Lines }[] = [];
   let sawComment = false;
   let sawStatement = false;
 
-  path.each(function (stmtPath: any) {
+  path.each(function (stmtPath) {
     const stmt = stmtPath.getValue();
 
     // Just in case the AST has been modified to contain falsy
@@ -2847,9 +2907,11 @@ function printStatementSequence(path: any, options: any, print: any) {
     );
   }
 
-  let prevTrailingSpace: any = null;
+  let prevTrailingSpace: string | null = null;
+  let prevLines: Lines | null = null;
+  let prevEnd: types.namedTypes.Position | null = null;
   const len = filtered.length;
-  const parts: any[] = [];
+  const parts: (string | Lines)[] = [];
 
   filtered.forEach(function (info, i) {
     const printed = info.printed;
@@ -2869,6 +2931,16 @@ function printStatementSequence(path: any, options: any, print: any) {
         const beforeStartLine = beforeStart ? beforeStart.line : 1;
         const leadingGap = trueLoc.start.line - beforeStartLine;
         leadingSpace = Array(leadingGap + 1).join("\n");
+
+        // Statements can only share a line without a separator if they did so
+        // in the original source. Anywhere else, the previous statement may
+        // have no semicolon, or may end with a line comment.
+        const afterPrev = lines === prevLines && lines.skipSpaces(prevEnd);
+        const wasNextToPrev =
+          afterPrev && util.comparePos(afterPrev, trueLoc.start) === 0;
+        if (!prevTrailingSpace && !leadingSpace && !wasNextToPrev) {
+          leadingSpace = "\n";
+        }
       } else {
         leadingSpace = multiLine ? "\n\n" : "\n";
       }
@@ -2891,6 +2963,9 @@ function printStatementSequence(path: any, options: any, print: any) {
 
     parts.push(maxSpace(prevTrailingSpace, leadingSpace), printed);
 
+    prevLines = trueLoc && lines;
+    prevEnd = trueLoc && trueLoc.end;
+
     if (notLast) {
       prevTrailingSpace = trailingSpace;
     } else if (trailingSpace) {
@@ -2901,7 +2976,7 @@ function printStatementSequence(path: any, options: any, print: any) {
   return concat(parts);
 }
 
-function maxSpace(s1: any, s2: any) {
+function maxSpace(s1: string | null, s2: string) {
   if (!s1 && !s2) {
     return fromString("");
   }
@@ -2955,7 +3030,11 @@ function printClassMemberModifiers(node: any): string[] {
   return parts;
 }
 
-function printMethod(path: any, options: any, print: any) {
+function printMethod(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
   const node = path.getNode();
   const kind = node.kind;
   const parts = [];
@@ -3009,7 +3088,7 @@ function printMethod(path: any, options: any, print: any) {
       path.call(print, "value", "typeParameters"),
       "(",
       path.call(
-        (valuePath: any) => printFunctionParams(valuePath, options, print),
+        (valuePath) => printFunctionParams(valuePath, options, print),
         "value",
       ),
       ")",
@@ -3029,7 +3108,11 @@ function printMethod(path: any, options: any, print: any) {
 // Adds the comments from the parentheses of a call or function that had no
 // arguments or parameters in the source, in front of any that it has now.
 // Returns whether these comments need lines of their own.
-function addCommentsInParens(path: any, print: any, printed: Lines[]) {
+function addCommentsInParens(
+  path: FastPathInstance,
+  print: PrintFunction,
+  printed: Lines[],
+) {
   const comments = printDanglingComments(path, print);
   if (comments.isEmpty()) {
     return false;
@@ -3046,7 +3129,11 @@ function addCommentsInParens(path: any, print: any, printed: Lines[]) {
   return !isInline;
 }
 
-function printArgumentsList(path: any, options: any, print: any) {
+function printArgumentsList(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
   const printed = path.map(print, "arguments");
   const trailingComma =
     printed.length > 0 && util.isTrailingCommaEnabled(options, "parameters");
@@ -3065,7 +3152,11 @@ function printArgumentsList(path: any, options: any, print: any) {
   return concat(["(", joined, ")"]);
 }
 
-function printFunctionParams(path: any, options: any, print: any) {
+function printFunctionParams(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
   const fun = path.getValue();
 
   let params;
@@ -3079,8 +3170,8 @@ function printFunctionParams(path: any, options: any, print: any) {
   }
 
   if (fun.defaults) {
-    path.each(function (defExprPath: any) {
-      const i = defExprPath.getName();
+    path.each(function (defExprPath) {
+      const i = defExprPath.getName() as number;
       const p = printed[i];
       if (p && defExprPath.getValue()) {
         printed[i] = concat([p, " = ", print(defExprPath)]);
@@ -3118,9 +3209,9 @@ function printFunctionParams(path: any, options: any, print: any) {
 }
 
 function maybePrintImportAssertions(
-  path: any,
-  options: any,
-  print: any,
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
 ): Lines {
   const n = path.getValue();
   // ESTree and newer versions of Babel store these in `attributes`, while
@@ -3156,7 +3247,11 @@ function maybePrintImportAssertions(
   return fromString("");
 }
 
-function printExportDeclaration(path: any, options: any, print: any) {
+function printExportDeclaration(
+  path: FastPathInstance,
+  options: NormalizedOptions,
+  print: PrintFunction,
+) {
   const decl = path.getValue();
   const parts: (string | Lines)[] = ["export "];
   if (decl.exportKind && decl.exportKind === "type") {
@@ -3186,10 +3281,10 @@ function printExportDeclaration(path: any, options: any, print: any) {
       decl.specifiers[0].type === "ExportDefaultSpecifier" ||
       decl.specifiers[0].type === "ExportNamespaceSpecifier"
     ) {
-      const unbracedSpecifiers: any[] = [];
-      const bracedSpecifiers: any[] = [];
+      const unbracedSpecifiers: Lines[] = [];
+      const bracedSpecifiers: Lines[] = [];
 
-      path.each(function (specifierPath: any) {
+      path.each(function (specifierPath) {
         const spec = specifierPath.getValue();
         if (
           spec.type === "ExportDefaultSpecifier" ||
@@ -3263,7 +3358,10 @@ function printExportDeclaration(path: any, options: any, print: any) {
   return lines;
 }
 
-function printFlowDeclaration(path: any, parts: any) {
+function printFlowDeclaration(
+  path: FastPathInstance,
+  parts: (string | Lines)[],
+) {
   const parentExportDecl = util.getParentExportDeclaration(path);
 
   if (parentExportDecl) {
@@ -3278,8 +3376,8 @@ function printFlowDeclaration(path: any, parts: any) {
   return concat(parts);
 }
 
-function printVariance(path: any, print: any) {
-  return path.call(function (variancePath: any) {
+function printVariance(path: FastPathInstance, print: PrintFunction) {
+  return path.call(function (variancePath) {
     const value = variancePath.getValue();
 
     if (value) {
@@ -3298,7 +3396,7 @@ function printVariance(path: any, print: any) {
   }, "variance");
 }
 
-function adjustClause(clause: any, options: any) {
+function adjustClause(clause: Lines, options: NormalizedOptions) {
   if (clause.length > 1 || clause.charAt(clause.firstPos()) === "{") {
     return concat([" ", clause]);
   }
@@ -3306,7 +3404,7 @@ function adjustClause(clause: any, options: any) {
   return concat(["\n", maybeAddSemicolon(clause).indent(options.tabWidth)]);
 }
 
-function lastNonSpaceCharacter(lines: any) {
+function lastNonSpaceCharacter(lines: Lines): string | void {
   const pos = lines.lastPos();
   do {
     const ch = lines.charAt(pos);
@@ -3314,8 +3412,11 @@ function lastNonSpaceCharacter(lines: any) {
   } while (lines.prevPos(pos));
 }
 
-function endsWithBrace(lines: any) {
-  return lastNonSpaceCharacter(lines) === "}";
+function endsWithBrace(lines: Lines) {
+  // The brace must not be part of a // comment. A // inside a string is also
+  // taken for a comment, which only costs a line break.
+  const lastLine = lines.slice({ line: lines.length, column: 0 }).toString();
+  return lastNonSpaceCharacter(lines) === "}" && !lastLine.includes("//");
 }
 
 function swapQuotes(str: string) {
@@ -3352,7 +3453,7 @@ function jsSafeStringify(str: string) {
   });
 }
 
-function nodeStr(str: string, options: any) {
+function nodeStr(str: string, options: NormalizedOptions) {
   isString.assert(str);
   switch (options.quote) {
     case "auto": {
@@ -3368,7 +3469,7 @@ function nodeStr(str: string, options: any) {
   }
 }
 
-function maybeAddSemicolon(lines: any) {
+function maybeAddSemicolon(lines: Lines) {
   const eoc = lastNonSpaceCharacter(lines);
   if (!eoc || "\n};".indexOf(eoc) < 0) return concat([lines, ";"]);
   return lines;

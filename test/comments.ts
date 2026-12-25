@@ -783,6 +783,24 @@ function runTestsForParser(parserId: any) {
       pretty: ["type T = [", "  /* c */", "];"],
       changed: ["type T = [", "  /* c */", "  number", "];"],
     },
+    {
+      name: "JSX, block comment",
+      parsers: ["babel", "esprima", "flow"],
+      source: ["<div>{/* c */}</div>;"],
+      append: (ast) =>
+        ast.program.body[0].expression.children.push(b.jsxText("text")),
+      pretty: ["<div>{/* c */}</div>;"],
+      changed: ["<div>{/* c */}text</div>;"],
+    },
+    {
+      name: "JSX, line comment",
+      parsers: ["babel", "esprima", "flow"],
+      source: ["<div>{", "  // c", "}</div>;"],
+      append: (ast) =>
+        ast.program.body[0].expression.children.push(b.jsxText("text")),
+      pretty: ["<div>{", "    // c", "  }</div>;"],
+      changed: ["<div>{", "    // c", "  }text</div>;"],
+    },
   ];
 
   danglingCases.forEach(function (testCase) {
@@ -1014,6 +1032,39 @@ function runTestsForParser(parserId: any) {
     },
   );
 
+  // See issue #391.
+  pit("can edit the comment after a return argument", function () {
+    const ast = recast.parse("function f() {\n  return x/*old*/;\n}", {
+      parser,
+    });
+    ast.program.body[0].body.body[0].argument.comments[0].value = "new";
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", "  return x/*new*/;", "}"].join(eol),
+    );
+  });
+
+  pit("can edit a trailing comment and add a statement", function () {
+    const ast = recast.parse("a(); // old\nb();", { parser });
+    ast.program.body[0].comments[0].value = " new";
+    ast.program.body.push(b.expressionStatement(b.identifier("c")));
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["a(); // new", "b();", "c;"].join(eol),
+    );
+  });
+
+  // Babel also lists this comment among the trailingComments of a().
+  pit("can edit a leading comment and remove a statement", function () {
+    const ast = recast.parse("a();\n\n// old\nb();\nc();", { parser });
+    ast.program.body[1].comments[0].value = " new";
+    ast.program.body.pop();
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["a();", "", "// new", "b();"].join(eol),
+    );
+  });
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",
@@ -1117,5 +1168,45 @@ function runTestsForParser(parserId: any) {
       const ast = recast.parse(code, { parser });
       assert.strictEqual(recast.print(ast).code, code);
     });
+  });
+
+  pit("keeps the next clause out of // comments after a block", function () {
+    [
+      "try {} // one\ncatch (e) {}",
+      "try {} // one\nfinally {}",
+      "try {} // {one}\ncatch (e) {} finally {}",
+      "if (a) {} // {one}\nelse {}",
+      "do {} // {one}\nwhile (a);",
+      "try {} /* one */ // {two}\ncatch (e) {}",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, code.split("\n").join(eol));
+    });
+  });
+
+  pit("keeps the next clause out of any other // comment", function () {
+    [
+      ["try {}\n  // {one}\ncatch (e) {}", "try {}\n// {one}\ncatch (e) {}"],
+      ["if (a) {}\n  // {one}\nelse {}", "if (a) {}\n// {one}\nelse {}"],
+      ["do {}\n  // {one}\nwhile (a);", "do {}\n// {one}\nwhile (a);"],
+      ["if (a) b(); // {one}\nelse {}", "if (a)\n  b(); // {one}\nelse {}"],
+      ["do b(); // {one}\nwhile (a);", "do\n  b(); // {one}\nwhile (a);"],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, expected.split("\n").join(eol));
+    });
+  });
+
+  pit("adds a finally clause after a // comment", function () {
+    const ast = recast.parse("try {\n  a();\n} // one\ncatch (e) {}", {
+      parser,
+    });
+    ast.program.body[0].finalizer = b.blockStatement([]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["try {", "  a();", "} // one", "catch (e) {} finally {}"].join(eol),
+    );
   });
 }
