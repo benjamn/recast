@@ -524,6 +524,12 @@ describe("TypeScript", function () {
       "(() => A) extends B ? C : D",
       "(A extends B ? C : D) extends E ? F : G",
       "A extends (B extends C ? D : E) ? F : G",
+      "A extends () => (B extends C ? D : E) ? F : G",
+      "A extends new (b: (B extends C ? D : E)) => F ? G : H",
+      "A extends infer B extends (C extends D ? E : F) ? G : H",
+      "A extends (infer B extends C) | D ? E : F",
+      "A extends (infer B extends C) & D ? E : F",
+      "A extends keyof (infer B extends C) | D ? E : F",
       // These mean the same without parentheses.
       "A & B | C[]",
       "keyof A | B",
@@ -531,6 +537,8 @@ describe("TypeScript", function () {
       "() => A | B",
       "[a: A[], b?: () => A]",
       "A extends () => B ? () => C : D extends E ? F : G",
+      "A extends infer B | C ? D : E",
+      "A extends [infer B extends C, D extends E ? F : G] ? H : I",
     ].forEach((type) => {
       const code = `type T = ${type};`;
       const ast = recast.parse(code, { parser });
