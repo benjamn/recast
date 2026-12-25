@@ -1910,7 +1910,7 @@ function genericPrintNoParens(
       if (n.optional) {
         parts.push("?");
       }
-      if (name["infos"][0].line) {
+      if (!name.isEmpty()) {
         parts.push(": ");
       }
       parts.push(path.call(print, "typeAnnotation"));
