@@ -120,17 +120,8 @@ Pp.tryToReprintComments = function (newNode, oldNode, print) {
     return true;
   }
 
-  const newPath = FastPath.from(newNode);
-  const oldPath = FastPath.from(oldNode);
-
-  newPath.stack.push("comments", getSurroundingComments(newNode));
-  oldPath.stack.push("comments", getSurroundingComments(oldNode));
-
   const reprints: Reprint[] = [];
-  const ableToReprintComments = findArrayReprints(newPath, oldPath, reprints);
-
-  // No need to pop anything from newPath.stack or oldPath.stack, since
-  // newPath and oldPath are fresh local variables.
+  const ableToReprintComments = findCommentReprints(newNode, oldNode, reprints);
 
   if (ableToReprintComments && reprints.length > 0) {
     reprints.forEach(function (reprint) {
@@ -163,14 +154,24 @@ function getSurroundingComments(node: any) {
   return result;
 }
 
-// Whether newNode has a comment that oldNode doesn't have in the same place.
+function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
+  const newPath = FastPath.from(newNode);
+  const oldPath = FastPath.from(oldNode);
+
+  newPath.stack.push("comments", getSurroundingComments(newNode));
+  oldPath.stack.push("comments", getSurroundingComments(oldNode));
+
+  // No need to pop anything from newPath.stack or oldPath.stack, since
+  // newPath and oldPath are fresh local variables.
+  return findArrayReprints(newPath, oldPath, reprints);
+}
+
+// Whether newNode has comments that can't all be kept as they are in oldNode.
 function hasNewComments(newNode: any, oldNode: any) {
-  const oldComments = oldNode.comments || [];
-  return (newNode.comments || []).some(
-    (comment: any, i: number) =>
-      comment.type !== oldComments[i]?.type ||
-      comment.value !== oldComments[i].value ||
-      comment.leading !== oldComments[i].leading,
+  const reprints: Reprint[] = [];
+  return (
+    getSurroundingComments(newNode).length > 0 &&
+    (!findCommentReprints(newNode, oldNode, reprints) || reprints.length > 0)
   );
 }
 

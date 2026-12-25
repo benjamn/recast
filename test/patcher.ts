@@ -395,6 +395,15 @@ describe("parentheses of arrow function parameters", function () {
             ") => id);",
           ].join(eol),
         );
+        check(
+          "load(async /* cached */ id => id);",
+          ({ params: [param] }) => {
+            // A copy of the comment, as made by a codemod.
+            const { type, value, leading, trailing } = param.comments[0];
+            param.comments = [{ type, value, leading, trailing }];
+          },
+          ["load(async (", "  /* cached */", "  id", ") => id);"].join(eol),
+        );
       },
     );
   });
