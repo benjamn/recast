@@ -525,6 +525,33 @@ describe("Babel", function () {
     );
   });
 
+  // See issue #557.
+  it("should print decorators added to an exported class", function () {
+    function check(code: string, columns: number[], expected: string[]) {
+      const ast = recast.parse(code, parseOptions);
+      const { declaration } = ast.program.body[0];
+      const { loc, decorators = [] } = declaration;
+      assert.deepStrictEqual([loc.start.column, loc.end.column], columns);
+      declaration.decorators = [
+        ...decorators,
+        b.decorator(b.identifier("added")),
+      ];
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+    }
+
+    check("export class A {}", [7, 17], ["@added", "export class A {}"]);
+    check(
+      "@d export class A {}",
+      [0, 20],
+      ["@d", "@added", "export class A {}"],
+    );
+    check(
+      "export default @d class A {}",
+      [15, 28],
+      ["@d", "@added", "export default class A {}"],
+    );
+  });
+
   it("should use single quotes", function () {
     const code = "const a = 1;";
     const ast = recast.parse(code, parseOptions);
