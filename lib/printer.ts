@@ -2198,9 +2198,6 @@ function genericPrintNoParens(
       return fromString("never", options);
 
     case "TSArrayType":
-      if (n.elementType.type === "TSUnionType") {
-        return concat(["(", path.call(print, "elementType"), ")", "[]"]);
-      }
       return concat([path.call(print, "elementType"), "[]"]);
 
     case "TSLiteralType":

@@ -652,6 +652,40 @@ FPp.needsParens = function (assumeExpressionContext) {
     case "UnionTypeAnnotation":
       return parent.type === "NullableTypeAnnotation";
 
+    // The TypeScript types that can need parentheses, ordered from the loosest
+    // to the tightest: wherever a type needs them, so do the types above it.
+    case "TSConditionalType":
+      if (parent.type === "TSConditionalType" && name === "extendsType") {
+        return true;
+      }
+    // Fall through to TSFunctionType...
+    case "TSFunctionType":
+    case "TSConstructorType":
+      if (
+        parent.type === "TSUnionType" ||
+        (parent.type === "TSConditionalType" && name === "checkType")
+      ) {
+        return true;
+      }
+    // Fall through to TSUnionType...
+    case "TSUnionType":
+      if (parent.type === "TSIntersectionType") {
+        return true;
+      }
+    // Fall through to TSIntersectionType...
+    case "TSIntersectionType":
+      if (parent.type === "TSTypeOperator") {
+        return true;
+      }
+    // Fall through to TSTypeOperator...
+    case "TSInferType":
+    case "TSTypeOperator":
+      return (
+        parent.type === "TSArrayType" ||
+        parent.type === "TSOptionalType" ||
+        (parent.type === "TSIndexedAccessType" && name === "objectType")
+      );
+
     case "Literal":
       return (
         parent.type === "MemberExpression" &&

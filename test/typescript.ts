@@ -502,6 +502,73 @@ describe("TypeScript", function () {
     );
   });
 
+  it("parenthesizes types where TypeScript requires it", function () {
+    [
+      "(A | B)[]",
+      "(A & B)[]",
+      "(() => A)[]",
+      "(new () => A)[]",
+      "(keyof A)[]",
+      "(A extends B ? C : D)[]",
+      "A extends (infer B)[] ? B : C",
+      "(A | B)[C]",
+      "(keyof A)[B]",
+      "[(A | B)?, (() => A)?]",
+      "keyof (A | B)",
+      "keyof (A & B)",
+      "(A | B) & C",
+      "(() => A) & B",
+      "(() => A) | B",
+      "A | (() => B)",
+      "(A extends B ? C : D) | E",
+      "(() => A) extends B ? C : D",
+      "(A extends B ? C : D) extends E ? F : G",
+      "A extends (B extends C ? D : E) ? F : G",
+      // These mean the same without parentheses.
+      "A & B | C[]",
+      "keyof A | B",
+      "A[B | C]",
+      "() => A | B",
+      "[a: A[], b?: () => A]",
+      "A extends () => B ? () => C : D extends E ? F : G",
+    ].forEach((type) => {
+      const code = `type T = ${type};`;
+      const ast = recast.parse(code, { parser });
+      // Babel wraps parenthesized types in a node of their own. Types that a
+      // codemod builds or moves don't have one.
+      types.visit(ast, {
+        visitTSParenthesizedType(path) {
+          path.replace(path.node.typeAnnotation);
+          this.traverse(path);
+        },
+      });
+      assert.strictEqual(recast.print(ast).code, code);
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+  });
+
+  it("parenthesizes a type that is moved to where it needs it", function () {
+    const b = types.builders;
+    const ast = recast.parse(
+      ["let a: Array<() => void>;", "let b: () => void;"].join(eol),
+      { parser },
+    );
+    const [first, second] = ast.program.body.map(
+      (statement: any) => statement.declarations[0].id.typeAnnotation,
+    );
+    first.typeAnnotation = b.tsArrayType(
+      first.typeAnnotation.typeParameters.params[0],
+    );
+    second.typeAnnotation = b.tsUnionType([
+      second.typeAnnotation,
+      b.tsNullKeyword(),
+    ]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["let a: (() => void)[];", "let b: (() => void) | null;"].join(eol),
+    );
+  });
+
   describe("definite assignment assertions of variables", function () {
     const b = recast.types.builders;
 
