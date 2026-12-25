@@ -137,14 +137,14 @@ export default class Mapping {
   }
 }
 
-function addPos(toPos: any, line: number, column: number) {
+function addPos(toPos: Pos, line: number, column: number) {
   return {
     line: toPos.line + line - 1,
     column: toPos.line === 1 ? toPos.column + column : toPos.column,
   };
 }
 
-function subtractPos(fromPos: any, line: number, column: number) {
+function subtractPos(fromPos: Pos, line: number, column: number) {
   return {
     line: fromPos.line - line + 1,
     column: fromPos.line === line ? fromPos.column - column : fromPos.column,

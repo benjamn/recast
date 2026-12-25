@@ -716,4 +716,32 @@ describe("parens", function () {
       "a?.b?.c",
     );
   });
+
+  it("parenthesizes unary expressions that are called", function () {
+    check("(!a)()");
+    check("(typeof a)(b)");
+    check("!a()");
+    check("(-a).b()");
+
+    const not = b.unaryExpression("!", b.identifier("a"));
+
+    assert.strictEqual(printer.print(b.callExpression(not, [])).code, "(!a)()");
+
+    assert.strictEqual(
+      printer.print(b.optionalCallExpression(not, [], true)).code,
+      "(!a)?.()",
+    );
+
+    assert.strictEqual(
+      printer.print(
+        b.unaryExpression("!", b.callExpression(b.identifier("a"), [])),
+      ).code,
+      "!a()",
+    );
+
+    // The callee is replaced in code that is otherwise kept as is.
+    const ast = parse("fn( x );");
+    ast.program.body[0].expression.callee = not;
+    assert.strictEqual(printer.print(ast).code, "(!a)( x );");
+  });
 });

@@ -1,8 +1,9 @@
 import invariant from "tiny-invariant";
 import sourceMap from "source-map";
+import type { RawSourceMap } from "source-map";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos } from "./util";
+import { comparePos, SourceMapGeneratorWithJSON } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -30,7 +31,7 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: any = null;
+  private cachedSourceMap: SourceMapGeneratorWithJSON | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -55,7 +56,10 @@ export class Lines {
     return this.sliceString(this.firstPos(), this.lastPos(), options);
   }
 
-  getSourceMap(sourceMapName: string, sourceRoot?: string) {
+  getSourceMap(
+    sourceMapName: string | null | undefined,
+    sourceRoot?: string | null,
+  ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
       // source map, instead we assume that any consumer who does not
@@ -65,7 +69,7 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any) {
+    function updateJSON(json?: any): RawSourceMap {
       json = json || {};
 
       json.file = sourceMapName;
@@ -85,10 +89,12 @@ export class Lines {
       return updateJSON(targetLines.cachedSourceMap.toJSON());
     }
 
-    const smg = new sourceMap.SourceMapGenerator(updateJSON());
-    const sourcesToContents: any = {};
+    const smg = new sourceMap.SourceMapGenerator(
+      updateJSON(),
+    ) as SourceMapGeneratorWithJSON;
+    const sourcesToContents: Record<string, string> = {};
 
-    targetLines.mappings.forEach(function (mapping: any) {
+    targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
         mapping.sourceLines.skipSpaces(mapping.sourceLoc.start) ||
         mapping.sourceLines.lastPos();
@@ -105,7 +111,7 @@ export class Lines {
         const targetChar = targetLines.charAt(targetCursor);
         invariant(sourceChar === targetChar);
 
-        const sourceName = mapping.sourceLines.name;
+        const sourceName = mapping.sourceLines.name!;
 
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
@@ -127,7 +133,7 @@ export class Lines {
 
     targetLines.cachedSourceMap = smg;
 
-    return (smg as any).toJSON();
+    return smg.toJSON();
   }
 
   bootstrapCharAt(pos: Pos) {
@@ -483,7 +489,7 @@ export class Lines {
   }
 
   eachPos(
-    callback: (pos: Pos) => any,
+    callback: (pos: Pos) => void,
     startPos: Pos = this.firstPos(),
     skipSpaces: boolean = false,
   ) {

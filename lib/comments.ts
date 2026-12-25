@@ -3,11 +3,23 @@ import * as types from "ast-types";
 const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
+import type { FastPathInstance } from "./fast-path";
+import type { PrintFunction } from "./printer";
 import { Lines, concat } from "./lines";
 import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
+type Loc = types.namedTypes.SourceLocation;
+
+/** A comment from the parser, linked to its neighbors while being attached. */
+interface ParsedComment extends Comment {
+  type: "Block" | "Line" | "CommentBlock" | "CommentLine";
+  loc: Loc & { lines?: Lines };
+  precedingNode?: Node;
+  enclosingNode?: any;
+  followingNode?: Node;
+}
 
 const childNodesCache = new WeakMap<Node, Node[]>();
 
@@ -73,7 +85,7 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
 // As efficiently as possible, decorate the comment object with
 // .precedingNode, .enclosingNode, and/or .followingNode properties, at
 // least one of which is guaranteed to be defined.
-function decorateComment(node: Node, comment: Comment, lines: Lines) {
+function decorateComment(node: Node, comment: ParsedComment, lines: Lines) {
   const childNodes = getSortedChildNodes(node, lines);
 
   // Time to dust off the old binary search robes and wizard hat.
@@ -91,7 +103,7 @@ function decorateComment(node: Node, comment: Comment, lines: Lines) {
       comparePos(comment.loc!.end, child.loc!.end) <= 0
     ) {
       // The comment is completely contained by this child node.
-      decorateComment(((comment as any).enclosingNode = child), comment, lines);
+      decorateComment((comment.enclosingNode = child), comment, lines);
       return; // Abandon the binary search at this level.
     }
 
@@ -119,19 +131,19 @@ function decorateComment(node: Node, comment: Comment, lines: Lines) {
   }
 
   if (precedingNode) {
-    (comment as any).precedingNode = precedingNode;
+    comment.precedingNode = precedingNode;
   }
 
   if (followingNode) {
-    (comment as any).followingNode = followingNode;
+    comment.followingNode = followingNode;
   }
 }
 
 // Finds the comments that have nothing but whitespace and other comments
 // between them and a pair of parentheses, as in `f(/* none */)`.
-function findCommentsAloneInParens(comments: any[], lines: Lines) {
-  const found = new Set<any>();
-  let group: any[] = [];
+function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
+  const found = new Set<ParsedComment>();
+  let group: ParsedComment[] = [];
 
   comments.forEach(function (comment, index) {
     group.push(comment);
@@ -161,7 +173,7 @@ function findCommentsAloneInParens(comments: any[], lines: Lines) {
 
 // Finds the call without arguments or the function without parameters that
 // has the given comment, which is alone in parentheses, between its own.
-function getEmptyParensOwner(comment: any) {
+function getEmptyParensOwner(comment: ParsedComment) {
   let owner = comment.enclosingNode;
   if (!owner) {
     return null;
@@ -178,15 +190,15 @@ function getEmptyParensOwner(comment: any) {
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
-export function attach(comments: any[], ast: any, lines: any) {
+export function attach(comments: any[], ast: Node, lines: Lines) {
   if (!isArray.check(comments)) {
     return;
   }
 
-  const tiesToBreak: any[] = [];
+  const tiesToBreak: ParsedComment[] = [];
   const aloneInParens = findCommentsAloneInParens(comments, lines);
 
-  comments.forEach(function (comment) {
+  comments.forEach(function (comment: ParsedComment) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
 
@@ -236,7 +248,7 @@ export function attach(comments: any[], ast: any, lines: any) {
 
   breakTies(tiesToBreak, lines);
 
-  comments.forEach(function (comment) {
+  comments.forEach(function (comment: ParsedComment) {
     // These node references were useful for breaking ties, but we
     // don't need them anymore, and they create cycles in the AST that
     // may lead to infinite recursion if we don't delete them here.
@@ -246,15 +258,15 @@ export function attach(comments: any[], ast: any, lines: any) {
   });
 }
 
-function breakTies(tiesToBreak: any[], lines: any) {
+function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   const tieCount = tiesToBreak.length;
   if (tieCount === 0) {
     return;
   }
 
-  const pn = tiesToBreak[0].precedingNode;
-  const fn = tiesToBreak[0].followingNode;
-  let gapEndPos = fn.loc.start;
+  const pn = tiesToBreak[0].precedingNode!;
+  const fn = tiesToBreak[0].followingNode!;
+  let gapEndPos = fn.loc!.start;
 
   // Iterate backwards through tiesToBreak, examining the gaps
   // between the tied comments. In order to qualify as leading, a
@@ -282,7 +294,7 @@ function breakTies(tiesToBreak: any[], lines: any) {
     // If the comment is a //-style comment and indented more
     // deeply than the node itself, reconsider it as trailing.
     (comment.type === "Line" || comment.type === "CommentLine") &&
-    comment.loc.start.column > fn.loc.start.column
+    comment.loc.start.column > fn.loc!.start.column
   ) {
     ++indexOfFirstLeadingComment;
   }
@@ -327,36 +339,39 @@ function breakTies(tiesToBreak: any[], lines: any) {
   tiesToBreak.length = 0;
 }
 
-function addCommentHelper(node: any, comment: any) {
+function addCommentHelper(node: Node, comment: ParsedComment) {
   const comments = node.comments || (node.comments = []);
   comments.push(comment);
 }
 
-function addLeadingComment(node: any, comment: any) {
+function addLeadingComment(node: Node, comment: ParsedComment) {
   comment.leading = true;
   comment.trailing = false;
   addCommentHelper(node, comment);
 }
 
-function addDanglingComment(node: any, comment: any) {
+function addDanglingComment(node: Node, comment: ParsedComment) {
   comment.leading = false;
   comment.trailing = false;
   addCommentHelper(node, comment);
 }
 
-function addTrailingComment(node: any, comment: any) {
+function addTrailingComment(node: Node, comment: ParsedComment) {
   comment.leading = false;
   comment.trailing = true;
   addCommentHelper(node, comment);
 }
 
-function printLeadingComment(commentPath: any, print: any) {
+function printLeadingComment(
+  commentPath: FastPathInstance,
+  print: PrintFunction,
+) {
   const comment = commentPath.getValue();
   n.Comment.assert(comment);
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
-  const parts = [print(commentPath)];
+  const parts: (string | Lines)[] = [print(commentPath)];
 
   if (comment.trailing) {
     // When we print trailing comments as leading comments, we don't
@@ -384,13 +399,16 @@ function printLeadingComment(commentPath: any, print: any) {
   return concat(parts);
 }
 
-function printTrailingComment(commentPath: any, print: any) {
-  const comment = commentPath.getValue(commentPath);
+function printTrailingComment(
+  commentPath: FastPathInstance,
+  print: PrintFunction,
+) {
+  const comment = commentPath.getValue();
   n.Comment.assert(comment);
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
-  const parts = [];
+  const parts: (string | Lines)[] = [];
 
   if (lines instanceof Lines) {
     const fromPos = lines.skipSpaces(loc.start, true) || lines.firstPos();
@@ -412,7 +430,10 @@ function printTrailingComment(commentPath: any, print: any) {
   return concat(parts);
 }
 
-export function printComments(path: any, print: any) {
+export function printComments(
+  path: FastPathInstance,
+  print: PrintFunction,
+): Lines {
   const value = path.getValue();
   const innerLines = print(path);
   const comments =
@@ -422,10 +443,10 @@ export function printComments(path: any, print: any) {
     return innerLines;
   }
 
-  const leadingParts: any[] = [];
+  const leadingParts: Lines[] = [];
   const trailingParts = [innerLines];
 
-  path.each(function (commentPath: any) {
+  path.each(function (commentPath) {
     const comment = commentPath.getValue();
     const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");

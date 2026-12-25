@@ -3336,4 +3336,85 @@ describe("printer", function () {
       "function f(): number {}",
     );
   });
+
+  // See issue #222.
+  describe("statements reprinted next to new neighbors", function () {
+    ["esprima", "acorn", "babel", "flow", "typescript"].forEach((name) => {
+      const parser = require("../parsers/" + name);
+      const parseBody = (source: string) =>
+        parse(source, { parser }).program.body;
+
+      function check(
+        source: string,
+        mutate: (body: any[]) => any[],
+        expected: string[],
+      ) {
+        const ast = parse(source, { parser });
+        ast.program.body = mutate(ast.program.body);
+        const { code } = new Printer().print(ast);
+        assert.strictEqual(code, expected.join(eol));
+        types.astNodesAreEquivalent.assert(
+          parse(code, { parser }).program,
+          ast.program,
+        );
+      }
+
+      it(name + ": from separate sources", function () {
+        check(
+          "r\ns",
+          () => [...parseBody("if(a) b()"), ...parseBody("if(b) a()")],
+          ["if(a) b()", "if(b) a()"],
+        );
+      });
+
+      it(name + ": after a line comment", function () {
+        check("x()", (body) => [...parseBody("a(); // comment"), ...body], [
+          "a(); // comment",
+          "x()",
+        ]);
+      });
+
+      it(name + ": from different blocks on one line", function () {
+        check(
+          "if (x) {a()} else {b()}",
+          ([{ consequent, alternate }]) => [
+            ...consequent.body,
+            ...alternate.body,
+          ],
+          ["a()", "b()"],
+        );
+      });
+
+      it(name + ": moved before or after the last line", function () {
+        check("a()\nb()", ([x, y]) => [y, x, ...parseBody("c()")], [
+          "b()",
+          "a()",
+          "c()",
+        ]);
+      });
+
+      it(name + ": in a class body", function () {
+        const members = (source: string) => parseBody(source)[0].body.body;
+        check(
+          "class A {}",
+          (body) => {
+            body[0].body.body = [
+              ...members("class B { a() {} }"),
+              ...members("class C { b() {} }"),
+            ];
+            return body;
+          },
+          ["class A {", "  a() {}", "  b() {}", "}"],
+        );
+      });
+
+      it(name + ": but not if they already shared a line", function () {
+        check(
+          "function f() {}function g() {}",
+          (body) => [...body, ...parseBody("h()")],
+          ["function f() {}function g() {}", "h()"],
+        );
+      });
+    });
+  });
 });
