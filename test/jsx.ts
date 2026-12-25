@@ -128,6 +128,86 @@ it("should not double parentheses in Babel", function () {
   );
 });
 
+describe("should drop parentheses around nodes moved into JSX", function () {
+  const b = types.builders;
+  const printer = new Printer({ tabWidth: 2 });
+
+  function wrap(children: any[], attributes: any[] = []) {
+    return b.jsxElement(
+      b.jsxOpeningElement(b.jsxIdentifier("P"), attributes),
+      b.jsxClosingElement(b.jsxIdentifier("P")),
+      children,
+    );
+  }
+
+  // Edits the body of the arrow function in the source.
+  function edit(source: string, change: (body: any) => any) {
+    const ast = parse(source, { parser: require("../parsers/babel") });
+    const arrow = ast.program.body[0].declarations[0].init;
+    arrow.body = change(arrow.body);
+    return ast;
+  }
+
+  it("when wrapping an element", function () {
+    const ast = edit("const A = () => (\n  <B />\n);", (body) => wrap([body]));
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (\n  <P><B /></P>\n);",
+    );
+    assert.strictEqual(
+      printer.printGenerically(ast).code,
+      "const A = () => <P><B /></P>;",
+    );
+  });
+
+  it("when wrapping a fragment in a fragment", function () {
+    const ast = edit("const A = () => (<>\n  <B  />\n</>);", (body) =>
+      b.jsxFragment(b.jsxOpeningFragment(), b.jsxClosingFragment(), [body]),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (<><>\n    <B  />\n  </></>);",
+    );
+  });
+
+  it("when replacing an expression container", function () {
+    const ast = edit("const A = () => <P>{a ? (<B />) : c}</P>;", (body) => {
+      body.children[0] = body.children[0].expression.consequent;
+      return body;
+    });
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => <P><B /></P>;",
+    );
+  });
+
+  it("when moving an element or a string into an attribute", function () {
+    const ast = edit('const A = () => f((<B />), ("c"));', (body) =>
+      wrap(
+        [],
+        [
+          b.jsxAttribute(b.jsxIdentifier("b"), body.arguments[0]),
+          b.jsxAttribute(b.jsxIdentifier("c"), body.arguments[1]),
+        ],
+      ),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      'const A = () => <P b=<B /> c="c"></P>;',
+    );
+  });
+
+  it("but keep them inside an expression container", function () {
+    const ast = edit("const A = () => (\n  <B>{a && (<C />)}</B>\n);", (body) =>
+      wrap([body]),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (\n  <P><B>{a && (<C />)}</B></P>\n);",
+    );
+  });
+});
+
 describe("should preserve significant whitespace around JSX expressions", function () {
   // When a JSXElement subtree is reprinted generically (for example because an
   // identifier inside it changed), the printer collapses source indentation on

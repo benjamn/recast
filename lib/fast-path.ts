@@ -365,6 +365,17 @@ FPp.needsParens = function (assumeExpressionContext) {
     return false;
   }
 
+  // Parentheses around the child of a JSX element or fragment are text, and
+  // around the value of a JSX attribute they are a SyntaxError.
+  if (
+    parent &&
+    (parent.type === "JSXElement" ||
+      parent.type === "JSXFragment" ||
+      parent.type === "JSXAttribute")
+  ) {
+    return false;
+  }
+
   if (node.extra && node.extra.parenthesized) {
     return true;
   }
