@@ -423,6 +423,82 @@ describe("parentheses of arrow function parameters", function () {
   });
 });
 
+describe("exporting a class with decorators", function () {
+  function check(parserName: string, code: string, expected: string) {
+    const parser = require("../parsers/" + parserName);
+    const parse = () => recast.parse(code, { parser });
+
+    const named = parse();
+    named.program.body[0] = b.exportNamedDeclaration(named.program.body[0]);
+    assert.strictEqual(recast.print(named).code, expected);
+
+    const byDefault = parse();
+    byDefault.program.body[0] = b.exportDefaultDeclaration(
+      byDefault.program.body[0],
+    );
+    assert.strictEqual(
+      recast.print(byDefault).code,
+      expected.replace("export", "export default"),
+    );
+  }
+
+  ["babel", "babel-ts", "typescript"].forEach(function (parserName) {
+    it(parserName + " prints the decorators once", function () {
+      check(
+        parserName,
+        "@a\nclass A\n  extends B {\n  c = 1\n}",
+        "@a\nexport class A\n  extends B {\n  c = 1\n}",
+      );
+      check(
+        parserName,
+        "@a @b({ c: 1 }) class A {}",
+        "@a\n@b({ c: 1 })\nexport class A {}",
+      );
+    });
+
+    it(parserName + " prints the comments of the decorators once", function () {
+      check(
+        parserName,
+        "@a(/* 1 */ b)\n/* 2 */\n@c /* 3 */\nclass /* 4 */ A {}",
+        "@a(/* 1 */ b)\n/* 2 */\n@c /* 3 */\nexport class /* 4 */ A {}",
+      );
+    });
+
+    it(parserName + " prints a replaced decorator once", function () {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse("@a\n@b\nclass A {}", { parser });
+      const [node] = ast.program.body;
+      node.decorators[0] = b.decorator(b.identifier("c"));
+      ast.program.body[0] = b.exportNamedDeclaration(node);
+      assert.strictEqual(recast.print(ast).code, "@c\n@b\nexport class A {}");
+    });
+  });
+
+  it("keeps `abstract` between comments", function () {
+    check(
+      "typescript",
+      "@a /* 1 */\nabstract /* 2 */ class A {}",
+      "@a /* 1 */ /* 2 */\nexport abstract class A {}",
+    );
+  });
+
+  ["babel-ts", "typescript"].forEach(function (parserName) {
+    it(parserName + " keeps `abstract` apart from `class`", function () {
+      check(
+        parserName,
+        "@a\nabstract/* 1 */ class A {}",
+        "@a/* 1 */\nexport abstract class A {}",
+      );
+      check(
+        parserName,
+        "@a\nabstract/* 1 */class A {}",
+        "@a/* 1 */\nexport abstract class A {}",
+      );
+      check(parserName, "@a/* 1 */class A {}", "@a/* 1 */\nexport class A {}");
+    });
+  });
+});
+
 describe("import specifier aliases", function () {
   it("reprints an alias added to an existing specifier", function () {
     const ast = recast.parse('import { load, untouched } from "mod";');
