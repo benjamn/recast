@@ -263,7 +263,7 @@ FPp.hasParens = function () {
 
     // If this is one of the few Expression types that can't come first in
     // the enclosing statement because of parsing ambiguities (namely,
-    // FunctionExpression, ObjectExpression, and ClassExpression) and
+    // FunctionExpression, ObjectExpression, ClassExpression, and DoExpression) and
     // this.firstInStatement() returns true, and the node would not need
     // parentheses in an expression context because this.needsParens(true)
     // returns false, then it just needs an opening parenthesis to resolve
@@ -824,6 +824,10 @@ FPp.canBeFirstInStatement = function () {
   }
 
   if (n.ClassExpression.check(node)) {
+    return false;
+  }
+
+  if (n.DoExpression.check(node)) {
     return false;
   }
 
