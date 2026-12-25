@@ -7,6 +7,21 @@ import * as recast from "../main";
 import * as parser from "../parsers/typescript";
 
 describe("TypeScript", function () {
+  it("keeps the tabs in the parameter of a reprinted index signature", function () {
+    const lines = [
+      "interface A {",
+      "\t[key: {",
+      "\t\ta: string",
+      "\t}]: number",
+      "}",
+    ];
+    const ast = recast.parse(lines.join(eol), { parser });
+    ast.program.body[0].body.body[0].readonly = true;
+
+    lines[1] = "\treadonly [key: {";
+    assert.strictEqual(recast.print(ast).code, lines.join(eol));
+  });
+
   it("basic printing", function () {
     function check(lines: any) {
       const code = lines.join(eol);
@@ -82,6 +97,10 @@ describe("TypeScript", function () {
       "",
       "type Pick<T, K extends keyof T> = {",
       "  [P in K]: T[P];",
+      "};",
+      "",
+      "type Getters<T> = {",
+      "  readonly [K in keyof T as `get${Capitalize<K>}`]?: () => T[K];",
       "};",
     ]);
 
@@ -353,6 +372,25 @@ describe("TypeScript", function () {
     ]);
   });
 
+  describe("modifiers of class members", function () {
+    [
+      "protected static override readonly size = 5;",
+      "abstract override size: number;",
+      "readonly #size?: number;",
+      "static #size!: number;",
+      "abstract override getSize(): number;",
+      "static readonly [name: string]: number",
+    ].forEach((member) => {
+      it(`prints ${member}`, function () {
+        const code = ["abstract class A extends B {", `  ${member}`, "}"].join(
+          eol,
+        );
+        const ast = recast.parse(code, { parser });
+        assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
+      });
+    });
+  });
+
   it("InterfaceBody: duplicate semicolon", function () {
     const code = [
       "interface Hello {",
@@ -429,6 +467,55 @@ describe("TypeScript", function () {
     );
   });
 
+  it("TSModuleDeclaration: dotted names", function () {
+    const b = types.builders;
+
+    function check(code: string, edit: (node: any) => void, expected: string) {
+      const ast = recast.parse(code, { parser });
+      edit(ast.program.body[0]);
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    }
+
+    check(
+      "module A.B {}",
+      (node) => {
+        node.kind = "namespace";
+      },
+      "namespace A.B {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      (node) => {
+        node.declare = true;
+      },
+      "declare namespace A.B.C {}",
+    );
+    check(
+      "namespace A.C {}",
+      (node) => {
+        node.body = b.tsModuleDeclaration(b.identifier("B"), node.body);
+      },
+      "namespace A.B.C {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      ({ body: { body } }) => {
+        body.body = b.tsModuleDeclaration(b.identifier("D"), body.body);
+      },
+      "namespace A.B.C.D {}",
+    );
+    check("namespace A.B.C {}", () => {}, "namespace A.B.C {}");
+  });
+
+  it("TSModuleDeclaration: printed on its own", function () {
+    const b = types.builders;
+    const inner = b.tsModuleDeclaration(b.identifier("B"), b.tsModuleBlock([]));
+    const outer = b.tsModuleDeclaration(b.identifier("A"), inner);
+    assert.strictEqual(recast.print(inner).code, "namespace B {}");
+    assert.strictEqual(recast.print(outer).code, "namespace A.B {}");
+  });
+
   it("TypeLiteral: unwanted comma", function () {
     const code = [
       "type A = {",
@@ -446,6 +533,96 @@ describe("TypeScript", function () {
       recast.print(ast).code,
       ["type A = {", "  x: boolean;", "  y: number;", "}"].join(eol),
     );
+  });
+
+  it("TSMappedType: keeps the as clause when reprinting", function () {
+    const code = 'type A<T> = { [K in keyof T as Exclude<K, "x">]: T[K] };';
+    const ast = recast.parse(code, { parser });
+
+    ast.program.body[0].typeAnnotation.optional = true;
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "type A<T> = {",
+        '  [K in keyof T as Exclude<K, "x">]?: T[K];',
+        "};",
+      ].join(eol),
+    );
+  });
+
+  describe("definite assignment assertions of variables", function () {
+    const b = recast.types.builders;
+
+    it("prints them", function () {
+      const code = "export let a!: string, b: number, c!: T<U>;";
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+
+    function check(
+      input: string,
+      edit: (declarator: any, declaration: any) => void,
+      expected: string,
+    ) {
+      const ast = recast.parse(input, { parser });
+      const [declaration] = ast.program.body;
+      edit(declaration.declarations[0], declaration);
+
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      recast.parse(code, { parser });
+    }
+
+    it("keeps them when the variable is renamed", function () {
+      check(
+        "let a!: number, b  = 1;",
+        (declarator) => {
+          declarator.id.name = "c";
+        },
+        "let c!: number, b  = 1;",
+      );
+    });
+
+    it("adds and removes them", function () {
+      check(
+        "let a: number;",
+        (declarator) => {
+          declarator.definite = true;
+        },
+        "let a!: number;",
+      );
+      check(
+        "let a! /* why? */: number;",
+        (declarator) => {
+          declarator.definite = false;
+        },
+        "let a/* why? */: number;",
+      );
+    });
+
+    it("doesn't mistake a comment for one", function () {
+      check(
+        "let a/*!*/: number;",
+        (declarator) => {
+          declarator.definite = true;
+        },
+        "let a!/*!*/: number;",
+      );
+      check("let   a /*!*/  : number;", () => {}, "let   a /*!*/  : number;");
+    });
+
+    it("doesn't copy them into a new declarator", function () {
+      check(
+        "let a!: number;",
+        (declarator, declaration) => {
+          declaration.declarations = [
+            b.variableDeclarator(declarator.id, b.numericLiteral(1)),
+          ];
+        },
+        "let a: number = 1;",
+      );
+    });
   });
 
   it("TSInstantiationExpression: round trip", function () {
@@ -557,6 +734,30 @@ describe("TypeScript", function () {
       assert.strictEqual(code, output.split("\n").join(eol));
       recast.parse(code, { parser });
     });
+  });
+
+  it("keeps line comments out of the head of a declaration", function () {
+    [
+      'type A = // one\n"a" | "b";',
+      'export type A = // one\n// two\n"a";',
+      "declare type A<T> /* one */ = // two\nT;",
+      "interface A // one\n{\n  a: 1;\n}",
+      "interface A<T> extends B<T> // one\n{}",
+      "namespace A // one\n{}",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, code.split("\n").join(eol));
+    });
+  });
+
+  it("keeps a line comment before the type of a changed alias", function () {
+    const ast = recast.parse('type A = // one\n  | "a"\n  | "b";', { parser });
+    ast.program.body[0].declare = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["declare type A = // one", '| "a"', '| "b";'].join(eol),
+    );
   });
 });
 

@@ -241,6 +241,50 @@ describe("parens", function () {
     check("async () => await (a, b)");
   });
 
+  it("AwaitExpression without parentheses (issue #1191)", function () {
+    check("async () => await a || await b");
+    check("async () => a && await b");
+    check("async () => await a + await b");
+    check("async () => a ** await b");
+    check("async () => !await a");
+    check("async () => typeof await a");
+    check("async () => [...await a]");
+    check("async () => f(...await a)");
+    check("async () => await a ? b : c");
+  });
+
+  it("AwaitExpression as an operand", function () {
+    const print = (node: any) => printer.printGenerically(node).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const aw = b.awaitExpression(x);
+
+    // `await` is a unary operator, so these positions need no parentheses.
+    assert.strictEqual(print(b.unaryExpression("!", aw)), "!await x");
+    assert.strictEqual(print(b.unaryExpression("void", aw)), "void await x");
+    assert.strictEqual(print(b.logicalExpression("||", aw, y)), "await x || y");
+    assert.strictEqual(print(b.logicalExpression("??", y, aw)), "y ?? await x");
+    assert.strictEqual(print(b.binaryExpression("*", aw, y)), "await x * y");
+    assert.strictEqual(print(b.binaryExpression("**", y, aw)), "y ** await x");
+    assert.strictEqual(
+      print(b.conditionalExpression(aw, y, x)),
+      "await x ? y : x",
+    );
+    assert.strictEqual(
+      print(b.arrayExpression([b.spreadElement(aw)])),
+      "[...await x]",
+    );
+
+    // These positions do.
+    assert.strictEqual(
+      print(b.binaryExpression("**", aw, y)),
+      "(await x) ** y",
+    );
+    assert.strictEqual(print(b.memberExpression(aw, y)), "(await x).y");
+    assert.strictEqual(print(b.memberExpression(aw, y, true)), "(await x)[y]");
+    assert.strictEqual(print(b.callExpression(aw, [])), "(await x)()");
+    assert.strictEqual(print(b.newExpression(aw, [])), "new (await x)()");
+  });
+
   it("AwaitExpression argument", function () {
     const aw = (arg: any) =>
       printer.printGenerically(b.awaitExpression(arg)).code;
@@ -255,6 +299,33 @@ describe("parens", function () {
     assert.strictEqual(aw(b.assignmentExpression("=", x, y)), "await (x = y)");
     assert.strictEqual(aw(b.yieldExpression(x)), "await (yield x)");
     assert.strictEqual(aw(b.unaryExpression("-", x)), "await -x");
+  });
+
+  it("as and satisfies expressions as unary operands", function () {
+    const print = (node: any) => printer.printGenerically(node).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const asExpr = b.tsAsExpression(x, b.tsNumberKeyword());
+    const satisfies = b.tsSatisfiesExpression(x, b.tsNumberKeyword());
+
+    // Without the parentheses, `| y` would become part of the type.
+    assert.strictEqual(
+      print(b.binaryExpression("|", b.awaitExpression(asExpr), y)),
+      "await (x as number) | y",
+    );
+    assert.strictEqual(
+      print(b.binaryExpression("|", b.awaitExpression(satisfies), y)),
+      "await (x satisfies number) | y",
+    );
+    assert.strictEqual(
+      print(
+        b.binaryExpression(
+          "|",
+          b.awaitExpression(b.unaryExpression("-", asExpr)),
+          y,
+        ),
+      ),
+      "await -(x as number) | y",
+    );
   });
 
   it("YieldExpression", function () {
@@ -644,5 +715,33 @@ describe("parens", function () {
       ).code,
       "a?.b?.c",
     );
+  });
+
+  it("parenthesizes unary expressions that are called", function () {
+    check("(!a)()");
+    check("(typeof a)(b)");
+    check("!a()");
+    check("(-a).b()");
+
+    const not = b.unaryExpression("!", b.identifier("a"));
+
+    assert.strictEqual(printer.print(b.callExpression(not, [])).code, "(!a)()");
+
+    assert.strictEqual(
+      printer.print(b.optionalCallExpression(not, [], true)).code,
+      "(!a)?.()",
+    );
+
+    assert.strictEqual(
+      printer.print(
+        b.unaryExpression("!", b.callExpression(b.identifier("a"), [])),
+      ).code,
+      "!a()",
+    );
+
+    // The callee is replaced in code that is otherwise kept as is.
+    const ast = parse("fn( x );");
+    ast.program.body[0].expression.callee = not;
+    assert.strictEqual(printer.print(ast).code, "(!a)( x );");
   });
 });

@@ -3,10 +3,11 @@ import * as types from "ast-types";
 import * as util from "./util";
 
 const n = types.namedTypes;
+type Node = types.namedTypes.Node;
 const isArray = types.builtInTypes.array;
 const isNumber = types.builtInTypes.number;
 
-const PRECEDENCE: any = {};
+const PRECEDENCE: Record<string, number> = {};
 [
   ["??"],
   ["||"],
@@ -26,37 +27,42 @@ const PRECEDENCE: any = {};
   });
 });
 
-interface FastPathType {
+type PathName = string | number;
+
+export interface FastPathInstance {
   stack: any[];
-  copy(): any;
-  getName(): any;
+  copy(): FastPathInstance;
+  getName(): PathName | null;
   getValue(): any;
-  valueIsDuplicate(): any;
+  valueIsDuplicate(): boolean;
   getNode(count?: number): any;
   getParentNode(count?: number): any;
   getRootValue(): any;
-  call(callback: any, ...names: any[]): any;
-  each(callback: any, ...names: any[]): any;
-  map(callback: any, ...names: any[]): any;
-  hasParens(): any;
-  getPrevToken(node: any): any;
-  getNextToken(node: any): any;
-  needsParens(assumeExpressionContext?: boolean): any;
-  canBeFirstInStatement(): any;
-  firstInStatement(): any;
+  call<T>(callback: (path: FastPathInstance) => T, ...names: PathName[]): T;
+  each(callback: (path: FastPathInstance) => void, ...names: PathName[]): void;
+  map<T>(
+    callback: (path: FastPathInstance, index: number) => T,
+    ...names: PathName[]
+  ): T[];
+  hasParens(): boolean;
+  getPrevToken(node?: Node | null): util.Token | null;
+  getNextToken(node?: Node | null): util.Token | null;
+  needsParens(assumeExpressionContext?: boolean): boolean;
+  canBeFirstInStatement(): boolean;
+  firstInStatement(): boolean;
 }
 
 interface FastPathConstructor {
-  new (value: any): FastPathType;
-  from(obj: any): any;
+  new (value: unknown): FastPathInstance;
+  from(obj: any): FastPathInstance;
 }
 
-const FastPath = function FastPath(this: FastPathType, value: any) {
+const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
-} as any as FastPathConstructor;
+} as unknown as FastPathConstructor;
 
-const FPp: FastPathType = FastPath.prototype;
+const FPp: FastPathInstance = FastPath.prototype;
 
 // Static convenience function for coercing a value to a FastPath.
 FastPath.from = function (obj) {
@@ -112,7 +118,7 @@ FPp.valueIsDuplicate = function () {
   return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
 };
 
-function getNodeHelper(path: any, count: number) {
+function getNodeHelper(path: FastPathInstance, count: number) {
   const s = path.stack;
 
   for (let i = s.length - 1; i >= 0; i -= 2) {
@@ -275,27 +281,19 @@ FPp.hasParens = function () {
   return false;
 };
 
-function isCommentToken(token: any) {
-  // The babel, babel-ts, typescript and flow parsers include comments in
-  // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
-  // whereas syntactic tokens carry a token-type object.
-  const type = token && token.type;
-  return type === "CommentLine" || type === "CommentBlock";
-}
-
 FPp.getPrevToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.start.token > 0) {
     let index = loc.start.token - 1;
     // Comments are not syntax. Skip them so that a comment between a node and
     // its opening parenthesis does not hide the parenthesis from hasParens.
-    while (index > 0 && isCommentToken(tokens[index])) {
+    while (index > 0 && util.isCommentToken(tokens[index])) {
       index--;
     }
     const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(rootLoc.start, token.loc.start) <= 0) {
@@ -308,15 +306,15 @@ FPp.getPrevToken = function (node) {
 
 FPp.getNextToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.end.token < tokens.length) {
     let index = loc.end.token;
-    while (index < tokens.length - 1 && isCommentToken(tokens[index])) {
+    while (index < tokens.length - 1 && util.isCommentToken(tokens[index])) {
       index++;
     }
     const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(token.loc.end, rootLoc.end) <= 0) {
@@ -373,13 +371,25 @@ FPp.needsParens = function (assumeExpressionContext) {
 
   if (!parent) return false;
 
-  // Wrap e.g. `-1` in parentheses inside `(-1) ** 2`.
+  // Wrap e.g. `-1` in parentheses inside `(-1) ** 2`, and `await x` inside
+  // `(await x) ** 2`.
   if (
-    node.type === "UnaryExpression" &&
+    (node.type === "UnaryExpression" || node.type === "AwaitExpression") &&
     parent.type === "BinaryExpression" &&
     name === "left" &&
     parent.left === node &&
     parent.operator === "**"
+  ) {
+    return true;
+  }
+
+  // The minimal pipeline proposal rejects `a |> await b`.
+  if (
+    node.type === "AwaitExpression" &&
+    parent.type === "BinaryExpression" &&
+    name === "right" &&
+    parent.right === node &&
+    parent.operator === "|>"
   ) {
     return true;
   }
@@ -420,12 +430,13 @@ FPp.needsParens = function (assumeExpressionContext) {
     }
   }
 
-  // The operand of `await` is a UnaryExpression, so anything that binds more
-  // loosely than a unary operator must be wrapped in parentheses. Without
-  // them `await (a || b)` would print as `await a || b`, which parses as
-  // `(await a) || b`, and `await (() => x)` would print as a SyntaxError.
+  // The operand of `await` or another unary operator is a UnaryExpression, so
+  // anything that binds more loosely than a unary operator must be wrapped in
+  // parentheses. Without them `await (a || b)` would print as `await a || b`,
+  // which parses as `(await a) || b`, and `await (() => x)` would print as a
+  // SyntaxError.
   if (
-    parent.type === "AwaitExpression" &&
+    (parent.type === "AwaitExpression" || parent.type === "UnaryExpression") &&
     name === "argument" &&
     parent.argument === node
   ) {
@@ -436,6 +447,8 @@ FPp.needsParens = function (assumeExpressionContext) {
       case "AssignmentExpression":
       case "ArrowFunctionExpression":
       case "YieldExpression":
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
         return true;
     }
   }
@@ -512,22 +525,24 @@ FPp.needsParens = function (assumeExpressionContext) {
   }
 
   switch (node.type) {
-    case "UnaryExpression":
     case "SpreadElement":
     case "SpreadProperty":
       // `n.MemberExpression.check` also matches `OptionalMemberExpression`, so
-      // e.g. `(-a)?.b` is parenthesized just like `(-a).b`.
+      // both kinds of member expression are handled the same way.
       return (
         n.MemberExpression.check(parent) &&
         name === "object" &&
         parent.object === node
       );
 
+    case "UnaryExpression":
+    case "AwaitExpression":
     case "UpdateExpression":
-      // An UpdateExpression binds looser than a MemberExpression /
-      // CallExpression, so it needs parentheses in those positions, e.g.
-      // `(a++).b`, `(a++)()`, `new (a++)`. Without them the output is invalid
-      // syntax (`a++.b`) or changes meaning (`++a.b` parses as `++(a.b)`).
+      // These bind looser than a MemberExpression / CallExpression, so they
+      // need parentheses in those positions, e.g. `(a++).b`, `(a++)()`,
+      // `(!a)()`. Without them the output is invalid syntax (`a++.b`) or
+      // changes meaning (`++a.b` parses as `++(a.b)`, `await a.b` as
+      // `await (a.b)`, `!a()` as `!(a())`).
       switch (parent.type) {
         case "MemberExpression":
         case "OptionalMemberExpression":
@@ -654,7 +669,6 @@ FPp.needsParens = function (assumeExpressionContext) {
       );
 
     case "YieldExpression":
-    case "AwaitExpression":
     case "AssignmentExpression":
     case "ConditionalExpression":
       switch (parent.type) {
@@ -665,7 +679,7 @@ FPp.needsParens = function (assumeExpressionContext) {
         case "LogicalExpression":
           return true;
 
-        // Optional-chaining parents, e.g. `(await x)?.y` like `(await x).y`.
+        // Optional-chaining parents, e.g. `(a = b)?.c` like `(a = b).c`.
         case "CallExpression":
         case "OptionalCallExpression":
           return name === "callee" && parent.callee === node;
@@ -765,12 +779,12 @@ FPp.needsParens = function (assumeExpressionContext) {
   return false;
 };
 
-function isBinary(node: any) {
+function isBinary(node: unknown) {
   return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);
 }
 
 // @ts-ignore 'isUnaryLike' is declared but its value is never read. [6133]
-function isUnaryLike(node: any) {
+function isUnaryLike(node: unknown) {
   return (
     n.UnaryExpression.check(node) ||
     // I considered making SpreadElement and SpreadProperty subtypes of
@@ -780,7 +794,7 @@ function isUnaryLike(node: any) {
   );
 }
 
-function containsCallExpression(node: any): any {
+function containsCallExpression(node: unknown): boolean {
   if (n.CallExpression.check(node)) {
     return true;
   }
@@ -790,7 +804,7 @@ function containsCallExpression(node: any): any {
   }
 
   if (n.Node.check(node)) {
-    return types.someField(node, (_name: any, child: any) =>
+    return types.someField(node, (_name: string, child: unknown) =>
       containsCallExpression(child),
     );
   }

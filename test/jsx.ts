@@ -407,6 +407,13 @@ for (const { title, parser } of [
       assert.strictEqual(print('<b a="\'" />', "single"), '<b a="\'" />;');
     });
 
+    it("reprints a JS string moved into a JSX attribute", function () {
+      const { ast, element } = parseElement("<b title={'it\\'s'} />");
+      const [attribute] = element.openingElement.attributes;
+      attribute.value = attribute.value.expression;
+      assert.strictEqual(printer.print(ast).code, '<b title="it\'s" />');
+    });
+
     it("does not reuse JS escapes when a JS string moves into JSX", function () {
       const { ast, element } = parseElement(
         "<b title={'it\\'s'}>{'it\\'s'}</b>",

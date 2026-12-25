@@ -12,10 +12,11 @@ const linesModule = require("../lib/lines");
 import * as tsParser from "../parsers/typescript";
 
 describe("printer", function () {
-  // Text after a newline in a template literal is part of the string's
-  // value, so reusing the template's source somewhere with different
-  // indentation must leave those lines alone (issue #1419).
-  describe("reused template literal indentation", function () {
+  // Text after a newline in a template literal, or after a line continuation
+  // in a string literal, is part of the string's value, so reusing its source
+  // somewhere with different indentation must leave those lines alone (issue
+  // #1419).
+  describe("reused multiline string indentation", function () {
     const wrapInIf = (ast: any) => {
       ast.program.body = [
         b.ifStatement(b.identifier("c"), b.blockStatement(ast.program.body)),
@@ -60,6 +61,34 @@ describe("printer", function () {
         source: ["if (c) {", "  foo(`a", "  b`);", "}"],
         mutate: unwrapIf,
         expected: ["foo(`a", "  b`);"],
+      },
+      {
+        name: "a string with line continuations moved into a new block",
+        parsers: allParsers,
+        source: ["foo('a\\", "b\\", "  c');", "d;"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  foo('a\\", "b\\", "  c');", "  d;", "}"],
+      },
+      {
+        name: "a string with line continuations moved out of a block",
+        parsers: allParsers,
+        source: ["if (c) {", "  foo('a\\", "  b');", "}"],
+        mutate: unwrapIf,
+        expected: ["foo('a\\", "  b');"],
+      },
+      {
+        name: "a directive with a line continuation",
+        parsers: allParsers,
+        source: ["function f() {", "'a\\", "b';", "}"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  function f() {", "  'a\\", "b';", "  }", "}"],
+      },
+      {
+        name: "a string type with a line continuation",
+        parsers: ["babel", "flow", "typescript"],
+        source: ["type T = 'a\\", "b';"],
+        mutate: wrapInIf,
+        expected: ["if (c) {", "  type T = 'a\\", "b';", "}"],
       },
       {
         // The edited quasi originally ended at the start of a line, so the
@@ -170,6 +199,42 @@ describe("printer", function () {
       // Check the text itself: recast.parse expands tabs before parsing, so
       // reparsing the output can't tell a tab from spaces.
       assert.ok(output.includes(["`a", "\tb`"].join(eol)), output);
+    });
+
+    it("preserves tabs inside a pretty-printed template", function () {
+      const code = ["const a = `", "\tb", "\t\t${c}", "`;"].join(eol);
+      assert.strictEqual(recast.prettyPrint(parse(code)).code, code);
+    });
+
+    it("preserves tabs inside an edited template", function () {
+      const code = ["\tstyle.textContent = `", "\t\t.a {}", "\t`;"].join(eol);
+      const ast = parse(code);
+      const { value } = ast.program.body[0].expression.right.quasis[0];
+      value.raw = value.cooked = value.raw.replace(".a", ".b");
+      assert.strictEqual(recast.print(ast).code, code.replace(".a", ".b"));
+    });
+
+    it("preserves tabs inside a new template", function () {
+      const ast = parse(["if (a) {", "  b();", "}"].join(eol));
+      const text = "\n\tc\n\t\td\n";
+      ast.program.body[0].consequent.body.push(
+        b.expressionStatement(
+          b.templateLiteral(
+            [b.templateElement({ raw: text, cooked: text }, true)],
+            [],
+          ),
+        ),
+      );
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["if (a) {", "  b();", "", "  `", "\tc", "\t\td", "`;", "}"].join(eol),
+      );
+    });
+
+    it("preserves spaces inside a template with useTabs", function () {
+      const code = ["const a = `", "    b", "`;"].join(eol);
+      const options = { tabWidth: 4, useTabs: true };
+      assert.strictEqual(recast.prettyPrint(parse(code), options).code, code);
     });
   });
 
@@ -1373,6 +1438,16 @@ describe("printer", function () {
     });
     const pretty = printer.printGenerically(ast).code;
     assert.strictEqual(pretty, code);
+  });
+
+  it("adds parentheses around a single arrow function arg when the syntax needs them", function () {
+    const parser = require("../parsers/typescript");
+    const printer = new Printer();
+
+    ["(a?) => a;", "<T>(a) => a;", "async <T>(a) => a;"].forEach((code) => {
+      const ast = parse(code, { parser });
+      assert.strictEqual(printer.printGenerically(ast).code, code);
+    });
   });
 
   it("adds parenthesis around arrow function when binding", function () {
@@ -2931,6 +3006,64 @@ describe("printer", function () {
     );
   });
 
+  describe("import attributes stored in `attributes`", function () {
+    // The version of @babel/parser used in these tests only knows about
+    // `assertions`, but acorn produces the ESTree `attributes` array that
+    // newer versions of @babel/parser also use.
+    const acornParser = {
+      parse: (source: string) =>
+        require("acorn").parse(source, {
+          ecmaVersion: "latest",
+          sourceType: "module",
+          locations: true,
+        }),
+    };
+
+    const lines = [
+      'import "./a.css" with { type: "css" };',
+      'import a from "./a.json" with { type: "json" };',
+      'import * as b from "./b.json" with { "type": "json" };',
+      'export { default } from "./c.json" with { type: "json" };',
+      'export * from "./d.json" with { type: "json" };',
+      'export * as e from "./e.json" with { type: "json" };',
+    ];
+
+    lines.forEach((code) => {
+      it(`prints ${code}`, function () {
+        const ast = parse(code, { parser: acornParser });
+        assert.strictEqual(new Printer().printGenerically(ast).code, code);
+      });
+    });
+
+    it("keeps them when another part of the declaration changes", function () {
+      const ast = parse('import a from "./a.json" with { type: "json" };', {
+        parser: acornParser,
+      });
+      ast.program.body[0].specifiers.push(b.importSpecifier(b.identifier("b")));
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        'import a, { b } from "./a.json" with { type: "json" };',
+      );
+    });
+
+    it("prints the `assert` keyword if the source used it", function () {
+      const ast = parse('import a from "./a.json" with { type: "json" };', {
+        parser: acornParser,
+      });
+      ast.program.body[0].extra = { deprecatedAssertSyntax: true };
+      assert.strictEqual(
+        new Printer().printGenerically(ast).code,
+        'import a from "./a.json" assert { type: "json" };',
+      );
+    });
+
+    it("prints the options of a dynamic import", function () {
+      const code = "import(source, options);";
+      const ast = parse(code, { parser: acornParser });
+      assert.strictEqual(new Printer().printGenerically(ast).code, code);
+    });
+  });
+
   it("can pretty-print RecordExpression syntax", function () {
     const code = [
       "const rec = #{",
@@ -3202,5 +3335,86 @@ describe("printer", function () {
       replaceTypeReference("function f(): Bar {}"),
       "function f(): number {}",
     );
+  });
+
+  // See issue #222.
+  describe("statements reprinted next to new neighbors", function () {
+    ["esprima", "acorn", "babel", "flow", "typescript"].forEach((name) => {
+      const parser = require("../parsers/" + name);
+      const parseBody = (source: string) =>
+        parse(source, { parser }).program.body;
+
+      function check(
+        source: string,
+        mutate: (body: any[]) => any[],
+        expected: string[],
+      ) {
+        const ast = parse(source, { parser });
+        ast.program.body = mutate(ast.program.body);
+        const { code } = new Printer().print(ast);
+        assert.strictEqual(code, expected.join(eol));
+        types.astNodesAreEquivalent.assert(
+          parse(code, { parser }).program,
+          ast.program,
+        );
+      }
+
+      it(name + ": from separate sources", function () {
+        check(
+          "r\ns",
+          () => [...parseBody("if(a) b()"), ...parseBody("if(b) a()")],
+          ["if(a) b()", "if(b) a()"],
+        );
+      });
+
+      it(name + ": after a line comment", function () {
+        check("x()", (body) => [...parseBody("a(); // comment"), ...body], [
+          "a(); // comment",
+          "x()",
+        ]);
+      });
+
+      it(name + ": from different blocks on one line", function () {
+        check(
+          "if (x) {a()} else {b()}",
+          ([{ consequent, alternate }]) => [
+            ...consequent.body,
+            ...alternate.body,
+          ],
+          ["a()", "b()"],
+        );
+      });
+
+      it(name + ": moved before or after the last line", function () {
+        check("a()\nb()", ([x, y]) => [y, x, ...parseBody("c()")], [
+          "b()",
+          "a()",
+          "c()",
+        ]);
+      });
+
+      it(name + ": in a class body", function () {
+        const members = (source: string) => parseBody(source)[0].body.body;
+        check(
+          "class A {}",
+          (body) => {
+            body[0].body.body = [
+              ...members("class B { a() {} }"),
+              ...members("class C { b() {} }"),
+            ];
+            return body;
+          },
+          ["class A {", "  a() {}", "  b() {}", "}"],
+        );
+      });
+
+      it(name + ": but not if they already shared a line", function () {
+        check(
+          "function f() {}function g() {}",
+          (body) => [...body, ...parseBody("h()")],
+          ["function f() {}function g() {}", "h()"],
+        );
+      });
+    });
   });
 });

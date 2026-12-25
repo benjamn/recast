@@ -1,8 +1,9 @@
 import invariant from "tiny-invariant";
 import sourceMap from "source-map";
+import type { RawSourceMap } from "source-map";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos } from "./util";
+import { comparePos, SourceMapGeneratorWithJSON } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -30,7 +31,7 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: any = null;
+  private cachedSourceMap: SourceMapGeneratorWithJSON | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -55,7 +56,10 @@ export class Lines {
     return this.sliceString(this.firstPos(), this.lastPos(), options);
   }
 
-  getSourceMap(sourceMapName: string, sourceRoot?: string) {
+  getSourceMap(
+    sourceMapName: string | null | undefined,
+    sourceRoot?: string | null,
+  ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
       // source map, instead we assume that any consumer who does not
@@ -65,7 +69,7 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any) {
+    function updateJSON(json?: any): RawSourceMap {
       json = json || {};
 
       json.file = sourceMapName;
@@ -85,10 +89,12 @@ export class Lines {
       return updateJSON(targetLines.cachedSourceMap.toJSON());
     }
 
-    const smg = new sourceMap.SourceMapGenerator(updateJSON());
-    const sourcesToContents: any = {};
+    const smg = new sourceMap.SourceMapGenerator(
+      updateJSON(),
+    ) as SourceMapGeneratorWithJSON;
+    const sourcesToContents: Record<string, string> = {};
 
-    targetLines.mappings.forEach(function (mapping: any) {
+    targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
         mapping.sourceLines.skipSpaces(mapping.sourceLoc.start) ||
         mapping.sourceLines.lastPos();
@@ -105,7 +111,7 @@ export class Lines {
         const targetChar = targetLines.charAt(targetCursor);
         invariant(sourceChar === targetChar);
 
-        const sourceName = mapping.sourceLines.name;
+        const sourceName = mapping.sourceLines.name!;
 
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
@@ -127,7 +133,7 @@ export class Lines {
 
     targetLines.cachedSourceMap = smg;
 
-    return (smg as any).toJSON();
+    return smg.toJSON();
   }
 
   bootstrapCharAt(pos: Pos) {
@@ -274,6 +280,13 @@ export class Lines {
     for (let line = firstLine; line <= lastLine; ++line) {
       this.infos[line - 1] = { ...this.infos[line - 1], locked: true };
     }
+  }
+
+  // The whitespace that line (1-based) starts with in the source, where a tab
+  // is still a tab.
+  getLeadingWhitespace(line: number) {
+    const info = this.infos[line - 1];
+    return info.line.slice(0, info.sliceStart);
   }
 
   getIndentAt(line: number) {
@@ -476,7 +489,7 @@ export class Lines {
   }
 
   eachPos(
-    callback: (pos: Pos) => any,
+    callback: (pos: Pos) => void,
     startPos: Pos = this.firstPos(),
     skipSpaces: boolean = false,
   ) {
@@ -794,6 +807,21 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable) fromStringCache[string] = lines;
 
   return lines;
+}
+
+// Like fromString, but for text that must be printed exactly as it is, such as
+// that of a template literal: leading whitespace is not indentation here, so
+// no option may change it.
+export function fromVerbatimString(string: string): Lines {
+  return new Lines(
+    string.split(lineTerminatorSeqExp).map((line) => ({
+      line: line,
+      indent: 0,
+      locked: false,
+      sliceStart: 0,
+      sliceEnd: line.length,
+    })),
+  ).lockIndentTail();
 }
 
 function isOnlyWhitespace(string: string) {
