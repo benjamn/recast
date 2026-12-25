@@ -3,10 +3,11 @@ import * as types from "ast-types";
 import * as util from "./util";
 
 const n = types.namedTypes;
+type Node = types.namedTypes.Node;
 const isArray = types.builtInTypes.array;
 const isNumber = types.builtInTypes.number;
 
-const PRECEDENCE: any = {};
+const PRECEDENCE: Record<string, number> = {};
 [
   ["??"],
   ["||"],
@@ -26,37 +27,42 @@ const PRECEDENCE: any = {};
   });
 });
 
-interface FastPathType {
+type PathName = string | number;
+
+export interface FastPathInstance {
   stack: any[];
-  copy(): any;
-  getName(): any;
+  copy(): FastPathInstance;
+  getName(): PathName | null;
   getValue(): any;
-  valueIsDuplicate(): any;
+  valueIsDuplicate(): boolean;
   getNode(count?: number): any;
   getParentNode(count?: number): any;
   getRootValue(): any;
-  call(callback: any, ...names: any[]): any;
-  each(callback: any, ...names: any[]): any;
-  map(callback: any, ...names: any[]): any;
-  hasParens(): any;
-  getPrevToken(node: any): any;
-  getNextToken(node: any): any;
-  needsParens(assumeExpressionContext?: boolean): any;
-  canBeFirstInStatement(): any;
-  firstInStatement(): any;
+  call<T>(callback: (path: FastPathInstance) => T, ...names: PathName[]): T;
+  each(callback: (path: FastPathInstance) => void, ...names: PathName[]): void;
+  map<T>(
+    callback: (path: FastPathInstance, index: number) => T,
+    ...names: PathName[]
+  ): T[];
+  hasParens(): boolean;
+  getPrevToken(node?: Node | null): util.Token | null;
+  getNextToken(node?: Node | null): util.Token | null;
+  needsParens(assumeExpressionContext?: boolean): boolean;
+  canBeFirstInStatement(): boolean;
+  firstInStatement(): boolean;
 }
 
 interface FastPathConstructor {
-  new (value: any): FastPathType;
-  from(obj: any): any;
+  new (value: unknown): FastPathInstance;
+  from(obj: any): FastPathInstance;
 }
 
-const FastPath = function FastPath(this: FastPathType, value: any) {
+const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
-} as any as FastPathConstructor;
+} as unknown as FastPathConstructor;
 
-const FPp: FastPathType = FastPath.prototype;
+const FPp: FastPathInstance = FastPath.prototype;
 
 // Static convenience function for coercing a value to a FastPath.
 FastPath.from = function (obj) {
@@ -112,7 +118,7 @@ FPp.valueIsDuplicate = function () {
   return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
 };
 
-function getNodeHelper(path: any, count: number) {
+function getNodeHelper(path: FastPathInstance, count: number) {
   const s = path.stack;
 
   for (let i = s.length - 1; i >= 0; i -= 2) {
@@ -277,7 +283,7 @@ FPp.hasParens = function () {
 
 FPp.getPrevToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.start.token > 0) {
     let index = loc.start.token - 1;
@@ -300,7 +306,7 @@ FPp.getPrevToken = function (node) {
 
 FPp.getNextToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.end.token < tokens.length) {
     let index = loc.end.token;
@@ -773,12 +779,12 @@ FPp.needsParens = function (assumeExpressionContext) {
   return false;
 };
 
-function isBinary(node: any) {
+function isBinary(node: unknown) {
   return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);
 }
 
 // @ts-ignore 'isUnaryLike' is declared but its value is never read. [6133]
-function isUnaryLike(node: any) {
+function isUnaryLike(node: unknown) {
   return (
     n.UnaryExpression.check(node) ||
     // I considered making SpreadElement and SpreadProperty subtypes of
@@ -788,7 +794,7 @@ function isUnaryLike(node: any) {
   );
 }
 
-function containsCallExpression(node: any): any {
+function containsCallExpression(node: unknown): boolean {
   if (n.CallExpression.check(node)) {
     return true;
   }
@@ -798,7 +804,7 @@ function containsCallExpression(node: any): any {
   }
 
   if (n.Node.check(node)) {
-    return types.someField(node, (_name: any, child: any) =>
+    return types.someField(node, (_name: string, child: unknown) =>
       containsCallExpression(child),
     );
   }
