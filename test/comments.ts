@@ -1117,6 +1117,15 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps the whitespace of a new comment", function () {
+    const ast = recast.parse("foo;", { parser });
+    ast.program.body[0].comments = [b.commentBlock("*\n\tnew\n ", true, false)];
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 4 }).code,
+      ["/**", "\tnew", " */", "foo;"].join(eol),
+    );
+  });
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",

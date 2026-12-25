@@ -2800,6 +2800,9 @@ function printBracedBody(
 function printBlockCommentValue(comment: any, options: NormalizedOptions) {
   const lines = fromString(comment.value, options);
   const indent = comment.original && comment.loc ? comment.loc.indent : 0;
+  if (indent === 0) {
+    return lines;
+  }
 
   for (let line = 2; line <= lines.length; ++line) {
     const lineIndent = lines.getIndentAt(line);
