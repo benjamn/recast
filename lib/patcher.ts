@@ -551,12 +551,13 @@ function findChildReprints(
   }
 
   // The parentheses in `(a) => a` belong to the function, not to its
-  // parameter. If the parameter of `a => a` needs them now, reprint the
-  // function.
+  // parameter. If the parameter of `a => a` needs them now, or could need
+  // them because of a new comment, reprint the function.
   if (
     ArrowFunctionExpression.check(newNode) &&
-    !canOmitArrowParens(newNode) &&
-    lacksArrowParens(oldPath)
+    lacksArrowParens(oldPath) &&
+    (!canOmitArrowParens(newNode) ||
+      (newNode.params[0].comments && !oldNode.params[0].comments))
   ) {
     return false;
   }

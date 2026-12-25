@@ -434,7 +434,7 @@ function genericPrintNoParens(
 
       return concat(parts);
 
-    case "ArrowFunctionExpression":
+    case "ArrowFunctionExpression": {
       if (n.async) {
         parts.push("async ");
       }
@@ -443,12 +443,16 @@ function genericPrintNoParens(
         parts.push(path.call(print, "typeParameters"));
       }
 
-      if (
+      const bareParam =
         !options.arrowParensAlways &&
         util.canOmitArrowParens(n) &&
-        printDanglingComments(path, print).isEmpty()
-      ) {
-        parts.push(path.call(print, "params", 0));
+        printDanglingComments(path, print).isEmpty() &&
+        path.call(print, "params", 0);
+
+      // A comment next to the parameter can take up a line of its own, but
+      // line breaks aren't allowed after `async` or before `=>`.
+      if (bareParam && bareParam.length === 1) {
+        parts.push(bareParam);
       } else {
         parts.push(
           "(",
@@ -461,6 +465,7 @@ function genericPrintNoParens(
       parts.push(" => ", path.call(print, "body"));
 
       return concat(parts);
+    }
 
     case "MethodDefinition":
       return printMethod(path, options, print);
