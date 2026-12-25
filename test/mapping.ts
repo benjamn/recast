@@ -353,4 +353,22 @@ describe("source maps", function () {
       );
     });
   });
+
+  it("accepts an inputSourceMap without the content of its sources", function () {
+    const inputSourceMap = {
+      version: 3,
+      sources: ["original.js"],
+      names: [],
+      mappings: "AAAA",
+      sourcesContent: [null],
+    };
+    const ast = parse("a;", { sourceFileName: "input.js" });
+    const { map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap,
+    });
+
+    assert.deepStrictEqual(map.sources, ["original.js"]);
+    assert.strictEqual(map.sourcesContent, undefined);
+  });
 });
