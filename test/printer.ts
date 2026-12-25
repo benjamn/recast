@@ -2024,6 +2024,24 @@ describe("printer", function () {
       );
     });
 
+    it("uses the source of a comment if no node has one", function () {
+      ["\n", "\r\n"].forEach((terminator) => {
+        const comment = ["/*", " * a", " */", ""].join(terminator);
+        const { comments } = parse(comment + "a;").program.body[0];
+
+        const program = b.program([]);
+        program.comments = comments;
+        assert.strictEqual(printer.print(program).code, comment);
+        assert.strictEqual(printer.printGenerically(program).code, comment);
+
+        const statement = b.expressionStatement(b.identifier("b"));
+        statement.comments = comments;
+        const expected = comment + "b;";
+        assert.strictEqual(printer.print(statement).code, expected);
+        assert.strictEqual(printer.printGenerically(statement).code, expected);
+      });
+    });
+
     it("prefers options.lineTerminator, even if it is empty", function () {
       const ast = parse("a;\nb;");
       ["\r\n", ""].forEach((lineTerminator) => {

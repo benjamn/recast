@@ -93,9 +93,14 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   // can be confused by) config.sourceFileName, so we null it out.
   config.sourceFileName = null;
 
-  // The original source of the first node we print that has one. This is
-  // usually the root node, unless the root node is new.
+  // The original source of the first node or comment we print that has one.
+  // This is usually the source of the root node, unless the root node is new.
   let sourceLines: Lines | null = null;
+
+  function rememberSource(path: FastPathInstance) {
+    // Comments are not nodes, so path.getNode() would skip them.
+    sourceLines ??= path.getValue()?.loc?.lines ?? null;
+  }
 
   // Unless told otherwise, use the same line terminator as the original
   // source, since using a different one would modify every line.
@@ -134,12 +139,12 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const oldTabWidth = config.tabWidth;
-    const loc = path.getNode()?.loc;
 
-    if (loc && loc.lines) {
-      sourceLines ??= loc.lines;
+    rememberSource(path);
 
-      if (!explicitTabWidth && loc.lines.guessTabWidth) {
+    if (!explicitTabWidth) {
+      const loc = path.getNode().loc;
+      if (loc && loc.lines && loc.lines.guessTabWidth) {
         config.tabWidth = loc.lines.guessTabWidth();
       }
     }
@@ -198,10 +203,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      sourceLines ??= path.getNode()?.loc?.lines ?? null;
+      return printComments(path, (path) => {
+        rememberSource(path);
 
-      return printComments(path, (path) =>
-        genericPrint(
+        return genericPrint(
           path,
           config,
           {
@@ -209,8 +214,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
             avoidRootParens: false,
           },
           printGenerically,
-        ),
-      );
+        );
+      });
     }
 
     const path = FastPath.from(ast);
