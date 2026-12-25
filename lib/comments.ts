@@ -190,7 +190,7 @@ function getEmptyParensOwner(comment: ParsedComment) {
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
-export function attach(comments: any[], ast: any, lines: any) {
+export function attach(comments: any[], ast: Node, lines: Lines) {
   if (!isArray.check(comments)) {
     return;
   }
@@ -430,7 +430,10 @@ function printTrailingComment(
   return concat(parts);
 }
 
-export function printComments(path: any, print: any) {
+export function printComments(
+  path: FastPathInstance,
+  print: PrintFunction,
+): Lines {
   const value = path.getValue();
   const innerLines = print(path);
   const comments =
@@ -443,7 +446,7 @@ export function printComments(path: any, print: any) {
   const leadingParts: Lines[] = [];
   const trailingParts = [innerLines];
 
-  path.each(function (commentPath: FastPathInstance) {
+  path.each(function (commentPath) {
     const comment = commentPath.getValue();
     const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");

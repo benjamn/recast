@@ -2,14 +2,39 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const n = types.namedTypes;
 import sourceMap from "source-map";
+import type {
+  RawSourceMap,
+  SourceMapGenerator as BaseSourceMapGenerator,
+} from "source-map";
+import type { FastPathInstance } from "./fast-path";
 import type { Lines } from "./lines";
 import type { Options, TrailingCommaOptions } from "./options";
 const SourceMapConsumer = sourceMap.SourceMapConsumer;
 const SourceMapGenerator = sourceMap.SourceMapGenerator;
 type Loc = types.namedTypes.SourceLocation;
+type Node = types.namedTypes.Node;
+type Pos = types.namedTypes.Position;
 type Printable = types.namedTypes.Printable;
 
 const hasOwn = Object.prototype.hasOwnProperty;
+
+export interface Token {
+  type: unknown;
+  value: string;
+  loc: Loc;
+}
+
+/** The location of a parsed node, with the range of its tokens. */
+export interface TokenizedLoc extends Loc {
+  start: Pos & { token: number };
+  end: Pos & { token: number };
+  tokens: Token[];
+}
+
+/** Adds a method that is missing from the types of `source-map`. */
+export type SourceMapGeneratorWithJSON = BaseSourceMapGenerator & {
+  toJSON(): RawSourceMap;
+};
 
 export function hasDanglingElse(
   node: types.namedTypes.IfStatement["consequent"],
@@ -30,7 +55,7 @@ export function hasDanglingElse(
   }
 }
 
-export function getLineTerminator() {
+export function getLineTerminator(): string {
   return isBrowser() ? "\n" : require("os").EOL || "\n";
 }
 
@@ -40,15 +65,15 @@ export function isBrowser() {
   );
 }
 
-export function getOption(options: any, key: any, defaultValue: any) {
+export function getOption(options: any, key: string, defaultValue: unknown) {
   if (options && hasOwn.call(options, key)) {
     return options[key];
   }
   return defaultValue;
 }
 
-export function getUnionOfKeys(...args: any[]) {
-  const result: any = {};
+export function getUnionOfKeys(...args: object[]) {
+  const result: Record<string, true> = {};
   const argc = args.length;
   for (let i = 0; i < argc; ++i) {
     const keys = Object.keys(args[i]);
@@ -60,18 +85,21 @@ export function getUnionOfKeys(...args: any[]) {
   return result;
 }
 
-export function comparePos(pos1: any, pos2: any) {
+export function comparePos(pos1: Pos, pos2: Pos) {
   return pos1.line - pos2.line || pos1.column - pos2.column;
 }
 
-export function copyPos(pos: any) {
+export function copyPos(pos: Pos): Pos {
   return {
     line: pos.line,
     column: pos.column,
   };
 }
 
-export function composeSourceMaps(formerMap: any, latterMap: any) {
+export function composeSourceMaps(
+  formerMap: RawSourceMap | null | undefined,
+  latterMap: RawSourceMap | null | undefined,
+): RawSourceMap | null {
   if (formerMap) {
     if (!latterMap) {
       return formerMap;
@@ -117,10 +145,10 @@ export function composeSourceMaps(formerMap: any, latterMap: any) {
     }
   });
 
-  return (smg as any).toJSON();
+  return (smg as SourceMapGeneratorWithJSON).toJSON();
 }
 
-export function getTrueLoc(node: any, lines: any) {
+export function getTrueLoc(node: any, lines: Lines): Loc | null {
   // It's possible that node is newly-created (not parsed by Esprima),
   // in which case it probably won't have a .loc property (or an
   // .original property for that matter). That's fine; we'll just
@@ -186,7 +214,7 @@ function expandLoc(
   }
 }
 
-export function fixFaultyLocations(node: any, lines: any) {
+export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
     if (loc.start.line < 1) {
@@ -391,7 +419,7 @@ function fixTemplateLiteral(node: any, lines: Lines) {
   });
 }
 
-export function isExportDeclaration(node: any) {
+export function isExportDeclaration(node: Node | null | undefined) {
   if (node)
     switch (node.type) {
       case "ExportDeclaration":
@@ -406,7 +434,7 @@ export function isExportDeclaration(node: any) {
   return false;
 }
 
-export function getParentExportDeclaration(path: any) {
+export function getParentExportDeclaration(path: FastPathInstance) {
   const parentNode = path.getParentNode();
   if (path.getName() === "declaration" && isExportDeclaration(parentNode)) {
     return parentNode;
@@ -417,7 +445,7 @@ export function getParentExportDeclaration(path: any) {
 
 // Whether the path is the `x` of a variable declaration with a definite
 // assignment assertion, as in `let x!: T`.
-export function hasDefiniteAssertion(path: any) {
+export function hasDefiniteAssertion(path: FastPathInstance) {
   const id = path.getValue();
   const parent = path.getParentNode();
   return (
@@ -428,7 +456,7 @@ export function hasDefiniteAssertion(path: any) {
   );
 }
 
-export function isCommentToken(token: any) {
+export function isCommentToken(token: Token | null | undefined) {
   // The babel, babel-ts, typescript and flow parsers include comments in
   // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
   // whereas syntactic tokens carry a token-type object.
@@ -437,16 +465,13 @@ export function isCommentToken(token: any) {
 }
 
 // Whether the source of an identifier looks like `x!: T`.
-export function hasDefiniteToken({ loc, typeAnnotation }: any) {
+export function hasDefiniteToken({ loc, typeAnnotation }: any): boolean {
   return (
     !!loc?.tokens &&
     !!typeAnnotation?.loc &&
     loc.tokens
       .slice(loc.start.token, typeAnnotation.loc.start.token)
-      .some(
-        (token: { type: unknown; value: string }) =>
-          token.value === "!" && !isCommentToken(token),
-      )
+      .some((token: Token) => token.value === "!" && !isCommentToken(token))
   );
 }
 

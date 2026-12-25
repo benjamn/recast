@@ -2,11 +2,11 @@ import invariant from "tiny-invariant";
 import type { RawSourceMap } from "source-map";
 import * as types from "ast-types";
 import { printComments } from "./comments";
-import FastPath, { type FastPathInstance } from "./fast-path";
+import FastPath, { FastPathInstance } from "./fast-path";
 import { concat, fromString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
-  type NormalizedOptions,
+  NormalizedOptions,
   Options,
 } from "./options";
 import { getReprinter } from "./patcher";
@@ -15,14 +15,14 @@ const namedTypes = types.namedTypes;
 const isString = types.builtInTypes.string;
 const isObject = types.builtInTypes.object;
 
-/** @internal */
 export interface PrintOptions {
   includeComments?: boolean;
   avoidRootParens?: boolean;
 }
 
-/** @internal */
-export type PrintFunction = (
+export type PrintFunction = (path: FastPathInstance) => Lines;
+
+export type ReprintFunction = (
   path: FastPathInstance,
   options?: PrintOptions,
 ) => Lines;
@@ -163,8 +163,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     return new PrintResult(
       lines.toString(config),
       util.composeSourceMaps(
-        config.inputSourceMap,
-        lines.getSourceMap(config.sourceMapName!, config.sourceRoot!),
+        config.inputSourceMap as RawSourceMap | null,
+        lines.getSourceMap(config.sourceMapName, config.sourceRoot),
       ),
     );
   };
@@ -176,7 +176,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      return printComments(path, (path: FastPathInstance) =>
+      return printComments(path, (path) =>
         genericPrint(
           path,
           config,
@@ -286,7 +286,7 @@ function genericPrintNoParens(
 
       // Babel 6
       if (n.directives) {
-        path.each(function (childPath: FastPathInstance) {
+        path.each(function (childPath) {
           parts.push(maybeAddSemicolon(print(childPath)), "\n");
         }, "directives");
       }
@@ -298,8 +298,7 @@ function genericPrintNoParens(
 
       parts.push(
         path.call(
-          (bodyPath: FastPathInstance) =>
-            printStatementSequence(bodyPath, options, print),
+          (bodyPath) => printStatementSequence(bodyPath, options, print),
           "body",
         ),
       );
@@ -619,7 +618,7 @@ function genericPrintNoParens(
         const unbracedSpecifiers: Lines[] = [];
         const bracedSpecifiers: Lines[] = [];
 
-        path.each(function (specifierPath: FastPathInstance) {
+        path.each(function (specifierPath) {
           const spec = specifierPath.getValue();
           if (spec.type === "ImportSpecifier") {
             bracedSpecifiers.push(print(specifierPath));
@@ -682,8 +681,7 @@ function genericPrintNoParens(
     case "BlockStatement": {
       const dangling = printDanglingComments(path, print);
       const naked = path.call(
-        (bodyPath: FastPathInstance) =>
-          printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -703,7 +701,7 @@ function genericPrintNoParens(
       }
       // Babel 6
       if (n.directives) {
-        path.each(function (childPath: FastPathInstance) {
+        path.each(function (childPath) {
           parts.push(
             maybeAddSemicolon(print(childPath).indent(options.tabWidth)),
             n.directives.length > 1 || !naked.isEmpty() ? "\n" : "",
@@ -815,7 +813,7 @@ function genericPrintNoParens(
 
       let i = 0;
       fields.forEach(function (field) {
-        path.each(function (childPath: FastPathInstance) {
+        path.each(function (childPath) {
           let lines = print(childPath);
 
           if (!oneLine) {
@@ -932,7 +930,7 @@ function genericPrintNoParens(
     case "ArrayPattern": {
       const elems: unknown[] = n.elements;
       const len = elems.length;
-      const printed: Lines[] = path.map(print, "elements");
+      const printed = path.map(print, "elements");
       const joined = fromString(", ").join(printed);
       const dangling = printDanglingComments(path, print);
       const oneLine =
@@ -951,8 +949,8 @@ function genericPrintNoParens(
         parts.push(dangling.indent(options.tabWidth), "\n");
       }
 
-      path.each(function (elemPath: FastPathInstance) {
-        const i = elemPath.getName();
+      path.each(function (elemPath) {
+        const i = elemPath.getName() as number;
         const elem = elemPath.getValue();
         if (!elem) {
           // If the array expression ends with a hole, that hole
@@ -1109,7 +1107,7 @@ function genericPrintNoParens(
       parts.push(n.kind, " ");
 
       let maxLen = 0;
-      const printed = path.map(function (childPath: FastPathInstance) {
+      const printed = path.map(function (childPath) {
         const lines = print(childPath);
         maxLen = Math.max(lines.length, maxLen);
         return lines;
@@ -1260,8 +1258,7 @@ function genericPrintNoParens(
 
     case "DoExpression": {
       const statements = path.call(
-        (bodyPath: FastPathInstance) =>
-          printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -1352,7 +1349,7 @@ function genericPrintNoParens(
           "\n",
           path
             .call(
-              (consequentPath: FastPathInstance) =>
+              (consequentPath) =>
                 printStatementSequence(consequentPath, options, print),
               "consequent",
             )
@@ -1416,7 +1413,7 @@ function genericPrintNoParens(
       }
 
       const childLines = concat(
-        path.map(function (childPath: FastPathInstance) {
+        path.map(function (childPath) {
           const child = childPath.getValue();
 
           if (
@@ -1464,7 +1461,7 @@ function genericPrintNoParens(
       parts.push(path.call(print, "typeArguments"));
       const attrParts: (string | Lines)[] = [];
 
-      path.each(function (attrPath: FastPathInstance) {
+      path.each(function (attrPath) {
         attrParts.push(" ", print(attrPath));
       }, "attributes");
 
@@ -1520,8 +1517,7 @@ function genericPrintNoParens(
       return printBracedBody(
         printDanglingComments(path, print),
         path.call(
-          (bodyPath: FastPathInstance) =>
-            printStatementSequence(bodyPath, options, print),
+          (bodyPath) => printStatementSequence(bodyPath, options, print),
           "body",
         ),
         options,
@@ -1629,8 +1625,8 @@ function genericPrintNoParens(
       const expressions = path.map(print, "expressions");
       parts.push("`");
 
-      path.each(function (childPath: FastPathInstance) {
-        const i = childPath.getName();
+      path.each(function (childPath) {
+        const i = childPath.getName() as number;
         parts.push(print(childPath));
         if (i < expressions.length) {
           parts.push("${", expressions[i], "}");
@@ -1713,7 +1709,7 @@ function genericPrintNoParens(
       return concat([path.call(print, "elementType"), "[]"]);
 
     case "TupleTypeAnnotation": {
-      const printed: Lines[] = path.map(print, "types");
+      const printed = path.map(print, "types");
       const joined = fromString(", ").join(printed);
       const dangling = printDanglingComments(path, print);
       const oneLine =
@@ -1731,8 +1727,8 @@ function genericPrintNoParens(
         parts.push(dangling.indent(options.tabWidth), "\n");
       }
 
-      path.each(function (elemPath: FastPathInstance) {
-        const i = elemPath.getName();
+      path.each(function (elemPath) {
+        const i = elemPath.getName() as number;
         const elem = elemPath.getValue();
         if (!elem) {
           // If the array expression ends with a hole, that hole
@@ -1914,7 +1910,7 @@ function genericPrintNoParens(
       if (n.optional) {
         parts.push("?");
       }
-      if (name.infos[0].line) {
+      if (name["infos"][0].line) {
         parts.push(": ");
       }
       parts.push(path.call(print, "typeAnnotation"));
@@ -2425,7 +2421,7 @@ function genericPrintNoParens(
       return concat([
         ...printClassMemberModifiers(n),
         "[",
-        path.map(print, "parameters"),
+        String(path.map(print, "parameters")),
         "]",
         path.call(print, "typeAnnotation"),
       ]);
@@ -2712,8 +2708,7 @@ function genericPrintNoParens(
 
     case "TSModuleBlock": {
       const naked = path.call(
-        (bodyPath: FastPathInstance) =>
-          printStatementSequence(bodyPath, options, print),
+        (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
@@ -2808,7 +2803,7 @@ function printDanglingComments(
   }
 
   const parts: Lines[] = [];
-  path.each(function (commentPath: FastPathInstance) {
+  path.each(function (commentPath) {
     const comment = commentPath.getValue();
     if (
       !types.getFieldValue(comment, "leading") &&
@@ -2831,7 +2826,7 @@ function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
     // responsible for printing node.decorators.
     !util.getParentExportDeclaration(path)
   ) {
-    path.each(function (decoratorPath: FastPathInstance) {
+    path.each(function (decoratorPath) {
       parts.push(printPath(decoratorPath), "\n");
     }, "decorators");
   } else if (
@@ -2842,7 +2837,7 @@ function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
     // Export declarations are responsible for printing any decorators
     // that logically apply to node.declaration.
     path.each(
-      function (decoratorPath: FastPathInstance) {
+      function (decoratorPath) {
         parts.push(printPath(decoratorPath), "\n");
       },
       "declaration",
@@ -2862,7 +2857,7 @@ function printStatementSequence(
   let sawComment = false;
   let sawStatement = false;
 
-  path.each(function (stmtPath: FastPathInstance) {
+  path.each(function (stmtPath) {
     const stmt = stmtPath.getValue();
 
     // Just in case the AST has been modified to contain falsy
@@ -3093,8 +3088,7 @@ function printMethod(
       path.call(print, "value", "typeParameters"),
       "(",
       path.call(
-        (valuePath: FastPathInstance) =>
-          printFunctionParams(valuePath, options, print),
+        (valuePath) => printFunctionParams(valuePath, options, print),
         "value",
       ),
       ")",
@@ -3140,7 +3134,7 @@ function printArgumentsList(
   options: NormalizedOptions,
   print: PrintFunction,
 ) {
-  const printed: Lines[] = path.map(print, "arguments");
+  const printed = path.map(print, "arguments");
   const trailingComma =
     printed.length > 0 && util.isTrailingCommaEnabled(options, "parameters");
   const hasOwnLineComments = addCommentsInParens(path, print, printed);
@@ -3176,8 +3170,8 @@ function printFunctionParams(
   }
 
   if (fun.defaults) {
-    path.each(function (defExprPath: FastPathInstance) {
-      const i = defExprPath.getName();
+    path.each(function (defExprPath) {
+      const i = defExprPath.getName() as number;
       const p = printed[i];
       if (p && defExprPath.getValue()) {
         printed[i] = concat([p, " = ", print(defExprPath)]);
@@ -3234,7 +3228,7 @@ function maybePrintImportAssertions(
       (hasAttributes && !(n.extra && n.extra.deprecatedAssertSyntax));
     const keyword = usesWith ? " with {" : " assert {";
     const parts: (string | Lines)[] = [keyword];
-    const printed: Lines[] = path.map(print, field);
+    const printed = path.map(print, field);
     if (printed.length === 0) {
       return concat([keyword, "}"]);
     }
@@ -3290,7 +3284,7 @@ function printExportDeclaration(
       const unbracedSpecifiers: Lines[] = [];
       const bracedSpecifiers: Lines[] = [];
 
-      path.each(function (specifierPath: FastPathInstance) {
+      path.each(function (specifierPath) {
         const spec = specifierPath.getValue();
         if (
           spec.type === "ExportDefaultSpecifier" ||
@@ -3383,7 +3377,7 @@ function printFlowDeclaration(
 }
 
 function printVariance(path: FastPathInstance, print: PrintFunction) {
-  return path.call(function (variancePath: FastPathInstance) {
+  return path.call(function (variancePath) {
     const value = variancePath.getValue();
 
     if (value) {

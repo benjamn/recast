@@ -1,7 +1,6 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const b = types.builders;
-type Loc = types.namedTypes.SourceLocation;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
@@ -22,7 +21,7 @@ export function parse(source: string, options?: Partial<Options>) {
   });
 
   let comments: types.namedTypes.Comment[] = [];
-  const collectedTokens: Token[] = [];
+  const collectedTokens: util.Token[] = [];
   const ast = options.parser.parse(sourceWithoutTabs, {
     jsx: true,
     loc: true,
@@ -41,7 +40,7 @@ export function parse(source: string, options?: Partial<Options>) {
   // which rejects syntax that Esprima does not know. All the preconfigured
   // ../parsers/* expose ast.tokens automatically, but custom parsers might
   // need additional configuration to avoid this fallback.
-  let tokens: Token[];
+  let tokens: util.Token[];
   if (Array.isArray(ast.tokens)) {
     tokens = ast.tokens;
   } else if (collectedTokens[0]?.loc) {
@@ -147,37 +146,25 @@ function hasLineContinuation(node: any) {
   return typeof raw === "string" && /\\[\r\n]/.test(raw);
 }
 
-interface Token {
-  type: unknown;
-  value: string;
-  loc: Loc;
-}
-
-interface TokenizedLoc extends Loc {
-  start: Loc["start"] & { token?: number };
-  end: Loc["end"] & { token?: number };
-  tokens: Token[];
-}
-
 interface TreeCopierType {
   lines: Lines;
-  tokens: Token[];
+  tokens: util.Token[];
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
   seen: Map<object, any>;
   copy(node: any): any;
-  findTokenRange(loc: TokenizedLoc): void;
+  findTokenRange(loc: util.TokenizedLoc): void;
 }
 
 interface TreeCopierConstructor {
-  new (lines: Lines, tokens: Token[]): TreeCopierType;
+  new (lines: Lines, tokens: util.Token[]): TreeCopierType;
 }
 
 const TreeCopier = function TreeCopier(
   this: TreeCopierType,
   lines: Lines,
-  tokens: Token[],
+  tokens: util.Token[],
 ) {
   invariant(this instanceof TreeCopier);
   this.lines = lines;

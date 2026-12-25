@@ -1,8 +1,9 @@
 import invariant from "tiny-invariant";
 import sourceMap from "source-map";
+import type { RawSourceMap } from "source-map";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos } from "./util";
+import { comparePos, SourceMapGeneratorWithJSON } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -22,11 +23,6 @@ type LineInfo = {
   readonly sliceEnd: number;
 };
 
-/** Adds a method that is missing from the types of `source-map`. */
-type SourceMapGenerator = sourceMap.SourceMapGenerator & {
-  toJSON(): sourceMap.RawSourceMap;
-};
-
 type MutableLineInfo = {
   -readonly [K in keyof LineInfo]: LineInfo[K];
 };
@@ -35,7 +31,7 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: SourceMapGenerator | null = null;
+  private cachedSourceMap: SourceMapGeneratorWithJSON | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -60,7 +56,10 @@ export class Lines {
     return this.sliceString(this.firstPos(), this.lastPos(), options);
   }
 
-  getSourceMap(sourceMapName: string, sourceRoot?: string) {
+  getSourceMap(
+    sourceMapName: string | null | undefined,
+    sourceRoot?: string | null,
+  ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
       // source map, instead we assume that any consumer who does not
@@ -70,7 +69,7 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any) {
+    function updateJSON(json?: any): RawSourceMap {
       json = json || {};
 
       json.file = sourceMapName;
@@ -92,7 +91,7 @@ export class Lines {
 
     const smg = new sourceMap.SourceMapGenerator(
       updateJSON(),
-    ) as SourceMapGenerator;
+    ) as SourceMapGeneratorWithJSON;
     const sourcesToContents: Record<string, string> = {};
 
     targetLines.mappings.forEach(function (mapping) {
@@ -483,7 +482,7 @@ export class Lines {
   }
 
   eachPos(
-    callback: (pos: Pos) => any,
+    callback: (pos: Pos) => void,
     startPos: Pos = this.firstPos(),
     skipSpaces: boolean = false,
   ) {

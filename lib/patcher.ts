@@ -19,8 +19,8 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { type FastPathInstance } from "./fast-path";
-import type { PrintFunction } from "./printer";
+import FastPath, { FastPathInstance } from "./fast-path";
+import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
@@ -45,14 +45,18 @@ interface Reprint {
 }
 
 interface PatcherType {
-  replace(loc: any, lines: any): any;
-  get(loc?: any): any;
-  tryToReprintComments(newNode: any, oldNode: any, print: any): any;
-  deleteComments(node: any): any;
+  replace(loc: Loc, lines: string | Lines): void;
+  get(loc?: Loc): Lines;
+  tryToReprintComments(
+    newNode: any,
+    oldNode: any,
+    print: ReprintFunction,
+  ): boolean;
+  deleteComments(node: any): void;
 }
 
 interface PatcherConstructor {
-  new (lines: any): PatcherType;
+  new (lines: Lines): PatcherType;
 }
 
 const Patcher = function Patcher(this: PatcherType, lines: Lines) {
@@ -62,7 +66,7 @@ const Patcher = function Patcher(this: PatcherType, lines: Lines) {
   const self = this,
     replacements: Replacement[] = [];
 
-  self.replace = function (loc: Loc, lines: string | Lines) {
+  self.replace = function (loc, lines) {
     if (isString.check(lines)) lines = linesModule.fromString(lines);
 
     replacements.push({
@@ -72,7 +76,7 @@ const Patcher = function Patcher(this: PatcherType, lines: Lines) {
     });
   };
 
-  self.get = function (loc?: Loc) {
+  self.get = function (loc) {
     // If no location is provided, return the complete Lines object.
     loc = loc || {
       start: { line: 1, column: 0 },
@@ -108,7 +112,7 @@ export { Patcher };
 
 const Pp: PatcherType = Patcher.prototype;
 
-Pp.tryToReprintComments = function (newNode, oldNode, print: PrintFunction) {
+Pp.tryToReprintComments = function (newNode, oldNode, print) {
   const patcher = this;
 
   if (!newNode.comments && !oldNode.comments) {
@@ -199,7 +203,7 @@ function isCommentOutside(node: unknown, { start, end }: Loc) {
   );
 }
 
-export function getReprinter(path: any) {
+export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
   // Make sure that this path refers specifically to a Node, rather than
@@ -221,7 +225,7 @@ export function getReprinter(path: any) {
     (reprint) => !isCommentOutside(reprint.oldPath.getValue(), origLoc),
   );
 
-  return function (print: any) {
+  return function (print: ReprintFunction) {
     const patcher = new Patcher(lines);
 
     innerReprints.forEach(function (reprint) {
