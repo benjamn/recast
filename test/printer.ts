@@ -3381,4 +3381,30 @@ describe("printer", function () {
       });
     });
   });
+
+  // See issue #315.
+  it("uses tabs for the first statement of a reprinted block", function () {
+    const options = { tabWidth: 4, useTabs: true };
+    const ast = parse(
+      ["function f() {", "\tif (a) {", "\t\tx;", "\t}", "}"].join(eol),
+      options,
+    );
+    ast.program.body[0].body.body[0].consequent.body.push(
+      b.expressionStatement(b.identifier("y")),
+    );
+    assert.strictEqual(
+      new Printer(options).print(ast).code,
+      ["function f() {", "\tif (a) {", "\t\tx;", "\t\ty;", "\t}", "}"].join(
+        eol,
+      ),
+    );
+  });
+
+  it("pretty-prints nested blocks with tabs only", function () {
+    const ast = parse("function f() { if (a) { b(); } }");
+    assert.strictEqual(
+      new Printer({ tabWidth: 4, useTabs: true }).printGenerically(ast).code,
+      ["function f() {", "\tif (a) {", "\t\tb();", "\t}", "}"].join(eol),
+    );
+  });
 });
