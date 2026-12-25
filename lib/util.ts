@@ -2,9 +2,13 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const n = types.namedTypes;
 import sourceMap from "source-map";
+import type { Lines } from "./lines";
 import type { Options, TrailingCommaOptions } from "./options";
 const SourceMapConsumer = sourceMap.SourceMapConsumer;
 const SourceMapGenerator = sourceMap.SourceMapGenerator;
+type Loc = types.namedTypes.SourceLocation;
+type Printable = types.namedTypes.Printable;
+
 const hasOwn = Object.prototype.hasOwnProperty;
 
 export function hasDanglingElse(
@@ -83,7 +87,7 @@ export function composeSourceMaps(formerMap: any, latterMap: any) {
     sourceRoot: latterMap.sourceRoot,
   });
 
-  const sourcesToContents: any = {};
+  const sourcesToContents: Record<string, string> = {};
 
   smcLatter.eachMapping(function (mapping) {
     const origPos = smcFormer.originalPositionFor({
@@ -130,7 +134,7 @@ export function getTrueLoc(node: any, lines: any) {
     end: node.loc.end,
   };
 
-  function include(node: any) {
+  function include(node: Printable) {
     expandLoc(result, node.loc);
   }
 
@@ -167,7 +171,10 @@ export function getTrueLoc(node: any, lines: any) {
   return result;
 }
 
-function expandLoc(parentLoc: any, childLoc: any) {
+function expandLoc(
+  parentLoc: Loc | null | undefined,
+  childLoc: Loc | null | undefined,
+) {
   if (parentLoc && childLoc) {
     if (comparePos(childLoc.start, parentLoc.start) < 0) {
       parentLoc.start = childLoc.start;
@@ -204,7 +211,7 @@ export function fixFaultyLocations(node: any, lines: any) {
   if (loc && node.decorators) {
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the decorated node) so that it includes node.decorators.
-    node.decorators.forEach(function (decorator: any) {
+    node.decorators.forEach(function (decorator: Printable) {
       expandLoc(loc, decorator.loc);
     });
   } else if (node.declaration && isExportDeclaration(node)) {
@@ -220,7 +227,7 @@ export function fixFaultyLocations(node: any, lines: any) {
     // (here, the export declaration) so that it includes node.decorators.
     const decorators = node.declaration.decorators;
     if (decorators) {
-      decorators.forEach(function (decorator: any) {
+      decorators.forEach(function (decorator: Printable) {
         expandLoc(loc, decorator.loc);
       });
     }
@@ -290,12 +297,12 @@ export function fixFaultyLocations(node: any, lines: any) {
   }
 }
 
-function fixForLoopHead(node: any, lines: any) {
+function fixForLoopHead(node: any, lines: Lines) {
   if (node.type !== "ForStatement") {
     return;
   }
 
-  function fix(child: any) {
+  function fix(child: Printable | null) {
     const loc = child && child.loc;
     const start = loc && loc.start;
     const end = loc && copyPos(loc.end);
@@ -317,7 +324,7 @@ function fixForLoopHead(node: any, lines: any) {
   fix(node.update);
 }
 
-function fixTemplateLiteral(node: any, lines: any) {
+function fixTemplateLiteral(node: any, lines: Lines) {
   if (node.type !== "TemplateLiteral") {
     return;
   }
@@ -352,12 +359,12 @@ function fixTemplateLiteral(node: any, lines: any) {
 
   // Now we need to exclude ${ and } characters from the .loc's of all
   // quasi elements, since some parsers accidentally include them.
-  node.expressions.forEach(function (expr: any, i: any) {
+  node.expressions.forEach(function (expr: Printable, i: number) {
     // Rewind from expr.loc.start over any whitespace and the ${ that
     // precedes the expression. The position of the $ should be the same
     // as the .loc.end of the preceding quasi element, but some parsers
     // accidentally include the ${ in the .loc of the quasi element.
-    const dollarCurlyPos = lines.skipSpaces(expr.loc.start, true, false);
+    const dollarCurlyPos = lines.skipSpaces(expr.loc!.start, true, false)!;
     if (
       lines.prevPos(dollarCurlyPos) &&
       lines.charAt(dollarCurlyPos) === "{" &&
@@ -372,7 +379,7 @@ function fixTemplateLiteral(node: any, lines: any) {
 
     // Likewise, some parsers accidentally include the } that follows
     // the expression in the .loc of the following quasi element.
-    const rightCurlyPos = lines.skipSpaces(expr.loc.end, false, false);
+    const rightCurlyPos = lines.skipSpaces(expr.loc!.end, false, false)!;
     if (lines.charAt(rightCurlyPos) === "}") {
       invariant(lines.nextPos(rightCurlyPos));
       // Now rightCurlyPos is technically the position just after the }.
@@ -436,7 +443,10 @@ export function hasDefiniteToken({ loc, typeAnnotation }: any) {
     !!typeAnnotation?.loc &&
     loc.tokens
       .slice(loc.start.token, typeAnnotation.loc.start.token)
-      .some((token: any) => token.value === "!" && !isCommentToken(token))
+      .some(
+        (token: { type: unknown; value: string }) =>
+          token.value === "!" && !isCommentToken(token),
+      )
   );
 }
 

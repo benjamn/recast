@@ -6,7 +6,7 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isNumber = types.builtInTypes.number;
 
-const PRECEDENCE: any = {};
+const PRECEDENCE: Record<string, number> = {};
 [
   ["??"],
   ["||"],
@@ -46,6 +46,9 @@ interface FastPathType {
   firstInStatement(): any;
 }
 
+/** @internal */
+export type FastPathInstance = FastPathType;
+
 interface FastPathConstructor {
   new (value: any): FastPathType;
   from(obj: any): any;
@@ -54,7 +57,7 @@ interface FastPathConstructor {
 const FastPath = function FastPath(this: FastPathType, value: any) {
   invariant(this instanceof FastPath);
   this.stack = [value];
-} as any as FastPathConstructor;
+} as unknown as FastPathConstructor;
 
 const FPp: FastPathType = FastPath.prototype;
 
@@ -112,7 +115,7 @@ FPp.valueIsDuplicate = function () {
   return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
 };
 
-function getNodeHelper(path: any, count: number) {
+function getNodeHelper(path: FastPathType, count: number) {
   const s = path.stack;
 
   for (let i = s.length - 1; i >= 0; i -= 2) {
@@ -773,12 +776,12 @@ FPp.needsParens = function (assumeExpressionContext) {
   return false;
 };
 
-function isBinary(node: any) {
+function isBinary(node: unknown) {
   return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);
 }
 
 // @ts-ignore 'isUnaryLike' is declared but its value is never read. [6133]
-function isUnaryLike(node: any) {
+function isUnaryLike(node: unknown) {
   return (
     n.UnaryExpression.check(node) ||
     // I considered making SpreadElement and SpreadProperty subtypes of
@@ -788,7 +791,7 @@ function isUnaryLike(node: any) {
   );
 }
 
-function containsCallExpression(node: any): any {
+function containsCallExpression(node: unknown): boolean {
   if (n.CallExpression.check(node)) {
     return true;
   }
@@ -798,7 +801,7 @@ function containsCallExpression(node: any): any {
   }
 
   if (n.Node.check(node)) {
-    return types.someField(node, (_name: any, child: any) =>
+    return types.someField(node, (_name: string, child: unknown) =>
       containsCallExpression(child),
     );
   }

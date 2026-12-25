@@ -22,6 +22,11 @@ type LineInfo = {
   readonly sliceEnd: number;
 };
 
+/** Adds a method that is missing from the types of `source-map`. */
+type SourceMapGenerator = sourceMap.SourceMapGenerator & {
+  toJSON(): sourceMap.RawSourceMap;
+};
+
 type MutableLineInfo = {
   -readonly [K in keyof LineInfo]: LineInfo[K];
 };
@@ -30,7 +35,7 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: any = null;
+  private cachedSourceMap: SourceMapGenerator | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -85,10 +90,12 @@ export class Lines {
       return updateJSON(targetLines.cachedSourceMap.toJSON());
     }
 
-    const smg = new sourceMap.SourceMapGenerator(updateJSON());
-    const sourcesToContents: any = {};
+    const smg = new sourceMap.SourceMapGenerator(
+      updateJSON(),
+    ) as SourceMapGenerator;
+    const sourcesToContents: Record<string, string> = {};
 
-    targetLines.mappings.forEach(function (mapping: any) {
+    targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
         mapping.sourceLines.skipSpaces(mapping.sourceLoc.start) ||
         mapping.sourceLines.lastPos();
@@ -105,7 +112,7 @@ export class Lines {
         const targetChar = targetLines.charAt(targetCursor);
         invariant(sourceChar === targetChar);
 
-        const sourceName = mapping.sourceLines.name;
+        const sourceName = mapping.sourceLines.name!;
 
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
@@ -127,7 +134,7 @@ export class Lines {
 
     targetLines.cachedSourceMap = smg;
 
-    return (smg as any).toJSON();
+    return smg.toJSON();
   }
 
   bootstrapCharAt(pos: Pos) {
