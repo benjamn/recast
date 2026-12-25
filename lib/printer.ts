@@ -85,7 +85,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   invariant(this instanceof Printer);
 
   const explicitTabWidth = userConfig && userConfig.tabWidth;
-  const explicitLineTerminator = userConfig && userConfig.lineTerminator;
+  const explicitLineTerminator = userConfig?.lineTerminator;
   const config = normalizeOptions(userConfig);
 
   // It's common for client code to pass the same options into both
@@ -103,8 +103,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     return lines.toString(
       Object.assign({}, config, {
         lineTerminator:
-          explicitLineTerminator ||
-          sourceLines?.lineTerminator ||
+          explicitLineTerminator ??
+          sourceLines?.lineTerminator ??
           config.lineTerminator,
       }),
     );
@@ -137,7 +137,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     const loc = path.getNode()?.loc;
 
     if (loc && loc.lines) {
-      sourceLines = sourceLines || loc.lines;
+      sourceLines ??= loc.lines;
 
       if (!explicitTabWidth && loc.lines.guessTabWidth) {
         config.tabWidth = loc.lines.guessTabWidth();
@@ -198,7 +198,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      sourceLines = sourceLines || path.getNode()?.loc?.lines;
+      sourceLines ??= path.getNode()?.loc?.lines ?? null;
 
       return printComments(path, (path) =>
         genericPrint(

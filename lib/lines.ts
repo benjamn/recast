@@ -769,7 +769,9 @@ function guessLineTerminator(string: string) {
   let maxCount = 0;
   let result: string | null = null;
 
-  for (const terminator of string.match(/\r\n|\r|\n/g) || []) {
+  for (const [terminator] of string.matchAll(
+    new RegExp(lineTerminatorSeqExp, "g"),
+  )) {
     const count = (counts.get(terminator) || 0) + 1;
     counts.set(terminator, count);
 

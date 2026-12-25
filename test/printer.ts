@@ -1972,6 +1972,8 @@ describe("printer", function () {
       { name: "LF", terminator: "\n" },
       { name: "CRLF", terminator: "\r\n" },
       { name: "CR", terminator: "\r" },
+      { name: "U+2028", terminator: "\u2028" },
+      { name: "U+2029", terminator: "\u2029" },
     ].forEach(({ name, terminator }) => {
       it(`keeps ${name} line terminators of the source`, function () {
         const source = lines.join(terminator);
@@ -2001,6 +2003,10 @@ describe("printer", function () {
         printer.print(parse("a;\r\nb;\r\nc;\nd;")).code,
         "a;\r\nb;\r\nc;\r\nd;",
       );
+      assert.strictEqual(
+        printer.print(parse("a;\u2028b;\u2028c;\nd;")).code,
+        "a;\u2028b;\u2028c;\u2028d;",
+      );
     });
 
     it("prefers the source of the root node", function () {
@@ -2016,6 +2022,16 @@ describe("printer", function () {
         printer.print(oneLine).code,
         ["c(", "  1,", "  2", ");"].join(eol),
       );
+    });
+
+    it("prefers options.lineTerminator, even if it is empty", function () {
+      const ast = parse("a;\nb;");
+      ["\r\n", ""].forEach((lineTerminator) => {
+        const printer = new Printer({ lineTerminator });
+        const expected = ["a;", "b;"].join(lineTerminator);
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
     });
 
     it("uses os.EOL if there is no source", function () {
@@ -3382,7 +3398,8 @@ describe("printer", function () {
         const ast = parse(source, { parser });
         ast.program.body = mutate(ast.program.body);
         const { code } = new Printer().print(ast);
-        assert.strictEqual(code, expected.join(eol));
+        const terminator = source.includes("\n") ? "\n" : eol;
+        assert.strictEqual(code, expected.join(terminator));
         types.astNodesAreEquivalent.assert(
           parse(code, { parser }).program,
           ast.program,
