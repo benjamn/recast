@@ -2421,7 +2421,7 @@ function genericPrintNoParens(
       return concat([
         ...printClassMemberModifiers(n),
         "[",
-        String(path.map(print, "parameters")),
+        fromString(", ").join(path.map(print, "parameters")),
         "]",
         path.call(print, "typeAnnotation"),
       ]);

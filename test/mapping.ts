@@ -322,4 +322,35 @@ describe("source maps", function () {
     check(4, 25, 2, 31); // }
     check(5, 0, 3, 0); // }
   });
+
+  it("maps the parameter of a reprinted index signature", function () {
+    const code = "interface A { [key: string]: number }";
+    const ast = parse(code, {
+      parser: require("../parsers/typescript"),
+      sourceFileName: "source.ts",
+    });
+    ast.program.body[0].body.body[0].readonly = true;
+
+    const printed = recast.print(ast, { sourceMapName: "output.map" });
+    assert.strictEqual(
+      printed.code,
+      "interface A { readonly [key: string]: number }",
+    );
+
+    const smc = new sourceMap.SourceMapConsumer(printed.map);
+    ["key", "string"].forEach(function (name) {
+      assert.deepEqual(
+        smc.originalPositionFor({
+          line: 1,
+          column: printed.code.indexOf(name),
+        }),
+        {
+          source: "source.ts",
+          line: 1,
+          column: code.indexOf(name),
+          name: null,
+        },
+      );
+    });
+  });
 });
