@@ -116,6 +116,7 @@ FPp.valueIsDuplicate = function () {
   const s = this.stack;
   const valueIndex = s.length - 1;
   const value = s[valueIndex];
+  // Every other entry is a property name, which can't be the same as a node.
   for (let i = valueIndex - 2; i >= 0; i -= 2) {
     if (s[i] === value) return true;
   }
