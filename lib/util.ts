@@ -55,6 +55,25 @@ export function hasDanglingElse(
   }
 }
 
+// The name of the child statement that the end of a statement belongs to, such
+// as the body of a loop.
+export function getLastChildStatement(node: any): string | null {
+  switch (node?.type) {
+    case "IfStatement":
+      return node.alternate ? "alternate" : "consequent";
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return "body";
+    default:
+      return null;
+  }
+}
+
 export function getLineTerminator(): string {
   return isBrowser() ? "\n" : require("os").EOL || "\n";
 }
