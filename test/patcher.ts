@@ -336,6 +336,76 @@ describe("parentheses of arrow function parameters", function () {
         "export default ( props: Props )  =>  0;",
       );
     });
+
+    it(
+      parserName + " adds them around a comment that breaks the line",
+      function () {
+        function makeAsync(fn: any) {
+          fn.async = true;
+        }
+
+        check(
+          ["const load = id => // cached", "  fetch(id);"].join(eol),
+          makeAsync,
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          ["load((", "  id", "  /* unused */", ") => 0);"].join(eol),
+          makeAsync,
+          ["load(async (", "  id", "  /* unused */", ") => 0);"].join(eol),
+        );
+        check(
+          "const load = async id => fetch(id);",
+          ({ params: [param] }) => {
+            param.comments = [b.commentLine(" cached", true)];
+          },
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          "const load = id /* cached */ => fetch(id);",
+          makeAsync,
+          "const load = async id /* cached */ => fetch(id);",
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments[0].value = " cached\n ";
+          },
+          ["load(async (", "  id /* cached", "   */", ") => id);"].join(eol),
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments.unshift(b.commentLine(" cached", true));
+          },
+          [
+            "load(async (",
+            "  // cached",
+            "  id /* cached */",
+            ") => id);",
+          ].join(eol),
+        );
+        check(
+          "load(async /* cached */ id => id);",
+          ({ params: [param] }) => {
+            // A copy of the comment, as made by a codemod.
+            const { type, value, leading, trailing } = param.comments[0];
+            param.comments = [{ type, value, leading, trailing }];
+          },
+          ["load(async (", "  /* cached */", "  id", ") => id);"].join(eol),
+        );
+      },
+    );
   });
 });
 

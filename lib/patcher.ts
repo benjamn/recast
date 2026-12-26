@@ -120,17 +120,8 @@ Pp.tryToReprintComments = function (newNode, oldNode, print) {
     return true;
   }
 
-  const newPath = FastPath.from(newNode);
-  const oldPath = FastPath.from(oldNode);
-
-  newPath.stack.push("comments", getSurroundingComments(newNode));
-  oldPath.stack.push("comments", getSurroundingComments(oldNode));
-
   const reprints: Reprint[] = [];
-  const ableToReprintComments = findArrayReprints(newPath, oldPath, reprints);
-
-  // No need to pop anything from newPath.stack or oldPath.stack, since
-  // newPath and oldPath are fresh local variables.
+  const ableToReprintComments = findCommentReprints(newNode, oldNode, reprints);
 
   if (ableToReprintComments && reprints.length > 0) {
     reprints.forEach(function (reprint) {
@@ -161,6 +152,27 @@ function getSurroundingComments(node: any) {
     });
   }
   return result;
+}
+
+function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
+  const newPath = FastPath.from(newNode);
+  const oldPath = FastPath.from(oldNode);
+
+  newPath.stack.push("comments", getSurroundingComments(newNode));
+  oldPath.stack.push("comments", getSurroundingComments(oldNode));
+
+  // No need to pop anything from newPath.stack or oldPath.stack, since
+  // newPath and oldPath are fresh local variables.
+  return findArrayReprints(newPath, oldPath, reprints);
+}
+
+// Whether newNode has comments that can't all be kept as they are in oldNode.
+function hasNewComments(newNode: any, oldNode: any) {
+  const reprints: Reprint[] = [];
+  return (
+    getSurroundingComments(newNode).length > 0 &&
+    (!findCommentReprints(newNode, oldNode, reprints) || reprints.length > 0)
+  );
 }
 
 Pp.deleteComments = function (node) {
@@ -568,12 +580,13 @@ function findChildReprints(
   }
 
   // The parentheses in `(a) => a` belong to the function, not to its
-  // parameter. If the parameter of `a => a` needs them now, reprint the
-  // function.
+  // parameter. If the parameter of `a => a` needs them now, or could need
+  // them because of a new or edited comment, reprint the function.
   if (
     ArrowFunctionExpression.check(newNode) &&
-    !canOmitArrowParens(newNode) &&
-    lacksArrowParens(oldPath)
+    lacksArrowParens(oldPath) &&
+    (!canOmitArrowParens(newNode) ||
+      hasNewComments(newNode.params[0], oldNode.params[0]))
   ) {
     return false;
   }
