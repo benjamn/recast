@@ -646,8 +646,7 @@ export class Lines {
           prevInfo.sliceEnd -
           prevInfo.sliceStart;
 
-        const isLineEmpty =
-          prevInfo.indent === 0 && prevInfo.sliceStart === prevInfo.sliceEnd;
+        const isLineEmpty = prevInfo.indent === 0 && prevInfo.sliceEnd === 0;
         const isPieceBlank = info.sliceStart === info.sliceEnd;
 
         if (isLineEmpty && !isPieceBlank && !prevInfo.locked && !info.locked) {

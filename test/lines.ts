@@ -208,6 +208,12 @@ describe("lines", function () {
       concat(["x\n", "  ", "y"]).indentTail(4).toString(),
       ["x", "      y"].join(eol),
     );
+
+    // Whitespace that doesn't count as indentation is not lost.
+    assert.strictEqual(
+      concat(["x\n\v", "y"]).toString(),
+      ["x", "\vy"].join(eol),
+    );
   });
 
   it("Empty", function () {
