@@ -227,6 +227,10 @@ function getEmptyParensOwner(comment: ParsedComment) {
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
+function withoutTemplateText(node?: Node) {
+  return n.TemplateElement.check(node) ? undefined : node;
+}
+
 export function attach(comments: any[], ast: Node, lines: Lines) {
   if (!isArray.check(comments)) {
     return;
@@ -239,9 +243,11 @@ export function attach(comments: any[], ast: Node, lines: Lines) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
 
-    const pn = comment.precedingNode;
+    // The text of a template literal can't have comments, they would become a
+    // part of it. They belong to the expression on the other side.
+    const pn = withoutTemplateText(comment.precedingNode);
     const en = comment.enclosingNode;
-    const fn = comment.followingNode;
+    const fn = withoutTemplateText(comment.followingNode);
     const emptyParensOwner = aloneInParens.has(comment)
       ? getEmptyParensOwner(comment)
       : null;
