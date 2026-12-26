@@ -1692,7 +1692,7 @@ function genericPrintNoParens(
 
     case "CommentBlock": // Babel block comment.
     case "Block": // Esprima block comment.
-      return concat(["/*", fromString(n.value, options), "*/"]);
+      return concat(["/*", printBlockCommentValue(n, options), "*/"]);
 
     case "CommentLine": // Babel line comment.
     case "Line": // Esprima line comment.
@@ -2810,6 +2810,41 @@ function printBracedBody(
       : fromString("\n").join([dangling, body]);
 
   return concat(["{\n", inner.indent(options.tabWidth), "\n}"]);
+}
+
+// The value of a parsed comment still has the indentation that its lines had
+// in the source. Whoever prints the comment indents it again, so that
+// indentation has to be stripped first, just as it is when an unmodified
+// comment is reused.
+function printBlockCommentValue(comment: any, options: NormalizedOptions) {
+  const lines = fromString(comment.value, options);
+  const loc = comment.original && comment.loc;
+  // A comment that was on a single line had no line with such indentation, so
+  // the lines of a new value don't have it either.
+  if (!loc || loc.indent === 0 || loc.start.line === loc.end.line) {
+    return lines;
+  }
+
+  const indent = loc.indent;
+
+  for (let line = 2; line <= lines.length; ++line) {
+    const lineIndent = lines.getIndentAt(line);
+    const isBlank = lines.getLineLength(line) === lineIndent;
+    // A new value that was written without that indentation is left alone.
+    if (lineIndent < indent && (!isBlank || line === lines.length)) {
+      return lines;
+    }
+  }
+
+  if (!options.useTabs) {
+    return lines.indentTail(-indent);
+  }
+
+  // The parser never sees tabs, so the value has spaces in place of any tabs of
+  // the source. Put the tabs back first, or else the printer takes those spaces
+  // for the original whitespace and reuses them.
+  const value = lines.toString({ ...options, reuseWhitespace: false });
+  return fromString(value, options).indentTail(-indent);
 }
 
 function printDanglingComments(

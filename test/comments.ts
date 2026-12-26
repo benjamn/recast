@@ -1124,6 +1124,97 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  // See issue #297.
+  pit("keeps the indentation of an edited block comment", function () {
+    const code = [
+      "class A {",
+      "  /**",
+      "   * @param {string} a",
+      "",
+      "   */",
+      "  f(a) {}",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+    const comment = ast.program.body[0].body.body[0].comments[0];
+    comment.value = comment.value.replace("string", "number");
+    assert.strictEqual(
+      recast.print(ast).code,
+      code.replace("string", "number"),
+    );
+  });
+
+  pit("keeps the tabs before an edited block comment", function () {
+    const options = { parser, tabWidth: 4, useTabs: true };
+    const code = [
+      "class A {",
+      "\t/**",
+      "\t * @param {string} a",
+      "\t",
+      "\t */",
+      "\tf(a) {}",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, options);
+    const comment = ast.program.body[0].body.body[0].comments[0];
+    comment.value = comment.value.replace("string", "number");
+    assert.strictEqual(
+      recast.print(ast, options).code,
+      code.replace("string", "number"),
+    );
+  });
+
+  pit(
+    "keeps the spaces of blank lines in an edited block comment",
+    function () {
+      ["", " ", "  ", "    "].forEach((blank) => {
+        const code = [
+          "class A {",
+          "  /**",
+          "   * @param {string} a",
+          blank,
+          "   */",
+          "  f(a) {}",
+          "}",
+        ].join(eol);
+        const ast = recast.parse(code, { parser });
+        const comment = ast.program.body[0].body.body[0].comments[0];
+        comment.value = comment.value.replace("string", "number");
+        assert.strictEqual(
+          recast.print(ast).code,
+          code.replace("string", "number"),
+        );
+      });
+    },
+  );
+
+  pit("indents a block comment with a new value", function () {
+    [
+      ["*\n * new\n ", "   * new", "   */"],
+      // The old comment was on one line, so these spaces belong to the value.
+      ["*\n   * new\n   ", "     * new", "     */"],
+    ].forEach(([value, ...tail]) => {
+      const ast = recast.parse(
+        ["class A {", "  /** old */", "  f(a) {}", "}"].join(eol),
+        { parser },
+      );
+      ast.program.body[0].body.body[0].comments[0].value = value;
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["class A {", "  /**", ...tail, "  f(a) {}", "}"].join(eol),
+      );
+    });
+  });
+
+  pit("keeps the whitespace of a new comment", function () {
+    const ast = recast.parse("foo;", { parser });
+    ast.program.body[0].comments = [b.commentBlock("*\n\tnew\n ", true, false)];
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 4 }).code,
+      ["/**", "\tnew", " */", "foo;"].join(eol),
+    );
+  });
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",
