@@ -751,6 +751,47 @@ describe("TypeScript", function () {
     });
   });
 
+  it("keeps code after line comments that follow type parameters", function () {
+    [
+      ["class A<T> // one\n  extends B {}", "class A<T> // one\n extends B {}"],
+      ["class A<T> // one\n{}", "class A<T> // one\n {}"],
+      ["function f<T>( // one\n  a: T) {}", "function f<T> // one\n(a: T) {}"],
+      ["x = <T>( // one\n  a: T) => a;", "x = <T> // one\n(a: T) => a;"],
+      [
+        "interface A { f<T>( // one\n  a: T): void }",
+        "interface A {\n  f<T> // one\n  (a: T): void;\n}",
+      ],
+      [
+        "class A { f<T>( // one\n  a: T) {} }",
+        "class A {\n  f<T> // one\n  (a: T) {}\n}",
+      ],
+      [
+        "type F = <T>( // one\n  a: T) => T;",
+        "type F = <T> // one\n(a: T) => T;",
+      ],
+      [
+        "class A<T> /* one */ extends B {}",
+        "class A<T> /* one */ extends B {}",
+      ],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, expected.split("\n").join(eol));
+      recast.parse(output, { parser });
+    });
+  });
+
+  it("keeps a line comment after the type parameters of a changed class", function () {
+    const ast = recast.parse("class A<T> // one\n  extends B {\n  a = 1;\n}", {
+      parser,
+    });
+    ast.program.body[0].superClass = null;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["class A<T> // one", " {", "  a = 1;", "}"].join(eol),
+    );
+  });
+
   it("keeps a line comment before the type of a changed alias", function () {
     const ast = recast.parse('type A = // one\n  | "a"\n  | "b";', { parser });
     ast.program.body[0].declare = true;

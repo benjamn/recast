@@ -1170,6 +1170,36 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  pit("keeps line comments out of the head of a loop", function () {
+    [
+      "for (let i = 0; // c\n  i < 3; i++) {}",
+      "for (let i = 0, // c\n  j = 1; i < j; i++) {}",
+      "for (let k // c\n  in o) {}",
+      "for (let x // c\n  of xs) {}",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.ok(output.includes("// c" + eol), output);
+      recast.types.astNodesAreEquivalent.assert(
+        recast.parse(output, { parser }).program,
+        ast.program,
+      );
+    });
+  });
+
+  pit("keeps a line comment in the head of a changed loop", function () {
+    const ast = recast.parse(
+      ["for (", "  let i = 0; // start", "  i < 3;", "  i++", ") {", "}"].join(
+        eol,
+      ),
+      { parser },
+    );
+    ast.program.body[0].test = null;
+    const { code } = recast.print(ast);
+    assert.ok(code.includes("// start" + eol), code);
+    recast.parse(code, { parser });
+  });
+
   pit("keeps the next clause out of // comments after a block", function () {
     [
       "try {} // one\ncatch (e) {}",
