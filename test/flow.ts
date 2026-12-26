@@ -604,6 +604,22 @@ describe("type syntax", function () {
       );
     });
 
+    it("gets parentheses around its parameter after `?`", () => {
+      [
+        ["A  =>  B", "?(A) => B"],
+        ["(A)  =>  B", "?(A)  =>  B"],
+        ["?A  =>  B", "?(?A) => B"],
+        ["(A | B)[]  =>  C", "?((A | B)[]) => C"],
+      ].forEach(([type, expected]) => {
+        assert.strictEqual(
+          print(`type T = ${type};`, ([alias]) => {
+            alias.right = types.builders.nullableTypeAnnotation(alias.right);
+          }),
+          `type T = ${expected};`,
+        );
+      });
+    });
+
     it("keeps its source if it still has an arrow", () => {
       assert.strictEqual(
         print("type T = (a:A)=>B; type U = C;", ([t, u]) => {

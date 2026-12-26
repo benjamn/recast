@@ -222,17 +222,24 @@ function isCommentOutside(node: unknown, { start, end }: Loc) {
   );
 }
 
-// Whether the source of a Flow function type looks like `() => T` instead of
-// the `(): T` of a method or declared function.
-function hasArrow({ loc, returnType }: any) {
-  const end = returnType?.loc?.start.token;
-  for (let i = end - 1; i >= loc.start.token; --i) {
-    const token = loc.tokens[i];
-    if (isCommentToken(token)) continue;
-    if (token.value === "=>") return true;
-    if (token.value === ":") return false;
-  }
-  return false;
+// The source of a Flow function type fits only where it needs an arrow too,
+// unlike the `(): T` of a method or declared function. After `?` it also needs
+// parentheses, because Babel parses `?A => B` as `(?A) => B`.
+function canReuseFunctionType(path: FastPathInstance, orig: any) {
+  const { loc, returnType } = orig;
+  if (!isArrowFunctionType(path) || !returnType?.loc) return false;
+
+  const tokens = loc.tokens
+    .slice(loc.start.token, returnType.loc.start.token)
+    .filter((token: any) => !isCommentToken(token))
+    .map((token: any) => token.value);
+  const arrow = tokens.lastIndexOf("=>");
+  if (arrow < 0 || tokens.lastIndexOf(":") > arrow) return false;
+
+  return (
+    path.getParentNode()?.type !== "NullableTypeAnnotation" ||
+    (/^[(<]$/.test(tokens[0]) && tokens[arrow - 1] === ")")
+  );
 }
 
 export function getReprinter(path: FastPathInstance) {
@@ -250,10 +257,9 @@ export function getReprinter(path: FastPathInstance) {
 
   if (!lines) return;
 
-  // The source of a function type only fits where it needs an arrow too.
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
-    !(isArrowFunctionType(path) && hasArrow(orig))
+    !canReuseFunctionType(path, orig)
   ) {
     return;
   }
