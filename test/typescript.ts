@@ -884,6 +884,37 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps // comments out of the modifiers of a class member", function () {
+    const ast = recast.parse(
+      [
+        "abstract class A {",
+        "  private a = // b",
+        "    c;",
+        "  protected abstract d( // e",
+        "    f: string,",
+        "  ): void;",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    ast.program.body[0].body.body.forEach(function (member: any) {
+      member.accessibility = "public";
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "abstract class A {",
+        "  public a = // b",
+        "  c;",
+        "  public abstract d(",
+        "    // e",
+        "    f: string",
+        "  ): void;",
+        "}",
+      ].join(eol),
+    );
+  });
+
   it("keeps a line comment before the type of a changed alias", function () {
     const ast = recast.parse('type A = // one\n  | "a"\n  | "b";', { parser });
     ast.program.body[0].declare = true;

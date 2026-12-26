@@ -396,6 +396,25 @@ function runTestsForParser(parserId: any) {
     assert.strictEqual(recast.print(c).code, "c(param) /*body*/ {}");
   });
 
+  pit("keeps // comments out of the modifiers of a method", function () {
+    const method = ["async a( // b", "    c,", "    d", "  ) {}"].join(eol);
+    const expected = ["async a(", "    // b", "    c", "  ) {}"].join(eol);
+
+    [
+      ["class A {" + eol + "  ", eol + "}"],
+      ["x = {" + eol + "  ", eol + "};"],
+    ].forEach(function ([before, after]) {
+      const ast = recast.parse(before + method + after, { parser });
+      recast.visit(ast, {
+        visitFunction(path) {
+          path.value.params.pop();
+          return false;
+        },
+      });
+      assert.strictEqual(recast.print(ast).code, before + expected + after);
+    });
+  });
+
   pit("should attach comments as configurable", function () {
     // Given
     const simpleCommentedCode = ["// A comment", "var obj = {", "};"];

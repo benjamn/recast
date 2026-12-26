@@ -290,6 +290,26 @@ function isBeforeParenthesizedNode(comments: ParsedComment[], lines: Lines) {
   });
 }
 
+// Checks whether async, private or other modifiers can come before the name of
+// this node. Most of them can't be followed by a line break, just like type.
+function canHaveModifiers(node: any) {
+  switch (node.type) {
+    case "Property":
+      return node.method && !node.computed;
+    case "ObjectMethod":
+    case "MethodDefinition":
+    case "ClassMethod":
+    case "ClassPrivateMethod":
+    case "ClassProperty":
+    case "ClassPrivateProperty":
+    case "ClassAccessorProperty":
+    case "TSDeclareMethod":
+      return !node.computed;
+    default:
+      return false;
+  }
+}
+
 function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   const tieCount = tiesToBreak.length;
   if (tieCount === 0) {
@@ -355,7 +375,8 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   if (
     n.TSTypeAliasDeclaration.check(declaration) ||
     n.TSInterfaceDeclaration.check(declaration) ||
-    n.TSModuleDeclaration.check(declaration)
+    n.TSModuleDeclaration.check(declaration) ||
+    (declaration?.key === pn && canHaveModifiers(declaration))
   ) {
     const indexOfFirstLineComment = tiesToBreak.findIndex(
       ({ type }) => type === "Line" || type === "CommentLine",
