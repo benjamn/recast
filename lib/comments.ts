@@ -485,17 +485,34 @@ export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
 ): Lines {
-  const value = path.getValue();
   const innerLines = print(path);
+  const { leadingParts, trailingParts } = printCommentParts(path, print);
+  if (leadingParts.length === 0 && trailingParts.length === 0) {
+    return innerLines;
+  }
+
+  return concat([...leadingParts, innerLines, ...trailingParts]);
+}
+
+// Prints only what printComments adds after a node.
+export function printTrailingComments(
+  path: FastPathInstance,
+  print: PrintFunction,
+): Lines {
+  return concat(printCommentParts(path, print).trailingParts);
+}
+
+function printCommentParts(path: FastPathInstance, print: PrintFunction) {
+  const value = path.getValue();
+  const leadingParts: Lines[] = [];
+  const trailingParts: (string | Lines)[] = [];
   const comments =
     n.Node.check(value) && types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
-    return innerLines;
+    return { leadingParts, trailingParts };
   }
 
-  const leadingParts: Lines[] = [];
-  const trailingParts: (string | Lines)[] = [innerLines];
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
 
@@ -520,5 +537,5 @@ export function printComments(
     trailingParts.push("\n");
   }
 
-  return concat([...leadingParts, ...trailingParts]);
+  return { leadingParts, trailingParts };
 }

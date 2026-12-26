@@ -374,6 +374,13 @@ describe("printer", function () {
     assert.strictEqual(generic, withoutTrailingSemicolons);
   });
 
+  it("keeps the semicolon of an EmptyStatement that is a body", function () {
+    const printer = new Printer({ tabWidth: 2 });
+    ["a:\n;", "with (a) ;", "while (a)\n  ;"].forEach(function (code) {
+      assert.strictEqual(printer.printGenerically(parse(code)).code, code);
+    });
+  });
+
   const importantSemicolons = [
     "var a = {};", // <--- this trailing semi-colon is very important
     "(function() {})();",
