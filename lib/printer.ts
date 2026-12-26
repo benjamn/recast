@@ -124,7 +124,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       }
     }
 
-    const reprinter = getReprinter(path);
+    // A JS string moved into a JSX attribute needs JSX quoting.
+    const parent = path.getParentNode();
+    const value = path.getValue();
+    const movedString =
+      namedTypes.JSXAttribute.check(parent) &&
+      parent.value === value &&
+      typeof value.value === "string" &&
+      (parent as any).original?.value !== value.original;
+    const reprinter = movedString ? undefined : getReprinter(path);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -1041,10 +1049,19 @@ function genericPrintNoParens(
       return fromString(getPossibleRaw(n) || n.value + "m", options);
 
     case "StringLiteral":
+      if (namedTypes.JSXAttribute.check(path.getParentNode())) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(nodeStr(n.value, options));
 
     case "BooleanLiteral": // Babel 6 Literal split
     case "Literal":
+      if (
+        typeof n.value === "string" &&
+        namedTypes.JSXAttribute.check(path.getParentNode())
+      ) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(
         getPossibleRaw(n) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
@@ -1445,7 +1462,10 @@ function genericPrintNoParens(
             namedTypes.Literal.check(child) &&
             typeof child.value === "string"
           ) {
-            if (/\S/.test(child.value)) {
+            const text =
+              (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
+              child.value;
+            if (/\S/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
               // is safe to strip entirely (indentation is reapplied via
@@ -1458,14 +1478,14 @@ function genericPrintNoParens(
               // Likewise, the indentation after a trailing newline is source
               // indentation of the closing tag, which indentTail would
               // otherwise stack on top of the existing indentation.
-              return child.value
+              return text
                 .replace(/^\s+/, (whitespace: string) =>
                   /\n/.test(whitespace) ? "" : " ",
                 )
                 .replace(/\n[ \t]+$/, "\n");
-            } else if (/\n\s*\n/.test(child.value)) {
+            } else if (/\n\s*\n/.test(text)) {
               return "\n\n";
-            } else if (/\n/.test(child.value)) {
+            } else if (/\n/.test(text)) {
               return "\n";
             }
           }
@@ -1521,7 +1541,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(n.value, options);
+      return fromString(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);
@@ -3574,6 +3594,72 @@ function nodeStr(str: string, options: NormalizedOptions) {
     default:
       return jsSafeStringify(str);
   }
+}
+
+// Parsers decode HTML entities in the value of JSX text and attribute strings,
+// so the raw source has to be used to print them again. Returns undefined if
+// the value was changed after parsing, or if the node was not parsed.
+function getUnchangedRaw(node: any): string | undefined {
+  const { extra, original } = node;
+  if (typeof extra?.raw === "string" && extra.rawValue === node.value) {
+    return extra.raw;
+  }
+  if (
+    typeof node.raw === "string" &&
+    original?.raw === node.raw &&
+    original.value === node.value
+  ) {
+    return node.raw;
+  }
+  return undefined;
+}
+
+// JSX attribute strings have no backslash escapes, and may contain newlines.
+function jsxAttributeStr(path: any, options: any) {
+  const node = path.getValue();
+  // A string moved here from JS code has raw source with JS escapes.
+  const wasJsxString =
+    node.original && path.getParentNode().original?.value === node.original;
+  const raw = wasJsxString ? getUnchangedRaw(node) : undefined;
+  let str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
+  // The parser sees expanded indentation. Recover literal whitespace from the source.
+  const loc = node.original?.loc;
+  if (raw && loc?.lines && raw.includes("\n")) {
+    // Esprima reports multiline JSX strings as ending on the first line.
+    const parts = raw.split("\n");
+    const end = {
+      line: loc.start.line + parts.length - 1,
+      column: parts[parts.length - 1].length,
+    };
+    if (end.line <= loc.lines.length) {
+      const source = loc.lines.sliceString(loc.start, end, {
+        lineTerminator: "\n",
+      });
+      if (
+        /[^\S \n]/.test(source) &&
+        source.startsWith(raw[0]) &&
+        source.endsWith(raw[0])
+      ) {
+        str = source.slice(1, -1);
+      }
+    }
+  }
+  // Lines can change line endings and indentation. Keep ordinary line
+  // breaks in raw source, but preserve every character in new values.
+  const whitespace = raw ? /\n(?=[^\S ])|[^\S \n]/g : /[^\S ]/g;
+  str = str.replace(whitespace, (ch) => "&#" + ch.charCodeAt(0) + ";");
+  const doubles = str.split('"').length;
+  const singles = str.split("'").length;
+  let quote =
+    options.quote === "single" ||
+    (options.quote === "auto" && doubles > singles)
+      ? "'"
+      : '"';
+  // Prefer the other quote over an entity if that avoids escaping.
+  if (quote === '"' && doubles > 1 && singles === 1) quote = "'";
+  else if (quote === "'" && singles > 1 && doubles === 1) quote = '"';
+  const escaped = str.split(quote).join(quote === '"' ? "&quot;" : "&apos;");
+  return fromString(quote + escaped + quote, options).lockIndentTail();
 }
 
 function maybeAddSemicolon(lines: Lines) {
