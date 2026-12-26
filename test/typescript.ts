@@ -467,6 +467,55 @@ describe("TypeScript", function () {
     );
   });
 
+  it("TSModuleDeclaration: dotted names", function () {
+    const b = types.builders;
+
+    function check(code: string, edit: (node: any) => void, expected: string) {
+      const ast = recast.parse(code, { parser });
+      edit(ast.program.body[0]);
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    }
+
+    check(
+      "module A.B {}",
+      (node) => {
+        node.kind = "namespace";
+      },
+      "namespace A.B {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      (node) => {
+        node.declare = true;
+      },
+      "declare namespace A.B.C {}",
+    );
+    check(
+      "namespace A.C {}",
+      (node) => {
+        node.body = b.tsModuleDeclaration(b.identifier("B"), node.body);
+      },
+      "namespace A.B.C {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      ({ body: { body } }) => {
+        body.body = b.tsModuleDeclaration(b.identifier("D"), body.body);
+      },
+      "namespace A.B.C.D {}",
+    );
+    check("namespace A.B.C {}", () => {}, "namespace A.B.C {}");
+  });
+
+  it("TSModuleDeclaration: printed on its own", function () {
+    const b = types.builders;
+    const inner = b.tsModuleDeclaration(b.identifier("B"), b.tsModuleBlock([]));
+    const outer = b.tsModuleDeclaration(b.identifier("A"), inner);
+    assert.strictEqual(recast.print(inner).code, "namespace B {}");
+    assert.strictEqual(recast.print(outer).code, "namespace A.B {}");
+  });
+
   it("TypeLiteral: unwanted comma", function () {
     const code = [
       "type A = {",

@@ -1203,4 +1203,76 @@ function runTestsForParser(parserId: any) {
       "try {\n  a();\n} // one\ncatch (e) {} finally {}",
     );
   });
+
+  // See issue #509.
+  pit("keeps comments before a parenthesized branch", function () {
+    [
+      ["x = a ? /* b */ (b) : c;", "x = y ? /* b */ (b) : c;"],
+      ["x = a /* a */ ? /* b */ (b) : c;", "x = y ? /* b */ (b) : c;"],
+      ["x = a ? /* 1 */ (/* 2 */ b) : c;", "x = y ? /* 1 */ (/* 2 */ b) : c;"],
+      ["x = a ?\n// b\n(b) : c;", "x = y ?\n// b\n(b) : c;"],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      ast.program.body[0].expression.right.test = b.identifier("y");
+      assert.strictEqual(
+        recast.print(ast).code,
+        expected.split("\n").join(eol),
+      );
+    });
+  });
+
+  pit("keeps comments on their side of an operator", function () {
+    [
+      ["x = /* a */ (a);", "x = /* a */ a;"],
+      ["x = a /* a */ + (b);", "x = a /* a */ + b;"],
+      ["x = a + /* b */ (b);", "x = a + /* b */ b;"],
+      ["x = [a, /* b */ (b)];", "x = [a, /* b */ b];"],
+      ["x = a => /* b */ (b);", "x = a => /* b */ b;"],
+      ["x = a ? b : /* c */ (c);", "x = a ? b : /* c */ c;"],
+      ["x = { a: /* b */ (b) };", "x = {\n  a: /* b */ b\n};"],
+      ["new F(/* a */ (a));", "new F(/* a */ a);"],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        expected.split("\n").join(eol),
+      );
+    });
+  });
+
+  // These parentheses belong to the enclosing node and don't wrap the next one.
+  const casesBeforeOtherParens = [
+    ["function f /* f */ (a) {}", "function f /* f */(a) {}"],
+    ["function f /* 1 */ /* 2 */ (a) {}", "function f /* 1 */ /* 2 */(a) {}"],
+    ["new F /* F */ (a);", "new F /* F */(a);"],
+    ["f /* 1 */ (/* 2 */ (a));", "f /* 1 */(/* 2 */ a);"],
+    ["class A { [k] /* k */ (a) {} }", "class A {\n  [k /* k */](a) {}\n}"],
+    ["x = { [k] /* k */ (a) {} };", "x = {\n  [k /* k */](a) {}\n};"],
+    ["do {} while /* b */ (a);", "do {} /* b */\nwhile (a);"],
+  ];
+  if (["babel", "flow", "typescript"].includes(parserName)) {
+    casesBeforeOtherParens.push(["f?. /* f */ (a);", "f /* f */?.(a);"]);
+  }
+  if (parserName === "typescript") {
+    casesBeforeOtherParens.push(
+      [
+        "class A { m? /* m */ (a): void }",
+        "class A {\n  m /* m */?(a): void;\n}",
+      ],
+      [
+        "interface I { m? /* m */ (a): void }",
+        "interface I {\n  m /* m */?(a): void;\n}",
+      ],
+    );
+  }
+
+  casesBeforeOtherParens.forEach(function ([code, expected]) {
+    pit("keeps the comment outside the parentheses in " + code, function () {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        expected.split("\n").join(eol),
+      );
+    });
+  });
 }

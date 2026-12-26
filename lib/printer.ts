@@ -2,7 +2,7 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
-import { concat, fromString, Lines } from "./lines";
+import { concat, fromString, fromVerbatimString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
   InputSourceMap,
@@ -1650,7 +1650,7 @@ function genericPrintNoParens(
       }
 
     case "TemplateElement":
-      return fromString(n.value.raw, options).lockIndentTail();
+      return fromVerbatimString(n.value.raw);
 
     case "TemplateLiteral": {
       const expressions = path.map(print, "expressions");
@@ -2689,11 +2689,9 @@ function genericPrintNoParens(
       return concat(["require(", path.call(print, "expression"), ")"]);
 
     case "TSModuleDeclaration": {
-      const parent = path.getParentNode();
-
-      if (parent.type === "TSModuleDeclaration") {
-        parts.push(".");
-      } else {
+      // The names in `namespace A.B {}` are nested declarations, and only the
+      // outermost one has keywords.
+      if (path.getParentNode()?.type !== "TSModuleDeclaration") {
         if (n.declare) {
           parts.push("declare ");
         }
@@ -2730,7 +2728,9 @@ function genericPrintNoParens(
       parts.push(path.call(print, "id"));
 
       if (n.body) {
-        parts.push(" ");
+        // The original source of a nested declaration doesn't include the dot
+        // before it, so its parent has to print it.
+        parts.push(n.body.type === "TSModuleDeclaration" ? "." : " ");
         parts.push(path.call(print, "body"));
       }
 
