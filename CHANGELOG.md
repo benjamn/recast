@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.1](https://github.com/benjamn/recast/compare/v0.25.0...v0.25.1) (2026-12-26)
+
+
+### Performance Improvements
+
+* cut the installed package size by 30% ([#1556](https://github.com/benjamn/recast/issues/1556)) ([be7ead8](https://github.com/benjamn/recast/commit/be7ead8f49cd7e0ca1531479425426e9ec62b9b2))
+
 ## [0.25.0](https://github.com/benjamn/recast/compare/v0.24.7...v0.25.0) (2026-12-26)
 
 
