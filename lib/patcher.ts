@@ -22,7 +22,11 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  functionTypeNeedsParens,
+  isArrowFunctionType,
+} from "./fast-path";
 import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
@@ -218,6 +222,19 @@ function isCommentOutside(node: unknown, { start, end }: Loc) {
   );
 }
 
+// Whether the source of a Flow function type looks like `() => T` instead of
+// the `(): T` of a method or declared function.
+function hasArrow({ loc, returnType }: any) {
+  const end = returnType?.loc?.start.token;
+  for (let i = end - 1; i >= loc.start.token; --i) {
+    const token = loc.tokens[i];
+    if (isCommentToken(token)) continue;
+    if (token.value === "=>") return true;
+    if (token.value === ":") return false;
+  }
+  return false;
+}
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -231,7 +248,17 @@ export function getReprinter(path: FastPathInstance) {
   const lines = origLoc && origLoc.lines;
   const reprints: Reprint[] = [];
 
-  if (!lines || !findReprints(path, reprints)) return;
+  if (!lines) return;
+
+  // The source of a function type only fits where it needs an arrow too.
+  if (
+    types.namedTypes.FunctionTypeAnnotation.check(node) &&
+    !(isArrowFunctionType(path) && hasArrow(orig))
+  ) {
+    return;
+  }
+
+  if (!findReprints(path, reprints)) return;
 
   // The comments before and after this node are outside origLoc, so they
   // can't be patched here. They are printed together with the node instead,
@@ -577,7 +604,12 @@ function findChildReprints(
   // If this node needs parentheses and will not be wrapped with
   // parentheses when reprinted, then return false to skip reprinting and
   // let it be printed generically.
-  if (newPath.needsParens() && !oldPath.hasParens()) {
+  if (
+    newPath.needsParens() &&
+    !oldPath.hasParens() &&
+    (newNode.type !== "FunctionTypeAnnotation" ||
+      functionTypeNeedsParens(newPath, oldPath))
+  ) {
     return false;
   }
 

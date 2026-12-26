@@ -722,7 +722,7 @@ FPp.needsParens = function (assumeExpressionContext) {
     case "NullableTypeAnnotation":
     case "IntersectionTypeAnnotation":
     case "UnionTypeAnnotation":
-      return flowTypeNeedsParens(node, parent);
+      return flowTypeNeedsParens(this, parent);
 
     case "FunctionTypeAnnotation":
       return functionTypeNeedsParens(this);
@@ -925,13 +925,13 @@ function containsCallExpression(node: unknown): boolean {
   return false;
 }
 
-function flowTypeNeedsParens(node: any, parent: any) {
+function flowTypeNeedsParens(path: FastPathInstance, parent: any) {
   const isIndexed =
     (parent.type === "IndexedAccessType" ||
       parent.type === "OptionalIndexedAccessType") &&
-    parent.objectType === node;
+    path.getName() === "objectType";
 
-  switch (node.type) {
+  switch (path.getValue().type) {
     case "OptionalIndexedAccessType":
       // `(O?.['x'])['y']` is distinct from `O?.['x']['y']`.
       return isIndexed && parent.type === "IndexedAccessType";
@@ -955,40 +955,83 @@ function flowTypeNeedsParens(node: any, parent: any) {
   }
 }
 
+/** Returns the path of the closest node above the end of `path`, if any. */
+function getParentPath(path: FastPathInstance) {
+  const parentPath = path.copy();
+  const { stack } = parentPath;
+  do {
+    if (stack.length <= 2) return null;
+    stack.length -= 2;
+  } while (!n.Node.check(parentPath.getValue()));
+  return parentPath;
+}
+
 // The return type of a function type extends as far as possible, so it needs
 // parentheses if something follows that would become part of it. That can come
-// from further up, as in `?(() => void) | A`.
-function functionTypeNeedsParens(path: FastPathInstance) {
-  let child = path.getNode();
-  for (let level = 0; ; level++) {
-    const parent = path.getParentNode(level);
-    if (!parent || flowTypeNeedsParens(child, parent)) return false;
+// from further up, as in `?(() => void) | A`. If `oldPath` is given, types
+// around it that have parentheses in the source keep them.
+export function functionTypeNeedsParens(
+  path: FastPathInstance,
+  oldPath: FastPathInstance | null = null,
+) {
+  for (;;) {
+    const parentPath = getParentPath(path);
+    if (
+      !parentPath ||
+      oldPath?.hasParens() ||
+      flowTypeNeedsParens(path, parentPath.getValue())
+    ) {
+      return false;
+    }
 
+    const name = path.getName();
+    const parent = parentPath.getValue();
     switch (parent.type) {
       case "ArrayTypeAnnotation":
         return true;
       case "IndexedAccessType":
       case "OptionalIndexedAccessType":
-        return parent.objectType === child;
+        return name === "objectType";
       case "IntersectionTypeAnnotation":
       case "UnionTypeAnnotation":
-        if (parent.types[parent.types.length - 1] !== child) return true;
+        if (name !== parent.types.length - 1) return true;
         break;
       case "NullableTypeAnnotation":
         break;
-      case "TypeAnnotation": {
+      case "TypeAnnotation":
         // In `(a): (() => void) => b`, the arrow of the function follows.
-        const owner = path.getParentNode(level + 1);
         return (
-          owner?.type === "ArrowFunctionExpression" &&
-          owner.returnType === parent
+          parentPath.getName() === "returnType" &&
+          parentPath.getParentNode()?.type === "ArrowFunctionExpression"
         );
-      }
       default:
         return false;
     }
-    child = parent;
+    path = parentPath;
+    oldPath = oldPath && getParentPath(oldPath);
   }
+}
+
+/**
+ * Whether a member of a Flow object type or declared class is printed like
+ * `f(): T` and not like `f: () => T`.
+ */
+export function isObjectTypeMethod(node: any) {
+  return (
+    (node?.type === "ObjectTypeProperty" ||
+      node?.type === "ObjectTypeInternalSlot") &&
+    (node.method || node.kind === "get" || node.kind === "set")
+  );
+}
+
+/** Whether a Flow function type is printed like `() => T` and not like `(): T`. */
+export function isArrowFunctionType(path: FastPathInstance) {
+  const parent = path.getParentNode();
+  return !(
+    n.ObjectTypeCallProperty.check(parent) ||
+    isObjectTypeMethod(parent) ||
+    n.DeclareFunction.check(path.getParentNode(2))
+  );
 }
 
 FPp.canBeFirstInStatement = function () {

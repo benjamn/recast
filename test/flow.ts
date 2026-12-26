@@ -447,6 +447,15 @@ describe("type syntax", function () {
   });
 
   describe("parentheses", () => {
+    function checkUnchanged(type: string) {
+      const ast = parse(`type T =   ${type};${eol}a;`, flowParserParseOptions);
+      ast.program.body[1].expression = types.builders.identifier("b");
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        `type T =   ${type};${eol}b;`,
+      );
+    }
+
     [
       // `&` binds tighter than `|`.
       "number & (empty | mixed)",
@@ -513,14 +522,39 @@ describe("type syntax", function () {
       });
 
       it(`doesn't change ${type} when something else does`, () => {
-        const ast = parse(
-          `type T =   ${type};${eol}a;`,
-          flowParserParseOptions,
+        checkUnchanged(type);
+      });
+    });
+
+    [
+      "(?() => void) | A",
+      "(?() => void) & A",
+      "(A | () => void) | B",
+      "(A & ?() => void) | B",
+    ].forEach((type) => {
+      it(`keeps the parentheses of ${type}`, () => {
+        checkUnchanged(type);
+      });
+    });
+
+    it("counts every position of a function type that's used twice", () => {
+      const b = types.builders;
+      const fn = b.functionTypeAnnotation(
+        [],
+        b.voidTypeAnnotation(),
+        null,
+        null,
+      );
+      [fn, b.nullableTypeAnnotation(fn)].forEach((type) => {
+        const alias = b.typeAlias(
+          b.identifier("T"),
+          null,
+          b.unionTypeAnnotation([type, type]),
         );
-        ast.program.body[1].expression = types.builders.identifier("b");
+        const q = type === fn ? "" : "?";
         assert.strictEqual(
-          new Printer().print(ast).code,
-          `type T =   ${type};${eol}b;`,
+          new Printer().print(alias).code,
+          `type T = ${q}(() => void) | ${q}() => void;`,
         );
       });
     });
@@ -535,6 +569,48 @@ describe("type syntax", function () {
       check("var f = (a): (() => void) => a;", flowParserParseOptions);
       check("var f = (a): ?(() => void) => a;", flowParserParseOptions);
       check("var f = (a): A | (() => void) => a;", flowParserParseOptions);
+    });
+  });
+
+  describe("a function type that moves", () => {
+    const print = (source: string, edit: (body: any[]) => void) => {
+      const ast = parse(source, flowParserParseOptions);
+      edit(ast.program.body);
+      return new Printer().print(ast).code;
+    };
+
+    it("changes between a property and a method", () => {
+      const toggle = ([alias]: any[]) => {
+        const [property] = alias.right.properties;
+        property.method = !property.method;
+      };
+      const property = "type T = { f: (a: A) => void };";
+      const method = "type T = { f(a: A): void };";
+      assert.strictEqual(print(property, toggle), method);
+      assert.strictEqual(print(method, toggle), property);
+    });
+
+    it("changes between a type alias and a declared function", () => {
+      assert.strictEqual(
+        print(
+          ["type T = (a: A) => (B);", "declare function f(c: C): D;"].join(eol),
+          ([alias, { id }]) => {
+            const type = alias.right;
+            alias.right = id.typeAnnotation.typeAnnotation;
+            id.typeAnnotation.typeAnnotation = type;
+          },
+        ),
+        ["type T = (c: C) => D;", "declare function f(a: A): B;"].join(eol),
+      );
+    });
+
+    it("keeps its source if it still has an arrow", () => {
+      assert.strictEqual(
+        print("type T = (a:A)=>B; type U = C;", ([t, u]) => {
+          u.right = t.right;
+        }),
+        "type T = (a:A)=>B; type U = (a:A)=>B;",
+      );
     });
   });
 

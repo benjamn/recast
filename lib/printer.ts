@@ -1,7 +1,11 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { isInLoopHead, printComments } from "./comments";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  isArrowFunctionType,
+  isObjectTypeMethod,
+} from "./fast-path";
 import { concat, fromString, fromVerbatimString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
@@ -1963,11 +1967,7 @@ function genericPrintNoParens(
       // declare function(a: B): void; OR
       // const A: (a: B) => void;
       const parent = path.getParentNode(0);
-      const isArrowFunctionTypeAnnotation = !(
-        namedTypes.ObjectTypeCallProperty.check(parent) ||
-        isObjectTypeMethod(parent) ||
-        namedTypes.DeclareFunction.check(path.getParentNode(2))
-      );
+      const isArrowFunctionTypeAnnotation = isArrowFunctionType(path);
 
       const params = printFunctionParams(path, options, print);
       const needsParens =
@@ -3562,16 +3562,6 @@ function printFlowDeclaration(
   }
 
   return concat(parts);
-}
-
-// Whether a member of a Flow object type or declared class is printed like
-// `f(): T` and not like `f: () => T`.
-function isObjectTypeMethod(node: any) {
-  return (
-    (node?.type === "ObjectTypeProperty" ||
-      node?.type === "ObjectTypeInternalSlot") &&
-    (node.method || node.kind === "get" || node.kind === "set")
-  );
 }
 
 function printVariance(path: FastPathInstance, print: PrintFunction) {
