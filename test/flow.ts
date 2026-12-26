@@ -137,6 +137,8 @@ describe("type syntax", function () {
     // Import type annotations
     check("import type foo from 'foo';");
     check("import typeof foo from 'foo';");
+    check("import type {} from 'foo';");
+    check("import typeof {} from 'foo';");
     check("import { type foo } from 'foo';", flowParserParseOptions);
 
     // Export type annotations

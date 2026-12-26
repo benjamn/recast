@@ -325,6 +325,35 @@ FPp.getNextToken = function (node) {
   return null;
 };
 
+// TypeScript doesn't parse a conditional type directly after the `extends` of
+// another one or of `infer A extends B`, nor in a function type there.
+function isAfterExtends(path: FastPathInstance) {
+  let type = path.getNode();
+  for (let i = 0; ; ++i) {
+    const parent = path.getParentNode(i);
+    switch (parent?.type) {
+      case "TSConditionalType":
+        return parent.extendsType === type;
+      case "TSInferType":
+        return true;
+      case "TSFunctionType":
+      case "TSConstructorType":
+      case "TSTypeAnnotation":
+      case "TSTypePredicate":
+      case "TSTypeParameterDeclaration":
+      case "TSTypeParameter":
+      case "Identifier":
+      case "ObjectPattern":
+      case "ArrayPattern":
+      case "RestElement":
+        type = parent;
+        break;
+      default:
+        return false;
+    }
+  }
+}
+
 // Inspired by require("ast-types").NodePath.prototype.needsParens, but
 // more efficient because we're iterating backwards through a stack.
 FPp.needsParens = function (assumeExpressionContext) {
@@ -365,6 +394,17 @@ FPp.needsParens = function (assumeExpressionContext) {
     return false;
   }
 
+  // Parentheses around the child of a JSX element or fragment are text, and
+  // around the value of a JSX attribute they are a SyntaxError.
+  if (
+    parent &&
+    (parent.type === "JSXElement" ||
+      parent.type === "JSXFragment" ||
+      parent.type === "JSXAttribute")
+  ) {
+    return false;
+  }
+
   if (node.extra && node.extra.parenthesized) {
     return true;
   }
@@ -399,6 +439,40 @@ FPp.needsParens = function (assumeExpressionContext) {
     name === "callee" &&
     parent.callee === node;
 
+  const isTemplateTag =
+    parent.type === "TaggedTemplateExpression" &&
+    name === "tag" &&
+    parent.tag === node;
+
+  // Parentheses end an optional chain. Without them `(a?.b).c` would print as
+  // `a?.b.c`, which does not evaluate `.c` when `a` is nullish, and
+  // `new (a?.b)()` would print as a SyntaxError. ESTree marks the end of a
+  // chain with a ChainExpression, Babel by using a MemberExpression or
+  // CallExpression, not an optional one, for the parent.
+  if (
+    (node.type === "ChainExpression" &&
+      (isNewCallee ||
+        isTemplateTag ||
+        (n.MemberExpression.check(parent) &&
+          name === "object" &&
+          parent.object === node) ||
+        (n.CallExpression.check(parent) &&
+          name === "callee" &&
+          parent.callee === node))) ||
+    ((node.type === "OptionalMemberExpression" ||
+      node.type === "OptionalCallExpression") &&
+      (isNewCallee ||
+        isTemplateTag ||
+        (parent.type === "MemberExpression" &&
+          name === "object" &&
+          parent.object === node) ||
+        (parent.type === "CallExpression" &&
+          name === "callee" &&
+          parent.callee === node)))
+  ) {
+    return true;
+  }
+
   // The tag of a tagged template literal occupies a MemberExpression /
   // CallExpression (LeftHandSideExpression) position, so a lower-precedence
   // tag expression must be wrapped in parentheses, just like the callee of a
@@ -408,9 +482,7 @@ FPp.needsParens = function (assumeExpressionContext) {
   // which would otherwise parse as `(new A) || B(x)`.
   if (
     isNewCallee ||
-    (parent.type === "TaggedTemplateExpression" &&
-      name === "tag" &&
-      parent.tag === node) ||
+    isTemplateTag ||
     ((parent.type === "ClassDeclaration" ||
       parent.type === "ClassExpression") &&
       name === "superClass" &&
@@ -652,6 +724,51 @@ FPp.needsParens = function (assumeExpressionContext) {
     case "UnionTypeAnnotation":
       return parent.type === "NullableTypeAnnotation";
 
+    // The TypeScript types that can need parentheses, ordered from the loosest
+    // to the tightest: wherever a type needs them, so do the types above it.
+    case "TSConditionalType":
+      if (isAfterExtends(this)) {
+        return true;
+      }
+    // Fall through to TSFunctionType...
+    case "TSFunctionType":
+    case "TSConstructorType":
+      if (
+        parent.type === "TSUnionType" ||
+        (parent.type === "TSConditionalType" && name === "checkType")
+      ) {
+        return true;
+      }
+    // Fall through to TSUnionType...
+    case "TSUnionType":
+      if (parent.type === "TSIntersectionType") {
+        return true;
+      }
+    // Fall through to TSIntersectionType...
+    case "TSIntersectionType":
+      if (parent.type === "TSTypeOperator") {
+        return true;
+      }
+    // Fall through to TSInferType...
+    case "TSInferType":
+      // The constraint of `infer A extends B` would take in what follows it.
+      if (
+        node.type === "TSInferType" &&
+        node.typeParameter.constraint &&
+        (parent.type === "TSUnionType" ||
+          parent.type === "TSIntersectionType" ||
+          parent.type === "TSTypeOperator")
+      ) {
+        return true;
+      }
+    // Fall through to TSTypeOperator...
+    case "TSTypeOperator":
+      return (
+        parent.type === "TSArrayType" ||
+        parent.type === "TSOptionalType" ||
+        (parent.type === "TSIndexedAccessType" && name === "objectType")
+      );
+
     case "Literal":
       return (
         parent.type === "MemberExpression" &&
@@ -891,6 +1008,11 @@ FPp.firstInStatement = function () {
 
     if (n.MemberExpression.check(parent) && childName === "object") {
       invariant(parent.object === child);
+      continue;
+    }
+
+    if (n.ChainExpression.check(parent) && childName === "expression") {
+      invariant(parent.expression === child);
       continue;
     }
 

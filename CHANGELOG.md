@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.25.0](https://github.com/benjamn/recast/compare/v0.24.7...v0.25.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **printer:** `print` and `prettyPrint` now use the most common line ending of the original source instead of `os.EOL`. Pass `lineTerminator: os.EOL` to keep the old behavior.
+* ship ES2022 instead of ES5 ([#1528](https://github.com/benjamn/recast/issues/1528))
+* `Options.inputSourceMap` no longer accepts a string in TypeScript. Pass the parsed source map object, e.g. `JSON.parse(map)`.
+
+### Features
+
+* ship ES2022 instead of ES5 ([#1528](https://github.com/benjamn/recast/issues/1528)) ([51f4914](https://github.com/benjamn/recast/commit/51f49145c9b71fa9f88aae5035aed9a0e3178ada))
+
+
+### Bug Fixes
+
+* accept a source map object for `inputSourceMap` ([#1532](https://github.com/benjamn/recast/issues/1532)) ([0e6d584](https://github.com/benjamn/recast/commit/0e6d58419587a03ee0364be63a8de22b5ee14a9c))
+* **comments:** attach comments before parentheses to the node inside them ([#1534](https://github.com/benjamn/recast/issues/1534)) ([71d4b6d](https://github.com/benjamn/recast/commit/71d4b6d742d74ed320355e709a6000c5b8a894c2))
+* **comments:** keep code after line comments in loop heads and type parameters ([#1550](https://github.com/benjamn/recast/issues/1550)) ([d01fec1](https://github.com/benjamn/recast/commit/d01fec117016a746989e34c0560ffea2d660f80d))
+* keep tabs at the start of lines in template literals ([#1526](https://github.com/benjamn/recast/issues/1526)) ([94fdc3b](https://github.com/benjamn/recast/commit/94fdc3bd9103634e4b245f606efbeb48ca19d0cc))
+* **printer:** drop parentheses around nodes moved into JSX ([#1544](https://github.com/benjamn/recast/issues/1544)) ([db74843](https://github.com/benjamn/recast/commit/db748437fd38cdc171d461a2bc27bf42ba6d629a))
+* **printer:** keep blank lines after directives ([#1548](https://github.com/benjamn/recast/issues/1548)) ([dba9b48](https://github.com/benjamn/recast/commit/dba9b4893e71befad62cded609f273fa4d84755b))
+* **printer:** keep blank lines between existing object properties ([#1547](https://github.com/benjamn/recast/issues/1547)) ([83f996c](https://github.com/benjamn/recast/commit/83f996cfeb902c2b12bf62c741eaf80da6c98216))
+* **printer:** keep entities in JSX text and attributes ([#1502](https://github.com/benjamn/recast/issues/1502)) ([94b3eb8](https://github.com/benjamn/recast/commit/94b3eb89e3736b4cd84fcc29086b84bfe53e1c6c))
+* **printer:** keep parentheses around commented arrow function parameters ([#1535](https://github.com/benjamn/recast/issues/1535)) ([b49226b](https://github.com/benjamn/recast/commit/b49226bd5ff228838bf5d058d9a29fd444054817))
+* **printer:** keep parentheses that end an optional chain ([#1521](https://github.com/benjamn/recast/issues/1521)) ([fd22cbc](https://github.com/benjamn/recast/commit/fd22cbc9de808cd6637b8ba7fd83391eb5452a1a))
+* **printer:** keep the braces of type imports without specifiers ([#1554](https://github.com/benjamn/recast/issues/1554)) ([dc4d7ff](https://github.com/benjamn/recast/commit/dc4d7ff7169b630daf22cba18cbd295832621c5a))
+* **printer:** keep the dots in dotted namespace names ([#1536](https://github.com/benjamn/recast/issues/1536)) ([34dd597](https://github.com/benjamn/recast/commit/34dd5974ec51223adb5cf762589ee869bbdd8f33))
+* **printer:** keep the indentation of edited block comments ([#1538](https://github.com/benjamn/recast/issues/1538)) ([5cf7c2d](https://github.com/benjamn/recast/commit/5cf7c2d66ed488403352870b8018fef77dcdb963))
+* **printer:** keep the line endings of the original source ([#1523](https://github.com/benjamn/recast/issues/1523)) ([611c020](https://github.com/benjamn/recast/commit/611c02032248aec8f3b93a7a4b4027bbd8737178))
+* **printer:** parenthesize thrown expressions with leading comments ([#1486](https://github.com/benjamn/recast/issues/1486)) ([df225ea](https://github.com/benjamn/recast/commit/df225ea902db93a1f3555fd9616e57c93744c244))
+* **printer:** parenthesize TypeScript types that need it ([#1537](https://github.com/benjamn/recast/issues/1537)) ([f28f24b](https://github.com/benjamn/recast/commit/f28f24bc60d6e238adb0d0209e3eac8e07f12847))
+* **printer:** use tabs for the first line of indented blocks ([#1539](https://github.com/benjamn/recast/issues/1539)) ([6b391a5](https://github.com/benjamn/recast/commit/6b391a55c56e7c9100bd6b6b74bbf27846754cc5))
+
 ## [0.24.7](https://github.com/benjamn/recast/compare/v0.24.6...v0.24.7) (2026-12-25)
 
 

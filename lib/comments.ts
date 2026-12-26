@@ -171,22 +171,26 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
   return found;
 }
 
+// Finds the call or function whose parentheses may hold the given comment.
+function getParensOwner(comment: ParsedComment) {
+  const owner = comment.enclosingNode;
+
+  // These functions have no .loc of their own, see fixFaultyLocations.
+  if (owner?.declaration && isExportDeclaration(owner)) {
+    return owner.declaration;
+  }
+  return n.Function.check(owner?.value) ? owner.value : owner;
+}
+
+function getParensContents(owner: any) {
+  return owner?.arguments || owner?.params || owner?.parameters;
+}
+
 // Finds the call without arguments or the function without parameters that
 // has the given comment, which is alone in parentheses, between its own.
 function getEmptyParensOwner(comment: ParsedComment) {
-  let owner = comment.enclosingNode;
-  if (!owner) {
-    return null;
-  }
-
-  // These functions have no .loc of their own, see fixFaultyLocations.
-  if (owner.declaration && isExportDeclaration(owner)) {
-    owner = owner.declaration;
-  } else if (n.Function.check(owner.value)) {
-    owner = owner.value;
-  }
-
-  const contents = owner.arguments || owner.params || owner.parameters;
+  const owner = getParensOwner(comment);
+  const contents = getParensContents(owner);
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
@@ -258,6 +262,34 @@ export function attach(comments: any[], ast: Node, lines: Lines) {
   });
 }
 
+// Checks whether the opening parenthesis after these comments wraps the node
+// that follows, as in `a ? /* b */ (b) : c`. The first parameter or argument
+// comes after a parenthesis that belongs to the enclosing node, as in
+// `function f /* f */ (a) {}`, so the comments have to come after that one. The
+// comments in a call have a rule of their own in breakTies, and those in the
+// head of a do-while loop stay with its body.
+function isBeforeParenthesizedNode(comments: ParsedComment[], lines: Lines) {
+  const { enclosingNode, precedingNode, followingNode } = comments[0];
+  if (
+    enclosingNode?.type === "CallExpression" ||
+    enclosingNode?.type === "DoWhileStatement"
+  ) {
+    return false;
+  }
+
+  const contents = getParensContents(getParensOwner(comments[0]));
+  if (contents?.[0] !== followingNode) {
+    return true;
+  }
+
+  let gapStartPos = precedingNode!.loc!.end;
+  return comments.some(function (comment) {
+    const gap = lines.sliceString(gapStartPos, comment.loc.start);
+    gapStartPos = comment.loc.end;
+    return gap.includes("(");
+  });
+}
+
 function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   const tieCount = tiesToBreak.length;
   if (tieCount === 0) {
@@ -280,8 +312,16 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     invariant(comment.followingNode === fn);
 
     const gap = lines.sliceString(comment.loc.end, gapEndPos);
-    if (/\S/.test(gap)) {
-      // The gap string contained something other than whitespace.
+    if (
+      /[^\s(]/.test(gap) ||
+      (gap.includes("(") &&
+        !isBeforeParenthesizedNode(
+          tiesToBreak.slice(0, indexOfFirstLeadingComment),
+          lines,
+        ))
+    ) {
+      // The gap string contained something other than whitespace or the
+      // parentheses around fn.
       break;
     }
 
@@ -430,6 +470,17 @@ function printTrailingComment(
   return concat(parts);
 }
 
+// ast-types treats the variables of a loop as a statement, but unlike after
+// other statements, a //-style comment after them would hide the rest of the
+// head.
+function isInLoopHead(path: FastPathInstance) {
+  const name = path.getName();
+  return (
+    n.VariableDeclaration.check(path.getValue()) &&
+    (name === "init" || name === "left")
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -444,28 +495,30 @@ export function printComments(
   }
 
   const leadingParts: Lines[] = [];
-  const trailingParts = [innerLines];
+  const trailingParts: (string | Lines)[] = [innerLines];
+  const isStatement = n.Statement.check(value) && !isInLoopHead(path);
+  let endsWithLineComment = false;
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
     const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");
+    const isBlockComment =
+      comment.type === "Block" || comment.type === "CommentBlock";
 
-    if (
-      leading ||
-      (trailing &&
-        !(
-          n.Statement.check(value) ||
-          comment.type === "Block" ||
-          comment.type === "CommentBlock"
-        ))
-    ) {
+    if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));
+      endsWithLineComment = !isBlockComment;
     }
   }, "comments");
 
-  leadingParts.push.apply(leadingParts, trailingParts);
-  return concat(leadingParts);
+  // Type parameters are a statement to ast-types as well, but the parameters
+  // or the rest of the class come after them.
+  if (endsWithLineComment && n.TSTypeParameterDeclaration.check(value)) {
+    trailingParts.push("\n");
+  }
+
+  return concat([...leadingParts, ...trailingParts]);
 }

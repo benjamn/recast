@@ -449,6 +449,20 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps the braces of an import type without specifiers", function () {
+    const ast = recast.parse(
+      ['import type { A } from "a";', 'import { B } from "b";'].join(eol),
+      { parser },
+    );
+    ast.program.body.forEach((node: any) => {
+      node.specifiers = [];
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      ['import type {} from "a";', 'import "b";'].join(eol),
+    );
+  });
+
   it("TSModuleBlock: removed child", function () {
     const code = [
       "namespace Numbers {",
@@ -465,6 +479,55 @@ describe("TypeScript", function () {
       recast.print(ast).code,
       ["namespace Numbers {", "  export const five = 5;", "}"].join(eol),
     );
+  });
+
+  it("TSModuleDeclaration: dotted names", function () {
+    const b = types.builders;
+
+    function check(code: string, edit: (node: any) => void, expected: string) {
+      const ast = recast.parse(code, { parser });
+      edit(ast.program.body[0]);
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    }
+
+    check(
+      "module A.B {}",
+      (node) => {
+        node.kind = "namespace";
+      },
+      "namespace A.B {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      (node) => {
+        node.declare = true;
+      },
+      "declare namespace A.B.C {}",
+    );
+    check(
+      "namespace A.C {}",
+      (node) => {
+        node.body = b.tsModuleDeclaration(b.identifier("B"), node.body);
+      },
+      "namespace A.B.C {}",
+    );
+    check(
+      "namespace A.B.C {}",
+      ({ body: { body } }) => {
+        body.body = b.tsModuleDeclaration(b.identifier("D"), body.body);
+      },
+      "namespace A.B.C.D {}",
+    );
+    check("namespace A.B.C {}", () => {}, "namespace A.B.C {}");
+  });
+
+  it("TSModuleDeclaration: printed on its own", function () {
+    const b = types.builders;
+    const inner = b.tsModuleDeclaration(b.identifier("B"), b.tsModuleBlock([]));
+    const outer = b.tsModuleDeclaration(b.identifier("A"), inner);
+    assert.strictEqual(recast.print(inner).code, "namespace B {}");
+    assert.strictEqual(recast.print(outer).code, "namespace A.B {}");
   });
 
   it("TypeLiteral: unwanted comma", function () {
@@ -499,6 +562,84 @@ describe("TypeScript", function () {
         '  [K in keyof T as Exclude<K, "x">]?: T[K];',
         "};",
       ].join(eol),
+    );
+  });
+
+  it("parenthesizes types where TypeScript requires it", function () {
+    [
+      "(A | B)[]",
+      "(A & B)[]",
+      "(() => A)[]",
+      "(new () => A)[]",
+      "(keyof A)[]",
+      "(A extends B ? C : D)[]",
+      "A extends (infer B)[] ? B : C",
+      "(A | B)[C]",
+      "(keyof A)[B]",
+      "[(A | B)?, (() => A)?]",
+      "keyof (A | B)",
+      "keyof (A & B)",
+      "(A | B) & C",
+      "(() => A) & B",
+      "(() => A) | B",
+      "A | (() => B)",
+      "(A extends B ? C : D) | E",
+      "(() => A) extends B ? C : D",
+      "(A extends B ? C : D) extends E ? F : G",
+      "A extends (B extends C ? D : E) ? F : G",
+      "A extends () => (B extends C ? D : E) ? F : G",
+      "A extends new (b: (B extends C ? D : E)) => F ? G : H",
+      "A extends ({}: (B extends C ? D : E)) => F ? G : H",
+      "A extends new ([b]: (B extends C ? D : E)) => F ? G : H",
+      "A extends (...[b]: (B extends C ? D : E)) => F ? G : H",
+      "A extends infer B extends (C extends D ? E : F) ? G : H",
+      "A extends (infer B extends C) | D ? E : F",
+      "A extends (infer B extends C) & D ? E : F",
+      "A extends keyof (infer B extends C) | D ? E : F",
+      // These mean the same without parentheses.
+      "A & B | C[]",
+      "keyof A | B",
+      "A[B | C]",
+      "() => A | B",
+      "[a: A[], b?: () => A]",
+      "A extends () => B ? () => C : D extends E ? F : G",
+      "A extends infer B | C ? D : E",
+      "A extends [infer B extends C, D extends E ? F : G] ? H : I",
+    ].forEach((type) => {
+      const code = `type T = ${type};`;
+      const ast = recast.parse(code, { parser });
+      // Babel wraps parenthesized types in a node of their own. Types that a
+      // codemod builds or moves don't have one.
+      types.visit(ast, {
+        visitTSParenthesizedType(path) {
+          path.replace(path.node.typeAnnotation);
+          this.traverse(path);
+        },
+      });
+      assert.strictEqual(recast.print(ast).code, code);
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+  });
+
+  it("parenthesizes a type that is moved to where it needs it", function () {
+    const b = types.builders;
+    const ast = recast.parse(
+      ["let a: Array<() => void>;", "let b: () => void;"].join(eol),
+      { parser },
+    );
+    const [first, second] = ast.program.body.map(
+      (statement: any) => statement.declarations[0].id.typeAnnotation,
+    );
+    first.typeAnnotation = b.tsArrayType(
+      first.typeAnnotation.typeParameters.params[0],
+    );
+    second.typeAnnotation = b.tsUnionType([
+      second.typeAnnotation,
+      b.tsNullKeyword(),
+    ]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["let a: (() => void)[];", "let b: (() => void) | null;"].join(eol),
     );
   });
 
@@ -682,7 +823,7 @@ describe("TypeScript", function () {
       },
     ].forEach(({ input, output }) => {
       const code = recast.prettyPrint(recast.parse(input, { parser })).code;
-      assert.strictEqual(code, output.split("\n").join(eol));
+      assert.strictEqual(code, output);
       recast.parse(code, { parser });
     });
   });
@@ -698,8 +839,49 @@ describe("TypeScript", function () {
     ].forEach(function (code) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
-      assert.strictEqual(output, code.split("\n").join(eol));
+      assert.strictEqual(output, code);
     });
+  });
+
+  it("keeps code after line comments that follow type parameters", function () {
+    [
+      ["class A<T> // one\n  extends B {}", "class A<T> // one\n extends B {}"],
+      ["class A<T> // one\n{}", "class A<T> // one\n {}"],
+      ["function f<T>( // one\n  a: T) {}", "function f<T> // one\n(a: T) {}"],
+      ["x = <T>( // one\n  a: T) => a;", "x = <T> // one\n(a: T) => a;"],
+      [
+        "interface A { f<T>( // one\n  a: T): void }",
+        "interface A {\n  f<T> // one\n  (a: T): void;\n}",
+      ],
+      [
+        "class A { f<T>( // one\n  a: T) {} }",
+        "class A {\n  f<T> // one\n  (a: T) {}\n}",
+      ],
+      [
+        "type F = <T>( // one\n  a: T) => T;",
+        "type F = <T> // one\n(a: T) => T;",
+      ],
+      [
+        "class A<T> /* one */ extends B {}",
+        "class A<T> /* one */ extends B {}",
+      ],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, expected.split("\n").join(eol));
+      recast.parse(output, { parser });
+    });
+  });
+
+  it("keeps a line comment after the type parameters of a changed class", function () {
+    const ast = recast.parse("class A<T> // one\n  extends B {\n  a = 1;\n}", {
+      parser,
+    });
+    ast.program.body[0].superClass = null;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["class A<T> // one", " {", "  a = 1;", "}"].join(eol),
+    );
   });
 
   it("keeps a line comment before the type of a changed alias", function () {
@@ -707,7 +889,7 @@ describe("TypeScript", function () {
     ast.program.body[0].declare = true;
     assert.strictEqual(
       recast.print(ast).code,
-      ["declare type A = // one", '| "a"', '| "b";'].join(eol),
+      'declare type A = // one\n| "a"\n| "b";',
     );
   });
 });
@@ -736,6 +918,10 @@ function testReprinting(pattern: any, description: any) {
             file.indexOf("/tsx/") >= 0 ||
             file.endsWith("stitching/errors.ts") ||
             file.endsWith("decorators/type-arguments-invalid/input.js") ||
+            // Invalid syntax whose errors are listed in output.json, not options.json:
+            file.endsWith(
+              "arrow-function/invalid-call-expression-param-sloppy/input.js",
+            ) ||
             // Throws an error with a slightly different message than expected:
             file.endsWith("types/tuple-rest-invalid/input.js") || // @babel/parser can't handle naked arrow function expression statements:
             file.endsWith("/optional-parameter/input.js")

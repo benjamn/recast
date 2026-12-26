@@ -200,6 +200,42 @@ describe("printer", function () {
       // reparsing the output can't tell a tab from spaces.
       assert.ok(output.includes(["`a", "\tb`"].join(eol)), output);
     });
+
+    it("preserves tabs inside a pretty-printed template", function () {
+      const code = ["const a = `", "\tb", "\t\t${c}", "`;"].join(eol);
+      assert.strictEqual(recast.prettyPrint(parse(code)).code, code);
+    });
+
+    it("preserves tabs inside an edited template", function () {
+      const code = ["\tstyle.textContent = `", "\t\t.a {}", "\t`;"].join(eol);
+      const ast = parse(code);
+      const { value } = ast.program.body[0].expression.right.quasis[0];
+      value.raw = value.cooked = value.raw.replace(".a", ".b");
+      assert.strictEqual(recast.print(ast).code, code.replace(".a", ".b"));
+    });
+
+    it("preserves tabs inside a new template", function () {
+      const ast = parse(["if (a) {", "  b();", "}"].join(eol));
+      const text = "\n\tc\n\t\td\n";
+      ast.program.body[0].consequent.body.push(
+        b.expressionStatement(
+          b.templateLiteral(
+            [b.templateElement({ raw: text, cooked: text }, true)],
+            [],
+          ),
+        ),
+      );
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["if (a) {", "  b();", "", "  `", "\tc", "\t\td", "`;", "}"].join(eol),
+      );
+    });
+
+    it("preserves spaces inside a template with useTabs", function () {
+      const code = ["const a = `", "    b", "`;"].join(eol);
+      const options = { tabWidth: 4, useTabs: true };
+      assert.strictEqual(recast.prettyPrint(parse(code), options).code, code);
+    });
   });
 
   it("Printer", function testPrinter(done) {
@@ -393,6 +429,59 @@ describe("printer", function () {
     arrayExpr.original = arrayExprOrig;
 
     assert.strictEqual(printer.print(ast).code, arrayExprWithHoles);
+  });
+
+  it("keeps the spacing between existing properties when appending one", function () {
+    const source = [
+      "set({",
+      "  a: 1,",
+      "  // items",
+      "  items: [",
+      "  ],",
+      "  b: 2,",
+      "",
+      "  c: 3",
+      "});",
+    ].join(eol);
+    const ast = parse(source);
+    const obj = ast.program.body[0].expression.arguments[0];
+    obj.properties.push(b.property("init", b.identifier("d"), b.literal(4)));
+    assert.strictEqual(
+      recast.print(ast).code,
+      source.replace("c: 3", "c: 3," + eol + "  d: 4"),
+    );
+  });
+
+  it("keeps blank lines after a property with a trailing line comment", function () {
+    const ast = parse(
+      ["set({", "  a: 1, // note", "", "", "  b: 2", "});"].join(eol),
+    );
+    const obj = ast.program.body[0].expression.arguments[0];
+    obj.properties.push(b.property("init", b.identifier("c"), b.literal(3)));
+    assert.ok(
+      recast.print(ast).code.includes(["a: 1,", "", "", "  b: 2,"].join(eol)),
+    );
+  });
+
+  it("still adds blank lines around multiline properties when pretty-printing", function () {
+    const source = ["set({", "  a: 1,", "  b: {", "    x: 2", "  }", "});"];
+    const ast = parse(source.join(eol));
+    source.splice(2, 0, "");
+    assert.strictEqual(
+      recast.prettyPrint(ast, { tabWidth: 2 }).code,
+      source.join(eol),
+    );
+  });
+
+  it("does not reuse the space occupied by a removed property", function () {
+    const ast = parse(
+      ["set({", "  a: 1,", "  b: 2,", "  c: 3", "});"].join(eol),
+    );
+    ast.program.body[0].expression.arguments[0].properties.splice(1, 1);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["set({", "  a: 1,", "  c: 3", "});"].join(eol),
+    );
   });
 
   const objectExprWithTrailingComma = "({x: 1, y: 2,});";
@@ -1957,6 +2046,109 @@ describe("printer", function () {
     );
   });
 
+  describe("without options.lineTerminator", function () {
+    const printer = new Printer({ tabWidth: 2 });
+    const lines = ["function f(x) {", "  return `a", "b`;", "}", "", "f(1);"];
+    const newLines = ["function g() {", "  return;", "}"];
+    const newFunction = () =>
+      b.functionDeclaration(
+        b.identifier("g"),
+        [],
+        b.blockStatement([b.returnStatement(null)]),
+      );
+
+    [
+      { name: "LF", terminator: "\n" },
+      { name: "CRLF", terminator: "\r\n" },
+      { name: "CR", terminator: "\r" },
+    ].forEach(({ name, terminator }) => {
+      it(`keeps ${name} line terminators of the source`, function () {
+        const source = lines.join(terminator);
+        const ast = parse(source);
+        assert.strictEqual(printer.printGenerically(ast).code, source);
+        assert.strictEqual(printer.print(ast).code, source);
+        assert.strictEqual(new Printer().print(ast).code, source);
+
+        const expected = [...lines, "", ...newLines].join(terminator);
+        ast.program.body.push(newFunction());
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+
+        // The root node may be new, too.
+        const program = b.program(ast.program.body);
+        assert.strictEqual(printer.print(program).code, expected);
+        assert.strictEqual(printer.printGenerically(program).code, expected);
+      });
+    });
+
+    it("uses the most common line terminator of the source", function () {
+      assert.strictEqual(
+        printer.print(parse("a;\r\nb;\nc;\nd;")).code,
+        "a;\nb;\nc;\nd;",
+      );
+      assert.strictEqual(
+        printer.print(parse("a;\r\nb;\r\nc;\nd;")).code,
+        "a;\r\nb;\r\nc;\r\nd;",
+      );
+    });
+
+    it("keeps template literals if the source uses U+2028 or U+2029", function () {
+      ["\u2028", "\u2029"].forEach((terminator) => {
+        const ast = parse(["`a\nb`;", "", "c;"].join(terminator));
+        const expected = "`a\nb`;\n\nc;";
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
+    });
+
+    it("prefers the source of the root node", function () {
+      const moved = parse("c(\r\n  1,\r\n  2\r\n);").program.body[0];
+
+      const ast = parse("a;\nb;");
+      ast.program.body[1] = moved;
+      assert.strictEqual(printer.print(ast).code, "a;\nc(\n  1,\n  2\n);");
+
+      const oneLine = parse("a;");
+      oneLine.program.body[0] = moved;
+      assert.strictEqual(
+        printer.print(oneLine).code,
+        ["c(", "  1,", "  2", ");"].join(eol),
+      );
+    });
+
+    it("uses the source of a comment if no node has one", function () {
+      ["\n", "\r\n"].forEach((terminator) => {
+        const comment = ["/*", " * a", " */", ""].join(terminator);
+        const { comments } = parse(comment + "a;").program.body[0];
+
+        const program = b.program([]);
+        program.comments = comments;
+        assert.strictEqual(printer.print(program).code, comment);
+        assert.strictEqual(printer.printGenerically(program).code, comment);
+
+        const statement = b.expressionStatement(b.identifier("b"));
+        statement.comments = comments;
+        const expected = comment + "b;";
+        assert.strictEqual(printer.print(statement).code, expected);
+        assert.strictEqual(printer.printGenerically(statement).code, expected);
+      });
+    });
+
+    it("prefers options.lineTerminator, even if it is empty", function () {
+      const ast = parse("a;\nb;");
+      ["\r\n", ""].forEach((lineTerminator) => {
+        const printer = new Printer({ lineTerminator });
+        const expected = ["a;", "b;"].join(lineTerminator);
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
+    });
+
+    it("uses os.EOL if there is no source", function () {
+      assert.strictEqual(printer.print(newFunction()).code, newLines.join(eol));
+    });
+  });
+
   it("preserves indentation in unmodified template expressions", function () {
     const printer = new Printer({
       tabWidth: 2,
@@ -3131,7 +3323,7 @@ describe("printer", function () {
     it("prints optional calls, binding patterns, and modifiers", function () {
       [
         "const optional = factory?.<number>();",
-        "const array = ([value]?: [number]) => value;",
+        "type ArrayFn = ([value]?: [number]) => void;",
         "type Factory = abstract new () => X;",
         "type Query = typeof Foo<string>;",
         "interface Variance<in T, out U> {}",
@@ -3160,16 +3352,16 @@ describe("printer", function () {
 
       check(
         [
-          "const object = (",
+          "type ObjectFn = (",
           "    {",
           "        value",
           "    }?: {",
           "        value: number;",
           "    }",
-          ") => value;",
+          ") => void;",
         ].join(eol),
         undefined,
-        "const object = ({ value }?: { value: number }) => value;",
+        "type ObjectFn = ({ value }?: { value: number }) => void;",
       );
 
       check(
@@ -3316,7 +3508,8 @@ describe("printer", function () {
         const ast = parse(source, { parser });
         ast.program.body = mutate(ast.program.body);
         const { code } = new Printer().print(ast);
-        assert.strictEqual(code, expected.join(eol));
+        const terminator = source.includes("\n") ? "\n" : eol;
+        assert.strictEqual(code, expected.join(terminator));
         types.astNodesAreEquivalent.assert(
           parse(code, { parser }).program,
           ast.program,
@@ -3380,5 +3573,31 @@ describe("printer", function () {
         );
       });
     });
+  });
+
+  // See issue #315.
+  it("uses tabs for the first statement of a reprinted block", function () {
+    const options = { tabWidth: 4, useTabs: true };
+    const ast = parse(
+      ["function f() {", "\tif (a) {", "\t\tx;", "\t}", "}"].join(eol),
+      options,
+    );
+    ast.program.body[0].body.body[0].consequent.body.push(
+      b.expressionStatement(b.identifier("y")),
+    );
+    assert.strictEqual(
+      new Printer(options).print(ast).code,
+      ["function f() {", "\tif (a) {", "\t\tx;", "\t\ty;", "\t}", "}"].join(
+        eol,
+      ),
+    );
+  });
+
+  it("pretty-prints nested blocks with tabs only", function () {
+    const ast = parse("function f() { if (a) { b(); } }");
+    assert.strictEqual(
+      new Printer({ tabWidth: 4, useTabs: true }).printGenerically(ast).code,
+      ["function f() {", "\tif (a) {", "\t\tb();", "\t}", "}"].join(eol),
+    );
   });
 });

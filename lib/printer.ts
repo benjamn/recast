@@ -2,7 +2,7 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
-import { concat, fromString, Lines } from "./lines";
+import { concat, fromString, fromVerbatimString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
   InputSourceMap,
@@ -85,12 +85,35 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   invariant(this instanceof Printer);
 
   const explicitTabWidth = userConfig && userConfig.tabWidth;
+  const explicitLineTerminator = userConfig?.lineTerminator;
   const config = normalizeOptions(userConfig);
 
   // It's common for client code to pass the same options into both
   // recast.parse and recast.print, but the Printer doesn't need (and
   // can be confused by) config.sourceFileName, so we null it out.
   config.sourceFileName = null;
+
+  // The original source of the first node or comment we print that has one.
+  // This is usually the source of the root node, unless the root node is new.
+  let sourceLines: Lines | null = null;
+
+  function rememberSource(path: FastPathInstance) {
+    // Comments are not nodes, so path.getNode() would skip them.
+    sourceLines ??= path.getValue()?.loc?.lines ?? null;
+  }
+
+  // Unless told otherwise, use the same line terminator as the original
+  // source, since using a different one would modify every line.
+  function linesToString(lines: Lines) {
+    return lines.toString(
+      Object.assign({}, config, {
+        lineTerminator:
+          explicitLineTerminator ??
+          sourceLines?.lineTerminator ??
+          config.lineTerminator,
+      }),
+    );
+  }
 
   // Non-destructively modifies options with overrides, and returns a
   // new print function that uses the modified options.
@@ -117,6 +140,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     const oldTabWidth = config.tabWidth;
 
+    rememberSource(path);
+
     if (!explicitTabWidth) {
       const loc = path.getNode().loc;
       if (loc && loc.lines && loc.lines.guessTabWidth) {
@@ -124,7 +149,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       }
     }
 
-    const reprinter = getReprinter(path);
+    // A JS string moved into a JSX attribute needs JSX quoting.
+    const parent = path.getParentNode();
+    const value = path.getValue();
+    const movedString =
+      namedTypes.JSXAttribute.check(parent) &&
+      parent.value === value &&
+      typeof value.value === "string" &&
+      (parent as any).original?.value !== value.original;
+    const reprinter = movedString ? undefined : getReprinter(path);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -155,13 +188,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       return emptyPrintResult;
     }
 
+    sourceLines = null;
+
     const lines = print(FastPath.from(ast), {
       includeComments: true,
       avoidRootParens: false,
     });
 
     return new PrintResult(
-      lines.toString(config),
+      linesToString(lines),
       util.composeSourceMaps(
         config.inputSourceMap,
         lines.getSourceMap(config.sourceMapName, config.sourceRoot),
@@ -176,8 +211,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      return printComments(path, (path) =>
-        genericPrint(
+      return printComments(path, (path) => {
+        rememberSource(path);
+
+        return genericPrint(
           path,
           config,
           {
@@ -185,8 +222,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
             avoidRootParens: false,
           },
           printGenerically,
-        ),
-      );
+        );
+      });
     }
 
     const path = FastPath.from(ast);
@@ -196,8 +233,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     // when printing generically.
     config.reuseWhitespace = false;
 
+    sourceLines = null;
+
     // TODO Allow printing of comments?
-    const pr = new PrintResult(printGenerically(path).toString(config));
+    const pr = new PrintResult(linesToString(printGenerically(path)));
     config.reuseWhitespace = oldReuseWhitespace;
     return pr;
   };
@@ -287,7 +326,14 @@ function genericPrintNoParens(
       // Babel 6
       if (n.directives) {
         path.each(function (childPath) {
-          parts.push(maybeAddSemicolon(print(childPath)), "\n");
+          const directive = childPath.getValue();
+          const isLast = directive === n.directives[n.directives.length - 1];
+          parts.push(
+            maybeAddSemicolon(print(childPath)),
+            isLast && n.body.length === 0
+              ? "\n"
+              : getSpaceAfterDirective(directive, options),
+          );
         }, "directives");
       }
 
@@ -434,7 +480,7 @@ function genericPrintNoParens(
 
       return concat(parts);
 
-    case "ArrowFunctionExpression":
+    case "ArrowFunctionExpression": {
       if (n.async) {
         parts.push("async ");
       }
@@ -443,12 +489,16 @@ function genericPrintNoParens(
         parts.push(path.call(print, "typeParameters"));
       }
 
-      if (
+      const bareParam =
         !options.arrowParensAlways &&
         util.canOmitArrowParens(n) &&
-        printDanglingComments(path, print).isEmpty()
-      ) {
-        parts.push(path.call(print, "params", 0));
+        printDanglingComments(path, print).isEmpty() &&
+        path.call(print, "params", 0);
+
+      // A comment next to the parameter can take up a line of its own, but
+      // line breaks aren't allowed after `async` or before `=>`.
+      if (bareParam && bareParam.length === 1) {
+        parts.push(bareParam);
       } else {
         parts.push(
           "(",
@@ -461,6 +511,7 @@ function genericPrintNoParens(
       parts.push(" => ", path.call(print, "body"));
 
       return concat(parts);
+    }
 
     case "MethodDefinition":
       return printMethod(path, options, print);
@@ -660,6 +711,9 @@ function genericPrintNoParens(
         }
 
         parts.push(" from ");
+      } else if (n.importKind === "type" || n.importKind === "typeof") {
+        // Unlike `import "a"`, `import type "a"` is a syntax error.
+        parts.push("{} from ");
       }
 
       parts.push(
@@ -702,9 +756,13 @@ function genericPrintNoParens(
       // Babel 6
       if (n.directives) {
         path.each(function (childPath) {
+          const directive = childPath.getValue();
+          const isLast = directive === n.directives[n.directives.length - 1];
           parts.push(
             maybeAddSemicolon(print(childPath).indent(options.tabWidth)),
-            n.directives.length > 1 || !naked.isEmpty() ? "\n" : "",
+            isLast && naked.isEmpty()
+              ? ""
+              : getSpaceAfterDirective(directive, options),
           );
         }, "directives");
       }
@@ -783,7 +841,7 @@ function genericPrintNoParens(
           ? ";"
           : ",";
       const fields = [];
-      let allowBreak = false;
+      let prevMultiLine = false;
 
       if (isTypeAnnotation) {
         fields.push("indexers", "callProperties");
@@ -821,18 +879,19 @@ function genericPrintNoParens(
           }
 
           const multiLine = !isTypeAnnotation && lines.length > 1;
-          if (multiLine && allowBreak) {
-            // Similar to the logic for BlockStatement.
-            parts.push("\n");
+          if (i > 0) {
+            const gap =
+              options.reuseWhitespace &&
+              n.type === "ObjectExpression" &&
+              getOriginalPropertyGap(n.properties[i - 1], n.properties[i]);
+            parts.push(gap || (multiLine || prevMultiLine ? "\n\n" : "\n"));
           }
 
           parts.push(lines);
+          prevMultiLine = multiLine;
 
           if (i < len - 1) {
-            // Add an extra line break if the previous object property
-            // had a multi-line value.
-            parts.push(separator + (multiLine ? "\n\n" : "\n"));
-            allowBreak = !multiLine;
+            parts.push(separator);
           } else if (len !== 1 && isTypeAnnotation) {
             parts.push(separator);
           } else if (
@@ -1021,10 +1080,19 @@ function genericPrintNoParens(
       return fromString(getPossibleRaw(n) || n.value + "m", options);
 
     case "StringLiteral":
+      if (namedTypes.JSXAttribute.check(path.getParentNode())) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(nodeStr(n.value, options));
 
     case "BooleanLiteral": // Babel 6 Literal split
     case "Literal":
+      if (
+        typeof n.value === "string" &&
+        namedTypes.JSXAttribute.check(path.getParentNode())
+      ) {
+        return jsxAttributeStr(path, options);
+      }
       return fromString(
         getPossibleRaw(n) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
@@ -1326,8 +1394,13 @@ function genericPrintNoParens(
 
       return concat(parts);
 
-    case "ThrowStatement":
-      return concat(["throw ", path.call(print, "argument"), ";"]);
+    case "ThrowStatement": {
+      const argLines = path.call(print, "argument");
+      if (argLines.length > 1 && argLines.startsWithComment()) {
+        return concat(["throw (", argLines, ");"]);
+      }
+      return concat(["throw ", argLines, ";"]);
+    }
 
     case "SwitchStatement":
       return concat([
@@ -1420,7 +1493,10 @@ function genericPrintNoParens(
             namedTypes.Literal.check(child) &&
             typeof child.value === "string"
           ) {
-            if (/\S/.test(child.value)) {
+            const text =
+              (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
+              child.value;
+            if (/\S/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
               // is safe to strip entirely (indentation is reapplied via
@@ -1433,14 +1509,14 @@ function genericPrintNoParens(
               // Likewise, the indentation after a trailing newline is source
               // indentation of the closing tag, which indentTail would
               // otherwise stack on top of the existing indentation.
-              return child.value
+              return text
                 .replace(/^\s+/, (whitespace: string) =>
                   /\n/.test(whitespace) ? "" : " ",
                 )
                 .replace(/\n[ \t]+$/, "\n");
-            } else if (/\n\s*\n/.test(child.value)) {
+            } else if (/\n\s*\n/.test(text)) {
               return "\n\n";
-            } else if (/\n/.test(child.value)) {
+            } else if (/\n/.test(text)) {
               return "\n";
             }
           }
@@ -1496,7 +1572,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(n.value, options);
+      return fromString(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);
@@ -1619,7 +1695,7 @@ function genericPrintNoParens(
       }
 
     case "TemplateElement":
-      return fromString(n.value.raw, options).lockIndentTail();
+      return fromVerbatimString(n.value.raw);
 
     case "TemplateLiteral": {
       const expressions = path.map(print, "expressions");
@@ -1673,7 +1749,7 @@ function genericPrintNoParens(
 
     case "CommentBlock": // Babel block comment.
     case "Block": // Esprima block comment.
-      return concat(["/*", fromString(n.value, options), "*/"]);
+      return concat(["/*", printBlockCommentValue(n, options), "*/"]);
 
     case "CommentLine": // Babel line comment.
     case "Line": // Esprima line comment.
@@ -2198,9 +2274,6 @@ function genericPrintNoParens(
       return fromString("never", options);
 
     case "TSArrayType":
-      if (n.elementType.type === "TSUnionType") {
-        return concat(["(", path.call(print, "elementType"), ")", "[]"]);
-      }
       return concat([path.call(print, "elementType"), "[]"]);
 
     case "TSLiteralType":
@@ -2658,11 +2731,9 @@ function genericPrintNoParens(
       return concat(["require(", path.call(print, "expression"), ")"]);
 
     case "TSModuleDeclaration": {
-      const parent = path.getParentNode();
-
-      if (parent.type === "TSModuleDeclaration") {
-        parts.push(".");
-      } else {
+      // The names in `namespace A.B {}` are nested declarations, and only the
+      // outermost one has keywords.
+      if (path.getParentNode()?.type !== "TSModuleDeclaration") {
         if (n.declare) {
           parts.push("declare ");
         }
@@ -2699,7 +2770,9 @@ function genericPrintNoParens(
       parts.push(path.call(print, "id"));
 
       if (n.body) {
-        parts.push(" ");
+        // The original source of a nested declaration doesn't include the dot
+        // before it, so its parent has to print it.
+        parts.push(n.body.type === "TSModuleDeclaration" ? "." : " ");
         parts.push(path.call(print, "body"));
       }
 
@@ -2793,6 +2866,41 @@ function printBracedBody(
   return concat(["{\n", inner.indent(options.tabWidth), "\n}"]);
 }
 
+// The value of a parsed comment still has the indentation that its lines had
+// in the source. Whoever prints the comment indents it again, so that
+// indentation has to be stripped first, just as it is when an unmodified
+// comment is reused.
+function printBlockCommentValue(comment: any, options: NormalizedOptions) {
+  const lines = fromString(comment.value, options);
+  const loc = comment.original && comment.loc;
+  // A comment that was on a single line had no line with such indentation, so
+  // the lines of a new value don't have it either.
+  if (!loc || loc.indent === 0 || loc.start.line === loc.end.line) {
+    return lines;
+  }
+
+  const indent = loc.indent;
+
+  for (let line = 2; line <= lines.length; ++line) {
+    const lineIndent = lines.getIndentAt(line);
+    const isBlank = lines.getLineLength(line) === lineIndent;
+    // A new value that was written without that indentation is left alone.
+    if (lineIndent < indent && (!isBlank || line === lines.length)) {
+      return lines;
+    }
+  }
+
+  if (!options.useTabs) {
+    return lines.indentTail(-indent);
+  }
+
+  // The parser never sees tabs, so the value has spaces in place of any tabs of
+  // the source. Put the tabs back first, or else the printer takes those spaces
+  // for the original whitespace and reuses them.
+  const value = lines.toString({ ...options, reuseWhitespace: false });
+  return fromString(value, options).indentTail(-indent);
+}
+
 function printDanglingComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -2846,6 +2954,45 @@ function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
   }
 
   return concat(parts);
+}
+
+type NodeWithLines = types.namedTypes.Node & {
+  loc?: { lines?: Lines } | null;
+  original?: types.namedTypes.Node | null;
+};
+
+function getOriginalPropertyGap(prev: NodeWithLines, curr: NodeWithLines) {
+  const lines = prev.loc?.lines;
+  if (!lines || lines !== curr.loc?.lines) return null;
+  if (!prev.original || !curr.original) return null;
+
+  const end = util.getTrueLoc(prev, lines)?.end;
+  const start = util.getTrueLoc(curr, lines)?.start;
+  if (!end || !start || start.line <= end.line) return null;
+
+  // Only reuse whitespace between original neighbors. A removed property
+  // should not leave behind a gap the size of its former source.
+  const pos = lines.skipSpaces(end);
+  if (!pos) return null;
+
+  if (lines.charAt(pos) === ",") {
+    if (!lines.nextPos(pos, true)) return null;
+  } else {
+    // In "a: 1, // note" the comma comes before the trailing comment,
+    // so getTrueLoc already includes it.
+    const comma = prev.loc && lines.skipSpaces(prev.loc.end);
+    if (
+      !comma ||
+      lines.charAt(comma) !== "," ||
+      util.comparePos(comma, end) >= 0
+    ) {
+      return null;
+    }
+  }
+
+  return util.comparePos(pos, start) === 0
+    ? "\n".repeat(start.line - end.line)
+    : null;
 }
 
 function printStatementSequence(
@@ -2974,6 +3121,17 @@ function printStatementSequence(
   });
 
   return concat(parts);
+}
+
+// Directives are not part of the statement list in ASTs from Babel, so the
+// blank lines after them have to be kept separately.
+function getSpaceAfterDirective(directive: any, options: NormalizedOptions) {
+  const lines = directive.loc && directive.loc.lines;
+  const trueLoc =
+    lines && options.reuseWhitespace && util.getTrueLoc(directive, lines);
+  const afterEnd = trueLoc && lines.skipSpaces(trueLoc.end);
+  const gap = afterEnd ? afterEnd.line - trueLoc.end.line : 1;
+  return "\n".repeat(Math.max(gap, 1));
 }
 
 function maxSpace(s1: string | null, s2: string) {
@@ -3501,6 +3659,72 @@ function nodeStr(str: string, options: NormalizedOptions) {
     default:
       return jsSafeStringify(str);
   }
+}
+
+// Parsers decode HTML entities in the value of JSX text and attribute strings,
+// so the raw source has to be used to print them again. Returns undefined if
+// the value was changed after parsing, or if the node was not parsed.
+function getUnchangedRaw(node: any): string | undefined {
+  const { extra, original } = node;
+  if (typeof extra?.raw === "string" && extra.rawValue === node.value) {
+    return extra.raw;
+  }
+  if (
+    typeof node.raw === "string" &&
+    original?.raw === node.raw &&
+    original.value === node.value
+  ) {
+    return node.raw;
+  }
+  return undefined;
+}
+
+// JSX attribute strings have no backslash escapes, and may contain newlines.
+function jsxAttributeStr(path: any, options: any) {
+  const node = path.getValue();
+  // A string moved here from JS code has raw source with JS escapes.
+  const wasJsxString =
+    node.original && path.getParentNode().original?.value === node.original;
+  const raw = wasJsxString ? getUnchangedRaw(node) : undefined;
+  let str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
+  // The parser sees expanded indentation. Recover literal whitespace from the source.
+  const loc = node.original?.loc;
+  if (raw && loc?.lines && raw.includes("\n")) {
+    // Esprima reports multiline JSX strings as ending on the first line.
+    const parts = raw.split("\n");
+    const end = {
+      line: loc.start.line + parts.length - 1,
+      column: parts[parts.length - 1].length,
+    };
+    if (end.line <= loc.lines.length) {
+      const source = loc.lines.sliceString(loc.start, end, {
+        lineTerminator: "\n",
+      });
+      if (
+        /[^\S \n]/.test(source) &&
+        source.startsWith(raw[0]) &&
+        source.endsWith(raw[0])
+      ) {
+        str = source.slice(1, -1);
+      }
+    }
+  }
+  // Lines can change line endings and indentation. Keep ordinary line
+  // breaks in raw source, but preserve every character in new values.
+  const whitespace = raw ? /\n(?=[^\S ])|[^\S \n]/g : /[^\S ]/g;
+  str = str.replace(whitespace, (ch) => "&#" + ch.charCodeAt(0) + ";");
+  const doubles = str.split('"').length;
+  const singles = str.split("'").length;
+  let quote =
+    options.quote === "single" ||
+    (options.quote === "auto" && doubles > singles)
+      ? "'"
+      : '"';
+  // Prefer the other quote over an entity if that avoids escaping.
+  if (quote === '"' && doubles > 1 && singles === 1) quote = "'";
+  else if (quote === "'" && singles > 1 && doubles === 1) quote = '"';
+  const escaped = str.split(quote).join(quote === '"' ? "&quot;" : "&apos;");
+  return fromString(quote + escaped + quote, options).lockIndentTail();
 }
 
 function maybeAddSemicolon(lines: Lines) {

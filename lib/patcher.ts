@@ -120,17 +120,8 @@ Pp.tryToReprintComments = function (newNode, oldNode, print) {
     return true;
   }
 
-  const newPath = FastPath.from(newNode);
-  const oldPath = FastPath.from(oldNode);
-
-  newPath.stack.push("comments", getSurroundingComments(newNode));
-  oldPath.stack.push("comments", getSurroundingComments(oldNode));
-
   const reprints: Reprint[] = [];
-  const ableToReprintComments = findArrayReprints(newPath, oldPath, reprints);
-
-  // No need to pop anything from newPath.stack or oldPath.stack, since
-  // newPath and oldPath are fresh local variables.
+  const ableToReprintComments = findCommentReprints(newNode, oldNode, reprints);
 
   if (ableToReprintComments && reprints.length > 0) {
     reprints.forEach(function (reprint) {
@@ -161,6 +152,27 @@ function getSurroundingComments(node: any) {
     });
   }
   return result;
+}
+
+function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
+  const newPath = FastPath.from(newNode);
+  const oldPath = FastPath.from(oldNode);
+
+  newPath.stack.push("comments", getSurroundingComments(newNode));
+  oldPath.stack.push("comments", getSurroundingComments(oldNode));
+
+  // No need to pop anything from newPath.stack or oldPath.stack, since
+  // newPath and oldPath are fresh local variables.
+  return findArrayReprints(newPath, oldPath, reprints);
+}
+
+// Whether newNode has comments that can't all be kept as they are in oldNode.
+function hasNewComments(newNode: any, oldNode: any) {
+  const reprints: Reprint[] = [];
+  return (
+    getSurroundingComments(newNode).length > 0 &&
+    (!findCommentReprints(newNode, oldNode, reprints) || reprints.length > 0)
+  );
 }
 
 Pp.deleteComments = function (node) {
@@ -259,6 +271,15 @@ export function getReprinter(path: FastPathInstance) {
           oldNode.type === newNode.type && reprint.oldPath.hasParens(),
       }).indentTail(oldNode.loc.indent);
 
+      // A line break directly after throw is a syntax error.
+      if (
+        newLines.length > 1 &&
+        newLines.startsWithComment() &&
+        isUnparenthesizedThrowArgument(reprint.oldPath)
+      ) {
+        newLines = linesModule.concat(["(", newLines, ")"]);
+      }
+
       const nls = needsLeadingSpace(lines, oldNode.loc, newLines);
       const nts = needsTrailingSpace(lines, oldNode.loc, newLines);
 
@@ -290,6 +311,14 @@ export function getReprinter(path: FastPathInstance) {
 
     return patchedLines;
   };
+}
+
+function isUnparenthesizedThrowArgument(path: any) {
+  return (
+    path.getName() === "argument" &&
+    path.getParentNode()?.type === "ThrowStatement" &&
+    !path.hasParens()
+  );
 }
 
 // If the last character before oldLoc and the first character of newLines
@@ -551,12 +580,13 @@ function findChildReprints(
   }
 
   // The parentheses in `(a) => a` belong to the function, not to its
-  // parameter. If the parameter of `a => a` needs them now, reprint the
-  // function.
+  // parameter. If the parameter of `a => a` needs them now, or could need
+  // them because of a new or edited comment, reprint the function.
   if (
     ArrowFunctionExpression.check(newNode) &&
-    !canOmitArrowParens(newNode) &&
-    lacksArrowParens(oldPath)
+    lacksArrowParens(oldPath) &&
+    (!canOmitArrowParens(newNode) ||
+      hasNewComments(newNode.params[0], oldNode.params[0]))
   ) {
     return false;
   }
@@ -640,6 +670,22 @@ function findChildReprints(
     hasOverlappingChildren(oldNode)
   ) {
     return false;
+  }
+
+  // Patch a changed throw argument as a unit. A leading comment on its
+  // leftmost child may require parentheses around the whole expression,
+  // not just that child (e.g. a destructuring assignment target).
+  if (
+    reprints.length > originalReprintCount &&
+    isUnparenthesizedThrowArgument(oldPath) &&
+    oldNode.loc
+  ) {
+    for (let i = originalReprintCount; i < reprints.length; ++i) {
+      const loc = reprints[i].oldPath.getValue().loc;
+      if (comparePos(loc.start, oldNode.loc.start) === 0) {
+        return false;
+      }
+    }
   }
 
   // Return statements might end up running into ASI issues due to

@@ -433,6 +433,68 @@ describe("Babel", function () {
     );
   });
 
+  // https://github.com/benjamn/recast/issues/558
+  it("keeps blank lines after directives when the statements change", function () {
+    const code = [
+      '"use strict";',
+      "",
+      '"use asm";',
+      "",
+      "",
+      "remove();",
+      "keep();",
+    ];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    ast.program.body.shift();
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      ['"use strict";', "", '"use asm";', "", "", "keep();"].join(eol),
+    );
+  });
+
+  it("keeps the blank line after a directive when adding an import", function () {
+    const code = ['"use client";', "", 'import b from "b";'];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    ast.program.body.push(
+      b.importDeclaration(
+        [b.importDefaultSpecifier(b.identifier("c"))],
+        b.stringLiteral("c"),
+      ),
+    );
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      [...code, 'import c from "c";'].join(eol),
+    );
+  });
+
+  it("keeps blank lines after directives in function bodies", function () {
+    const code = [
+      "function f() {",
+      '  "use strict";',
+      "",
+      "  remove();",
+      "  keep();",
+      "}",
+    ];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    const body = ast.program.body[0].body.body;
+    body.shift();
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", '  "use strict";', "", "  keep();", "}"].join(eol),
+    );
+
+    // No blank line should be left before the closing brace.
+    body.shift();
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", '  "use strict";', "}"].join(eol),
+    );
+  });
+
   it("should print typescript class elements modifiers", function () {
     const code = ["class A {", "  x;", "}"].join(eol);
 

@@ -37,6 +37,9 @@ export class Lines {
   constructor(
     private infos: LineInfo[],
     sourceFileName: string | null = null,
+    // The most common one of \n, \r\n and \r in the string that these lines
+    // were created from, or null if it had none of them.
+    public readonly lineTerminator: string | null = null,
   ) {
     invariant(infos.length > 0);
     this.length = infos.length;
@@ -280,6 +283,13 @@ export class Lines {
     for (let line = firstLine; line <= lastLine; ++line) {
       this.infos[line - 1] = { ...this.infos[line - 1], locked: true };
     }
+  }
+
+  // The whitespace that line (1-based) starts with in the source, where a tab
+  // is still a tab.
+  getLeadingWhitespace(line: number) {
+    const info = this.infos[line - 1];
+    return info.line.slice(0, info.sliceStart);
   }
 
   getIndentAt(line: number) {
@@ -646,10 +656,22 @@ export class Lines {
           prevInfo.sliceEnd -
           prevInfo.sliceStart;
 
-        prevInfo.line =
-          prevInfo.line.slice(0, prevInfo.sliceEnd) +
-          indent +
-          info.line.slice(info.sliceStart, info.sliceEnd);
+        const isLineEmpty = prevInfo.indent === 0 && prevInfo.sliceEnd === 0;
+        const isPieceBlank = info.sliceStart === info.sliceEnd;
+
+        if (isLineEmpty && !isPieceBlank && !prevInfo.locked && !info.locked) {
+          // Nothing comes before this piece on its line, so its indentation
+          // is the indentation of the line. As literal spaces, it could not
+          // be converted to tabs later.
+          prevInfo.line = info.line.slice(info.sliceStart, info.sliceEnd);
+          prevInfo.indent = info.indent;
+          prevInfo.sliceStart = 0;
+        } else {
+          prevInfo.line =
+            prevInfo.line.slice(0, prevInfo.sliceEnd) +
+            indent +
+            info.line.slice(info.sliceStart, info.sliceEnd);
+        }
 
         // Whether a line can be reindented depends on what starts it, so a
         // locked piece only locks the line when nothing comes before it.
@@ -761,6 +783,26 @@ const leadingSpaceExp = /^\s*/;
 const lineTerminatorSeqExp =
   /\u000D\u000A|\u000D(?!\u000A)|\u000A|\u2028|\u2029/;
 
+// U+2028 and U+2029 do not count. Unlike \r\n and \r, they are not the same as
+// \n in a template literal, so using them could change the value of one.
+function guessLineTerminator(string: string) {
+  const counts = new Map<string, number>();
+  let maxCount = 0;
+  let result: string | null = null;
+
+  for (const [terminator] of string.matchAll(/\r\n?|\n/g)) {
+    const count = (counts.get(terminator) || 0) + 1;
+    counts.set(terminator, count);
+
+    if (count > maxCount) {
+      maxCount = count;
+      result = terminator;
+    }
+  }
+
+  return result;
+}
+
 /**
  * @param {Object} options - Options object that configures printing.
  */
@@ -795,11 +837,27 @@ export function fromString(string: string | Lines, options?: Options): Lines {
       };
     }),
     normalizeOptions(options).sourceFileName,
+    guessLineTerminator(string),
   );
 
   if (cacheable) fromStringCache[string] = lines;
 
   return lines;
+}
+
+// Like fromString, but for text that must be printed exactly as it is, such as
+// that of a template literal: leading whitespace is not indentation here, so
+// no option may change it.
+export function fromVerbatimString(string: string): Lines {
+  return new Lines(
+    string.split(lineTerminatorSeqExp).map((line) => ({
+      line: line,
+      indent: 0,
+      locked: false,
+      sliceStart: 0,
+      sliceEnd: line.length,
+    })),
+  ).lockIndentTail();
 }
 
 function isOnlyWhitespace(string: string) {
