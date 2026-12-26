@@ -547,6 +547,25 @@ describe("operator precedence", function () {
     });
   });
 
+  it("parenthesizes JSX that is followed by `<`", function () {
+    const check = (source: string) =>
+      assert.strictEqual(
+        recast.prettyPrint(forgetParens(flowParser.parse(source))).code,
+        source,
+      );
+    check("x = (<a />) < b;");
+    check("x = (<></>) < b;");
+    check("x = (c + <a />) < b;");
+    check("x = (!<a />) < b;");
+    check("x = c + (() => <a />) < b;");
+    check("x = c * (d + <a />) < b;");
+    check("x = <a /> << b;");
+    check("x = <a /> <= b;");
+    check("x = <a /> > b;");
+    check("x = b < <a />;");
+    check("x = <a />.p < b;");
+  });
+
   it("does not double existing parentheses", function () {
     const sum = () =>
       b.binaryExpression("+", b.identifier("p"), b.identifier("q"));

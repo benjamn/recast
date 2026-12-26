@@ -1141,6 +1141,16 @@ export function grammarRequiresParens(
     return true;
   }
 
+  // `<a /> < b` and `c + <a /> < b` have two JSX elements side by side.
+  if (
+    parent.type === "BinaryExpression" &&
+    parent.operator === "<" &&
+    name === "left" &&
+    endsWithJSX(node)
+  ) {
+    return true;
+  }
+
   switch (node.type) {
     case "TSAsExpression":
       if (
@@ -1198,6 +1208,17 @@ export function grammarRequiresParens(
   }
 
   return false;
+}
+
+function endsWithJSX(node: any): boolean {
+  while (node.type !== "JSXElement" && node.type !== "JSXFragment") {
+    const name = RIGHTMOST_CHILD[node.type];
+    const child = name && node[name];
+    // `c + (() => <a />)` ends with a parenthesis instead.
+    if (!child || isParenthesizedLocally(child, node, name)) return false;
+    node = child;
+  }
+  return true;
 }
 
 // path.getName() is the index for a node in an array; use the array's name.
