@@ -340,7 +340,10 @@ export function getReprinter(path: FastPathInstance) {
       const nls =
         needsLeadingSpace(lines, oldNode.loc, newLines) &&
         // `A<<T>() => B>` is fine where it doesn't get parentheses.
-        newNode.type !== "FunctionTypeAnnotation";
+        !(
+          newNode.type === "FunctionTypeAnnotation" &&
+          newLines.charAt(newLines.firstPos()) === "<"
+        );
       const nts =
         needsTrailingSpace(lines, oldNode.loc, newLines) ||
         // `a<T>==b` would be tokenized as `a<T >= =b`.

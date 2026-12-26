@@ -1,6 +1,7 @@
 import assert from "assert";
 import * as babelParser from "@babel/parser";
 import * as recast from "../main";
+import * as recastBabelParser from "../parsers/babel";
 import * as flowParser from "../parsers/flow";
 import { EXPRESSION_LEVELS, kindOf } from "../lib/precedence";
 import {
@@ -545,6 +546,27 @@ describe("operator precedence", function () {
         "type A = G<<T>() => ?N>;",
       );
     });
+
+    it("get a space after a word they would fuse with", function () {
+      const check = (source: string, expected: string) => {
+        const ast = recast.parse(source, { parser: flowParser });
+        visit(ast, {
+          visitFunctionTypeAnnotation(path) {
+            path.node.params = [
+              b.functionTypeParam(
+                null,
+                b.genericTypeAnnotation(b.identifier("A"), null),
+                false,
+              ),
+            ];
+            return false;
+          },
+        });
+        assert.strictEqual(recast.print(ast).code, expected);
+      };
+      check("type X = { m: typeof()=>K };", "type X = { m: typeof A => K };");
+      check("type X = G<()=>K>;", "type X = G<A => K>;");
+    });
   });
 
   it("parenthesizes JSX that is followed by `<`", function () {
@@ -760,6 +782,48 @@ describe("operator precedence", function () {
       const { code } = recast.prettyPrint(forgetParens(ast));
       assert.strictEqual(code, source);
     });
+  });
+
+  it("prints an expression that is the root of the tree", function () {
+    const check = (parser: any, source: string, expected: string) => {
+      const { expression } = recast.parse(source, { parser }).program.body[0];
+      assert.strictEqual(recast.print(expression).code, expected);
+    };
+    // Babel marks the node as parenthesized, but its location excludes them.
+    check(recastBabelParser, "(a in b);", "(a in b)");
+    check(recastBabelParser, "(a, b);", "(a, b)");
+    check(parsers.acorn, "(a in b);", "a in b");
+    check(parsers.acorn, "a.b;", "a.b");
+  });
+
+  it("parenthesizes a decorator that continues after parentheses", function () {
+    const parse = (source: string) =>
+      babelParser.parse(source, {
+        sourceType: "module",
+        tokens: true,
+        createParenthesizedExpressions: true,
+        plugins: ["decorators"],
+      });
+    const call = () => b.callExpression(b.identifier("f"), []);
+    const check = (expression: any, expected: string) => {
+      const ast = recast.parse("@x class C {}", { parser: { parse } });
+      ast.program.body[0].decorators[0].expression = expression;
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      parse(code);
+    };
+    const member = (object: any) =>
+      b.memberExpression(object, b.identifier("p"));
+    const parenthesized = () => b.parenthesizedExpression(call());
+    check(parenthesized(), "@(f()) class C {}");
+    check(b.callExpression(parenthesized(), []), "@(f())() class C {}");
+    check(member(parenthesized()), "@((f()).p) class C {}");
+    check(
+      b.callExpression(member(parenthesized()), []),
+      "@((f()).p()) class C {}",
+    );
+    check(member(call()), "@(f().p) class C {}");
+    check(member(b.identifier("a")), "@a.p class C {}");
   });
 
   it("parenthesizes contextual keywords only where required", function () {

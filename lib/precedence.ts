@@ -336,9 +336,13 @@ function bindsTooLoosely(node: any, parent: any, name: any): boolean {
   if (isTypeBeforeTighterOperator(node, parent, name)) return false;
 
   const required = requiredLevel(parent, name);
-  return (
-    required !== null && kindOf(node).isExpression && levelOf(node) < required
-  );
+  if (required === null || !kindOf(node).isExpression) return false;
+  // A member chain is at CALL or MEMBER. Finding out which means walking to
+  // its head, which would make printing `a.b.c.d` quadratic.
+  if (required <= CALL && EXPRESSION_LEVELS[node.type] === memberLevel) {
+    return false;
+  }
+  return levelOf(node) < required;
 }
 
 function hasCallHead(node: any): boolean {
@@ -561,14 +565,13 @@ function isInsideForInit(path: FastPathInstance): boolean {
 // `for` loop and nothing around it has parentheses?
 export function isRestrictedOnlyByForInit(path: FastPathInstance): boolean {
   const node = path.getValue();
+  const parent = path.getParentNode();
   return (
     node.type === "BinaryExpression" &&
     node.operator === "in" &&
-    !isParenthesizedLocally(
-      node,
-      path.getParentNode(),
-      arrayField(path, path.getName()),
-    )
+    // The root of a printed tree has no parent.
+    !!parent &&
+    !isParenthesizedLocally(node, parent, arrayField(path, path.getName()))
   );
 }
 
@@ -701,12 +704,14 @@ function startsAfterAngleBracket(node: any, path: FastPathInstance) {
   return true;
 }
 
+// `@a.b`, `@a.b()`, `@(a)` and `@(a)()` are decorators, but `@(a).b` is not.
 function isDecoratorSyntax(node: any): boolean {
   if (node.type === "CallExpression") node = node.callee;
+  if (node.type === "ParenthesizedExpression") return true;
   while (node.type === "MemberExpression" && !node.computed) {
     node = node.object;
   }
-  return node.type === "Identifier" || node.type === "ParenthesizedExpression";
+  return node.type === "Identifier";
 }
 
 function flowTypeNeedsParens(path: FastPathInstance, parent: any) {
