@@ -797,6 +797,63 @@ describe("TypeScript", function () {
     ].forEach((node) => roundTrip(b.expressionStatement(node).expression));
   });
 
+  it("parenthesizes objects, functions and classes at the start of a statement", function () {
+    const b = types.builders;
+    const type = () => b.tsTypeReference(b.identifier("T"));
+    const obj = () => b.objectExpression([]);
+    const fn = () => b.functionExpression(null, [], b.blockStatement([]));
+    const cls = () => b.classExpression(null, b.classBody([]));
+    const arrow = (body: any) => b.arrowFunctionExpression([], body);
+
+    [
+      [b.tsSatisfiesExpression(obj(), type()), "({}) satisfies T"],
+      [b.tsAsExpression(fn(), type()), "(function() {}) as T"],
+      [b.tsSatisfiesExpression(cls(), type()), "(class {}) satisfies T"],
+      [
+        b.memberExpression(b.tsNonNullExpression(obj()), b.identifier("a")),
+        "({})!.a",
+      ],
+      [arrow(b.tsSatisfiesExpression(obj(), type())), "() => ({}) satisfies T"],
+      [
+        arrow(b.tsSatisfiesExpression(b.tsAsExpression(obj(), type()), type())),
+        "() => ({}) as T satisfies T",
+      ],
+      [arrow(b.tsNonNullExpression(obj())), "() => ({})!"],
+      // The parentheses around the body or the operand already come first.
+      [b.tsNonNullExpression(b.tsAsExpression(obj(), type())), "({} as T)!"],
+      [arrow(b.tsAsExpression(obj(), type())), "() => ({} as T)"],
+      // A function can start the body of an arrow function.
+      [
+        arrow(b.tsSatisfiesExpression(fn(), type())),
+        "() => function() {} satisfies T",
+      ],
+    ].forEach(function ([expression, expected]: any) {
+      const ast = b.program([b.expressionStatement(expression)]);
+      const { code } = recast.prettyPrint(ast);
+      assert.strictEqual(code, expected + ";");
+      assert.strictEqual(
+        recast.parse(code, { parser }).program.body[0].expression.type,
+        expression.type,
+      );
+    });
+  });
+
+  it("doesn't add parentheses to unchanged statements that have them", function () {
+    [
+      "({ a:   1 } satisfies T);",
+      "({ a:   1 }) satisfies T;",
+      "({ a:   1 }!).a;",
+      "({ a:   1 })!.a;",
+      "(function () { a  +  b } as T)();",
+      "() => ({ a:   1 }) satisfies T;",
+      "() => ({ a:   1 } satisfies T);",
+    ].forEach(function (code) {
+      const ast = recast.parse(code + eol + "foo;", { parser });
+      ast.program.body[1].expression = types.builders.identifier("bar");
+      assert.strictEqual(recast.print(ast).code, code + eol + "bar;");
+    });
+  });
+
   it("reprints a replaced operand of an as expression with parentheses", function () {
     const ast = recast.parse("const v = foo as unknown;", { parser });
     const asExpr = ast.program.body[0].declarations[0].init;

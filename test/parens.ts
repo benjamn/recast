@@ -548,6 +548,19 @@ describe("parens", function () {
     check("(function (){})(), 0");
   });
 
+  it("should be added at the start of tagged templates and updates", function () {
+    check("({}).a`x`");
+    check("(function (){})`x`");
+    check("(class {}).a++");
+    check("({}).a--");
+    check("() => ({}).a`x`");
+    check("() => ({}).a++");
+    check("() => function (){}`x`");
+    check("a = {}.a`x`");
+    check("a = {}.a++");
+    check("++{}.a");
+  });
+
   it("issues #504 and #512", function () {
     check("() => ({})['foo']");
     check("() => ({ foo: 123 }[foo] + 2) * 3");
