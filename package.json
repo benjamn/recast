@@ -58,23 +58,23 @@
     }
   },
   "devDependencies": {
-    "@babel/core": "7.29.17",
-    "@babel/parser": "7.20.5",
-    "@babel/preset-env": "7.20.2",
-    "@types/esprima": "4.0.3",
-    "@types/mocha": "10.0.1",
-    "@types/node": "22.20.1",
-    "@typescript-eslint/parser": "^8.74.0",
-    "acorn": "8.19.0",
+    "@babel/core": "7.29.21",
+    "@babel/parser": "7.29.21",
+    "@babel/preset-env": "7.29.20",
+    "@types/esprima": "4.0.6",
+    "@types/mocha": "10.0.10",
+    "@types/node": "22.20.8",
+    "@typescript-eslint/parser": "^8.77.0",
+    "acorn": "8.19.2",
     "eslint": "^10.17.0",
     "esprima-fb": "15001.1001.0-dev-harmony-fb",
-    "flow-parser": "0.195.0",
-    "glob": "14.0.6",
-    "lint-staged": "^17.6.3",
+    "flow-parser": "0.320.0",
+    "glob": "15.0.15",
+    "lint-staged": "^17.7.1",
     "mocha": "^12.0.3",
-    "oxfmt": "^0.82.0",
+    "oxfmt": "^0.84.0",
     "reify": "0.20.12",
-    "typescript": "^4.9.4"
+    "typescript": "^6.0.3"
   },
   "engines": {
     "node": ">= 22"

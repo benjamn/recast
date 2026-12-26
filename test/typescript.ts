@@ -785,6 +785,10 @@ function testReprinting(pattern: any, description: any) {
             file.indexOf("/tsx/") >= 0 ||
             file.endsWith("stitching/errors.ts") ||
             file.endsWith("decorators/type-arguments-invalid/input.js") ||
+            // Invalid syntax whose errors are listed in output.json, not options.json:
+            file.endsWith(
+              "arrow-function/invalid-call-expression-param-sloppy/input.js",
+            ) ||
             // Throws an error with a slightly different message than expected:
             file.endsWith("types/tuple-rest-invalid/input.js") || // @babel/parser can't handle naked arrow function expression statements:
             file.endsWith("/optional-parameter/input.js")
