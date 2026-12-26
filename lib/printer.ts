@@ -1257,12 +1257,21 @@ function genericPrintNoParens(
     }
 
     case "DoExpression": {
+      if (n.async) parts.push("async ");
+
+      // Babel stores a BlockStatement, but b.doExpression takes an array.
+      if (!Array.isArray(n.body)) {
+        parts.push("do ", path.call(print, "body"));
+        return concat(parts);
+      }
+
       const statements = path.call(
         (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
-      return concat(["do {\n", statements.indent(options.tabWidth), "\n}"]);
+      parts.push("do {\n", statements.indent(options.tabWidth), "\n}");
+      return concat(parts);
     }
 
     case "BreakStatement":
