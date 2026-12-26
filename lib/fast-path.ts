@@ -865,7 +865,9 @@ FPp.needsParens = function (assumeExpressionContext) {
         parent.type === "ArrowFunctionExpression" &&
         name === "body" &&
         parent.body === node &&
-        node.expression.type === "ObjectExpression"
+        node.expression.type === "ObjectExpression" &&
+        // In `() => ({}) as T`, the object has parentheses of its own.
+        !node.expression.extra?.parenthesized
       ) {
         return true;
       }

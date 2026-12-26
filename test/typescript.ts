@@ -811,6 +811,24 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps the parentheses of an object returned with as", function () {
+    [
+      "() => ({ a:   1 }) as T;",
+      "() => ({ a:   1 }) as const;",
+      "() => ({ a:   1 } as T);",
+      "async (b) => ({ a:   b }) as T;",
+    ].forEach(function (code) {
+      const ast = recast.parse(code + eol + "foo;", { parser });
+      ast.program.body[1].expression = types.builders.identifier("bar");
+      assert.strictEqual(recast.print(ast).code, code + eol + "bar;");
+    });
+
+    const ast = recast.parse("() => ({ a: 1 }) as T;", { parser });
+    ast.program.body[0].expression.body.expression =
+      types.builders.objectExpression([]);
+    assert.strictEqual(recast.print(ast).code, "() => ({} as T);");
+  });
+
   it("type parameters: leading line comment on first parameter", function () {
     [
       {
