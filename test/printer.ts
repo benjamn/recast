@@ -943,6 +943,58 @@ describe("printer", function () {
     assert.strictEqual(printer.printGenerically(ast).code, code);
   });
 
+  it("export default of an expression that starts with a function or class", function () {
+    const fn = () => b.functionExpression(null, [], b.blockStatement([]));
+    const cls = () => b.classExpression(null, b.classBody([]));
+    const x = b.identifier("x");
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
+
+    [
+      [b.callExpression(fn(), []), "(function() {})()"],
+      [
+        b.callExpression(b.memberExpression(fn(), x), [b.thisExpression()]),
+        "(function() {}).x(this)",
+      ],
+      [b.memberExpression(cls(), x), "(class {}).x"],
+      [b.logicalExpression("||", fn(), x), "(function() {}) || x"],
+      [b.conditionalExpression(cls(), x, x), "(class {}) ? x : x"],
+      [b.taggedTemplateExpression(fn(), quasi), "(function() {})`x`"],
+      [
+        b.taggedTemplateExpression(b.memberExpression(cls(), x), quasi),
+        "(class {}).x`x`",
+      ],
+      // These can't be mistaken for a declaration.
+      [b.logicalExpression("||", x, fn()), "x || function() {}"],
+      [b.callExpression(x, [cls()]), "x(class {})"],
+      [b.arrowFunctionExpression([], fn()), "() => function() {}"],
+      [b.memberExpression(b.objectExpression([]), x), "{}.x"],
+    ].forEach(function ([declaration, expected]: any) {
+      const ast = b.program([b.exportDefaultDeclaration(declaration)]);
+      const { code } = recast.prettyPrint(ast);
+      assert.strictEqual(code, "export default " + expected + ";");
+      assert.strictEqual(
+        parse(code, { parser: tsParser }).program.body[0].declaration.type,
+        declaration.type,
+      );
+    });
+  });
+
+  it("export default of an unchanged function call", function () {
+    [
+      "export default (function () { a  +  b })();",
+      "export default (function () { a  +  b }());",
+      "export default (function () { a  +  b }).call(this);",
+      "export default (class { a  () {} }).name;",
+    ].forEach(function (code) {
+      const ast = parse(code + eol + "foo;");
+      ast.program.body[1].expression = b.identifier("bar");
+      assert.strictEqual(recast.print(ast).code, code + eol + "bar;");
+    });
+  });
+
   const stmtListSpaces = [
     "",
     "var x = 1;",

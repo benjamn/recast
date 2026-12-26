@@ -870,15 +870,6 @@ FPp.needsParens = function (assumeExpressionContext) {
         return true;
       }
       break;
-
-    case "CallExpression":
-      if (
-        name === "declaration" &&
-        n.ExportDefaultDeclaration.check(parent) &&
-        n.FunctionExpression.check(node.callee)
-      ) {
-        return true;
-      }
   }
 
   if (isNewCallee) {
@@ -978,6 +969,22 @@ FPp.firstInStatement = function () {
       return true;
     }
 
+    if (
+      n.ExportDefaultDeclaration.check(parent) &&
+      childName === "declaration"
+    ) {
+      invariant(parent.declaration === child);
+      // A function or class at the start of an expression would be parsed as a
+      // declaration, unless the expression is already in parentheses. When it
+      // is exported itself, that's fine. An object can come first here.
+      const node = this.getNode();
+      return (
+        child !== node &&
+        !child.extra?.parenthesized &&
+        !n.ObjectExpression.check(node)
+      );
+    }
+
     if (n.AssignmentExpression.check(parent) && childName === "left") {
       invariant(parent.left === child);
       return true;
@@ -1003,6 +1010,11 @@ FPp.firstInStatement = function () {
 
     if (n.CallExpression.check(parent) && childName === "callee") {
       invariant(parent.callee === child);
+      continue;
+    }
+
+    if (n.TaggedTemplateExpression.check(parent) && childName === "tag") {
+      invariant(parent.tag === child);
       continue;
     }
 
