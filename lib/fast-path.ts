@@ -399,6 +399,40 @@ FPp.needsParens = function (assumeExpressionContext) {
     name === "callee" &&
     parent.callee === node;
 
+  const isTemplateTag =
+    parent.type === "TaggedTemplateExpression" &&
+    name === "tag" &&
+    parent.tag === node;
+
+  // Parentheses end an optional chain. Without them `(a?.b).c` would print as
+  // `a?.b.c`, which does not evaluate `.c` when `a` is nullish, and
+  // `new (a?.b)()` would print as a SyntaxError. ESTree marks the end of a
+  // chain with a ChainExpression, Babel by using a MemberExpression or
+  // CallExpression, not an optional one, for the parent.
+  if (
+    (node.type === "ChainExpression" &&
+      (isNewCallee ||
+        isTemplateTag ||
+        (n.MemberExpression.check(parent) &&
+          name === "object" &&
+          parent.object === node) ||
+        (n.CallExpression.check(parent) &&
+          name === "callee" &&
+          parent.callee === node))) ||
+    ((node.type === "OptionalMemberExpression" ||
+      node.type === "OptionalCallExpression") &&
+      (isNewCallee ||
+        isTemplateTag ||
+        (parent.type === "MemberExpression" &&
+          name === "object" &&
+          parent.object === node) ||
+        (parent.type === "CallExpression" &&
+          name === "callee" &&
+          parent.callee === node)))
+  ) {
+    return true;
+  }
+
   // The tag of a tagged template literal occupies a MemberExpression /
   // CallExpression (LeftHandSideExpression) position, so a lower-precedence
   // tag expression must be wrapped in parentheses, just like the callee of a
@@ -408,9 +442,7 @@ FPp.needsParens = function (assumeExpressionContext) {
   // which would otherwise parse as `(new A) || B(x)`.
   if (
     isNewCallee ||
-    (parent.type === "TaggedTemplateExpression" &&
-      name === "tag" &&
-      parent.tag === node) ||
+    isTemplateTag ||
     ((parent.type === "ClassDeclaration" ||
       parent.type === "ClassExpression") &&
       name === "superClass" &&
@@ -891,6 +923,11 @@ FPp.firstInStatement = function () {
 
     if (n.MemberExpression.check(parent) && childName === "object") {
       invariant(parent.object === child);
+      continue;
+    }
+
+    if (n.ChainExpression.check(parent) && childName === "expression") {
+      invariant(parent.expression === child);
       continue;
     }
 
