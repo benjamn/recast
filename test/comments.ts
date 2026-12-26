@@ -1091,6 +1091,7 @@ function runTestsForParser(parserId: any) {
       "class A {",
       "\t/**",
       "\t * @param {string} a",
+      "\t",
       "\t */",
       "\tf(a) {}",
       "}",
@@ -1104,17 +1105,46 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit(
+    "keeps the spaces of blank lines in an edited block comment",
+    function () {
+      ["", " ", "  ", "    "].forEach((blank) => {
+        const code = [
+          "class A {",
+          "  /**",
+          "   * @param {string} a",
+          blank,
+          "   */",
+          "  f(a) {}",
+          "}",
+        ].join(eol);
+        const ast = recast.parse(code, { parser });
+        const comment = ast.program.body[0].body.body[0].comments[0];
+        comment.value = comment.value.replace("string", "number");
+        assert.strictEqual(
+          recast.print(ast).code,
+          code.replace("string", "number"),
+        );
+      });
+    },
+  );
+
   pit("indents a block comment with a new value", function () {
-    const ast = recast.parse(
-      ["class A {", "  /** old */", "  f(a) {}", "}"].join(eol),
-      { parser },
-    );
-    const comment = ast.program.body[0].body.body[0].comments[0];
-    comment.value = "*\n * new\n ";
-    assert.strictEqual(
-      recast.print(ast).code,
-      ["class A {", "  /**", "   * new", "   */", "  f(a) {}", "}"].join(eol),
-    );
+    [
+      ["*\n * new\n ", "   * new", "   */"],
+      // The old comment was on one line, so these spaces belong to the value.
+      ["*\n   * new\n   ", "     * new", "     */"],
+    ].forEach(([value, ...tail]) => {
+      const ast = recast.parse(
+        ["class A {", "  /** old */", "  f(a) {}", "}"].join(eol),
+        { parser },
+      );
+      ast.program.body[0].body.body[0].comments[0].value = value;
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["class A {", "  /**", ...tail, "  f(a) {}", "}"].join(eol),
+      );
+    });
   });
 
   pit("keeps the whitespace of a new comment", function () {
