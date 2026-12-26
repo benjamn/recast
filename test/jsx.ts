@@ -374,6 +374,8 @@ for (const { title, parser } of [
       }
 
       check(printer.printGenerically(ast).code, "one\n\ttwo");
+      const original = parseElement('<b title="one\n\u00a0two" />');
+      check(printer.printGenerically(original.ast).code, "one\n\u00a0two");
       const edited = parseElement('<b title="old" />');
       const attribute = edited.element.openingElement.attributes[0];
       const text = "a\u2028b\u2029c";
@@ -381,6 +383,23 @@ for (const { title, parser } of [
       check(printer.print(edited.ast).code, text);
       attribute.value = b.literal(text);
       check(printer.printGenerically(edited.ast).code, text);
+    });
+
+    it("round-trips literal whitespace in JSX attributes", function () {
+      const tabs = new Printer({ useTabs: true, tabWidth: 2 });
+      for (const text of ["a\rb", "one\n\u00a0two", "a\r\n    b", "a\n    b"]) {
+        const { ast, element } = parseElement('<b title="old" />');
+        const [attribute] = element.openingElement.attributes;
+        function check(code: string) {
+          const { element } = parseElement(code);
+          const [printed] = element.openingElement.attributes;
+          assert.strictEqual(printed.value.value, text);
+        }
+        attribute.value.value = text;
+        check(tabs.print(ast).code);
+        attribute.value = b.literal(text);
+        check(tabs.printGenerically(ast).code);
+      }
     });
 
     it("does not escape quotes in changed attributes", function () {
