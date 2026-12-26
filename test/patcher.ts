@@ -106,6 +106,62 @@ describe("patcher", function () {
     }
   });
 
+  it("indents nodes in a chain like the line they start on", function () {
+    const code = [
+      "  object",
+      '      .state("map", {',
+      '          foo: "bar"',
+      "      })",
+      "      .then(callback);",
+    ];
+
+    const parseChain = () => {
+      const file = parse(code.join(eol));
+      const then = file.program.body[0].expression;
+      return { file, then, state: then.callee.object };
+    };
+
+    // Reprint a node that spans several lines.
+    const changed = parseChain();
+    changed.state.arguments[1].properties.push(
+      b.property("init", b.identifier("baz"), b.literal(1)),
+    );
+    assert.strictEqual(
+      recast.print(changed.file).code,
+      [
+        "  object",
+        '      .state("map", {',
+        '          foo: "bar",',
+        "          baz: 1",
+        "      })",
+        "      .then(callback);",
+      ].join(eol),
+    );
+
+    // Replace a node on a single line with one that spans several lines.
+    const replaced = parseChain();
+    replaced.then.arguments[0] = b.functionExpression(
+      null,
+      [],
+      b.blockStatement([b.returnStatement(null)]),
+    );
+    assert.strictEqual(
+      recast.print(replaced.file).code,
+      [
+        ...code.slice(0, 4),
+        "      .then(function() {",
+        "          return;",
+        "      });",
+      ].join(eol),
+    );
+
+    // Reuse the source of a node outside of the chain.
+    assert.strictEqual(
+      recast.print(parseChain().state.arguments[1]).code,
+      ["{", '    foo: "bar"', "}"].join(eol),
+    );
+  });
+
   it("should patch return/throw/etc. arguments correctly", function () {
     const strAST = parse('return"foo"');
     const returnStmt = strAST.program.body[0];

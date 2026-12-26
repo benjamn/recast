@@ -280,6 +280,22 @@ TCp.copy = function (node) {
       this.lines.isPrecededOnlyByWhitespace(loc.start)
     ) {
       newIndent = this.indent = loc.start.column;
+    } else {
+      // A node in the middle of a line can still be indented further than its
+      // closest ancestor that starts a line, as in a chain of method calls:
+      //
+      //   object
+      //     .method({
+      //       key: value,
+      //     });
+      //
+      // Only trust the indentation of this line if the last line of the node
+      // agrees with it, because the line could also be the end of a wrapped
+      // parameter list, whose indentation says nothing about what follows.
+      const lineIndent = this.lines.getIndentAt(loc.start.line);
+      if (lineIndent === this.lines.getIndentAt(loc.end.line)) {
+        newIndent = this.indent = lineIndent;
+      }
     }
 
     // Every node.loc has a reference to the original source lines as well
