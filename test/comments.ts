@@ -883,6 +883,38 @@ function runTestsForParser(parserId: any) {
     assert.strictEqual(printer.print(ast).code, code);
   });
 
+  pit("keeps the comments around and inside an exported value", function () {
+    [
+      "export default /* a */ b;",
+      "export default b /* a */;",
+      "export default // a" + eol + "b;",
+      "export default /* a */ `b`;",
+      "export default /* a */ [];",
+      "export default /* a */ b(c);",
+      "export default b(c) /* a */;",
+      "export default /* a */ {" + eol + "  // b" + eol + "};",
+      "export default [" + eol + "  // a" + eol + "];",
+      "export /* a */ const b = 1;",
+      "export {" + eol + "  // a" + eol + "};",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
+    });
+  });
+
+  pit("can add a property to an exported object with a comment", function () {
+    const ast = recast.parse("export default {" + eol + "  // a" + eol + "};", {
+      parser,
+    });
+    ast.program.body[0].declaration.properties.push(
+      b.property("init", b.identifier("b"), b.literal(1)),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["export default {", "  // a", "  b: 1", "};"].join(eol),
+    );
+  });
+
   pit("should be pretty-printable in illegal positions", function () {
     const code = [
       "var sum = function /*anonymous*/(/*...args*/) /*int*/ {",

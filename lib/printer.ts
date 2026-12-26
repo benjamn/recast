@@ -3434,7 +3434,12 @@ function printExportDeclaration(
     ) {
       parts.push("*");
     } else if (decl.specifiers.length === 0) {
-      parts.push("{}");
+      const dangling = printDanglingComments(path, print);
+      if (dangling.isEmpty()) {
+        parts.push("{}");
+      } else {
+        parts.push("{\n", dangling.indent(options.tabWidth), "\n}");
+      }
     } else if (
       decl.specifiers[0].type === "ExportDefaultSpecifier" ||
       decl.specifiers[0].type === "ExportNamespaceSpecifier"

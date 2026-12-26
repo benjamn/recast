@@ -23,11 +23,19 @@ interface ParsedComment extends Comment {
 
 const childNodesCache = new WeakMap<Node, Node[]>();
 
+// The .loc of exported declarations, which fixFaultyLocations removes.
+const declarationLocs = new WeakMap<Node, Loc>();
+
 // TODO Move a non-caching implementation of this function into ast-types,
 // and implement a caching wrapper function here.
 function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (!node) {
     return resultArray;
+  }
+
+  const declaration = getExportedDeclaration(node);
+  if (declaration?.loc) {
+    declarationLocs.set(declaration, declaration.loc);
   }
 
   // The .loc checks below are sensitive to some of the problems that
@@ -82,11 +90,31 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   return resultArray;
 }
 
+function getExportedDeclaration(node: any) {
+  return isExportDeclaration(node) ? node.declaration : null;
+}
+
 // As efficiently as possible, decorate the comment object with
 // .precedingNode, .enclosingNode, and/or .followingNode properties, at
 // least one of which is guaranteed to be defined.
 function decorateComment(node: Node, comment: ParsedComment, lines: Lines) {
   const childNodes = getSortedChildNodes(node, lines);
+
+  // An exported declaration is not among the child nodes, because it has no
+  // .loc anymore. Without this, its own child nodes would get the comments
+  // around it, and the comments of an empty object would get lost.
+  const declaration = getExportedDeclaration(node);
+  const declarationLoc = declaration && declarationLocs.get(declaration);
+  if (declarationLoc) {
+    if (comparePos(comment.loc.end, declarationLoc.start) <= 0) {
+      comment.followingNode = declaration;
+    } else if (comparePos(declarationLoc.end, comment.loc.start) <= 0) {
+      comment.precedingNode = declaration;
+    } else {
+      decorateComment((comment.enclosingNode = declaration), comment, lines);
+    }
+    return;
+  }
 
   // Time to dust off the old binary search robes and wizard hat.
   let left = 0;
@@ -174,11 +202,6 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
 // Finds the call or function whose parentheses may hold the given comment.
 function getParensOwner(comment: ParsedComment) {
   const owner = comment.enclosingNode;
-
-  // These functions have no .loc of their own, see fixFaultyLocations.
-  if (owner?.declaration && isExportDeclaration(owner)) {
-    return owner.declaration;
-  }
   return n.Function.check(owner?.value) ? owner.value : owner;
 }
 
@@ -349,9 +372,7 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
 
   // TypeScript allows no line break between type, interface or namespace and
   // the name, so a //-style comment after the name can only lead what follows.
-  // An exported declaration has no .loc of its own, see fixFaultyLocations.
-  const enclosingNode = tiesToBreak[0].enclosingNode;
-  const declaration = enclosingNode?.declaration || enclosingNode;
+  const declaration = tiesToBreak[0].enclosingNode;
   if (
     n.TSTypeAliasDeclaration.check(declaration) ||
     n.TSInterfaceDeclaration.check(declaration) ||
