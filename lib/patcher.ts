@@ -8,6 +8,7 @@ const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
+const YieldExpression = types.namedTypes.YieldExpression;
 import {
   canOmitArrowParens,
   comparePos,
@@ -648,6 +649,25 @@ function findChildReprints(
   if (
     ReturnStatement.check(newPath.getNode()) &&
     reprints.length > originalReprintCount
+  ) {
+    return false;
+  }
+
+  // A yield expression has the same problem, but only a change at the start of an
+  // argument without parentheses can put a comment directly after yield.
+  if (
+    YieldExpression.check(newNode) &&
+    oldNode.argument?.loc &&
+    !oldPath.call((path) => path.hasParens(), "argument") &&
+    reprints
+      .slice(originalReprintCount)
+      .some(
+        ({ oldPath }) =>
+          comparePos(
+            oldPath.getValue().loc.start,
+            oldNode.argument.loc.start,
+          ) === 0,
+      )
   ) {
     return false;
   }
