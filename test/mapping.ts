@@ -8,6 +8,7 @@ const NodePath = types.NodePath;
 import { fromString } from "../lib/lines";
 import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
+import { composeSourceMaps } from "../lib/util";
 import { EOL as eol } from "os";
 
 describe("source maps", function () {
@@ -370,5 +371,19 @@ describe("source maps", function () {
 
     assert.deepStrictEqual(map.sources, ["original.js"]);
     assert.strictEqual(map.sourcesContent, undefined);
+  });
+
+  it("keeps unmapped regions when composing source maps", function () {
+    const map = composeSourceMaps(
+      { version: 3, sources: ["a.js"], names: [], mappings: "AAAA" },
+      { version: "3", sources: ["b.js"], names: [], mappings: "AAAA,K,KAAU" },
+    );
+    const smc = new sourceMap.SourceMapConsumer(map!);
+    const sourceAt = (column: number) =>
+      smc.originalPositionFor({ line: 1, column }).source;
+
+    assert.strictEqual(sourceAt(4), "a.js");
+    assert.strictEqual(sourceAt(6), null);
+    assert.strictEqual(sourceAt(10), "a.js");
   });
 });

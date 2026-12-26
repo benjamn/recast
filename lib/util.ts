@@ -110,7 +110,13 @@ export function composeSourceMaps(
   const sourcesToContents: Record<string, string> = {};
 
   smcLatter.eachMapping(function (mapping) {
+    const generated = {
+      line: mapping.generatedLine,
+      column: mapping.generatedColumn,
+    };
+
     if (mapping.originalLine === null || mapping.originalColumn === null) {
+      smg.addMapping({ generated });
       return;
     }
 
@@ -127,10 +133,7 @@ export function composeSourceMaps(
     smg.addMapping({
       source: sourceName,
       original: copyPos(origPos),
-      generated: {
-        line: mapping.generatedLine,
-        column: mapping.generatedColumn,
-      },
+      generated,
       name: mapping.name,
     });
 
