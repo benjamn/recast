@@ -10,6 +10,8 @@ import "./parens";
 import "./parser";
 import "./patcher";
 import "./precedence";
+import "./precedence-random";
+import "./precedence-table";
 import "./perf";
 import "./printer";
 import "./syntax";
