@@ -67,6 +67,10 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
     names = Object.keys(node);
   } else if (isObject.check(node)) {
     names = types.getFieldNames(node);
+    if ((node as any).type === "FunctionTypeAnnotation") {
+      // ast-types doesn't know the `this` parameter.
+      names.push("this");
+    }
   } else {
     return resultArray;
   }

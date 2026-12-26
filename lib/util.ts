@@ -328,14 +328,17 @@ export function fixFaultyLocations(node: any, lines: Lines) {
         }
       }
     }
-  } else if (node.type === "FunctionTypeParam" && !node.name) {
+  } else if (node.type === "FunctionTypeAnnotation") {
     // Babel includes the token after a parameter without a name in its .loc,
-    // such as the arrow in `A => B`.
-    const typeLoc = node.typeAnnotation?.loc;
-    if (loc && typeLoc) {
-      loc.start = copyPos(typeLoc.start);
-      loc.end = copyPos(typeLoc.end);
-    }
+    // such as the arrow in `A => B`. The `this` parameter has no name either,
+    // but its .loc is correct.
+    [...node.params, node.rest].forEach((param: any) => {
+      const typeLoc = param?.typeAnnotation?.loc;
+      if (param?.loc && typeLoc && !param.name) {
+        param.loc.start = copyPos(typeLoc.start);
+        param.loc.end = copyPos(typeLoc.end);
+      }
+    });
   }
 }
 
@@ -558,6 +561,7 @@ export function canOmitFunctionTypeParens(node: any) {
   if (
     node.params.length !== 1 ||
     param.name ||
+    node.this ||
     node.rest ||
     node.typeParameters
   ) {
@@ -587,6 +591,7 @@ export function canOmitArrowParens(node: any) {
     !param.typeAnnotation &&
     !node.rest &&
     !node.typeParameters &&
-    !node.returnType
+    !node.returnType &&
+    !node.predicate
   );
 }
