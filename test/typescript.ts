@@ -719,6 +719,77 @@ describe("TypeScript", function () {
     );
   });
 
+  it("parenthesizes as, satisfies and <T> assertions used as operands", function () {
+    const b = types.builders;
+    const id = (name: string) => b.identifier(name);
+    const type = () => b.tsTypeReference(id("T"));
+    const [x, y] = [id("x"), id("y")];
+    const asExpr = () => b.tsAsExpression(x, type());
+    const satisfies = () => b.tsSatisfiesExpression(x, type());
+    const assertion = () => b.tsTypeAssertion(type(), x);
+
+    const check = (node: any, expected: string) => {
+      const code = recast.prettyPrint(node).code;
+      assert.strictEqual(code, expected);
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(ast.program.body[0].expression.type, node.type, code);
+    };
+
+    check(b.memberExpression(asExpr(), y), "(x as T).y");
+    check(b.memberExpression(satisfies(), y), "(x satisfies T).y");
+    check(b.memberExpression(assertion(), y), "(<T> x).y");
+    check(b.callExpression(asExpr(), []), "(x as T)()");
+    check(b.newExpression(asExpr(), []), "new (x as T)()");
+    check(
+      b.taggedTemplateExpression(
+        asExpr(),
+        b.templateLiteral(
+          [b.templateElement({ raw: "", cooked: "" }, true)],
+          [],
+        ),
+      ),
+      "(x as T)``",
+    );
+    const typeArgs = b.tsTypeParameterInstantiation([type()]);
+    check(b.tsInstantiationExpression(asExpr(), typeArgs), "(x as T)<T>");
+    check(
+      b.tsInstantiationExpression(satisfies(), typeArgs),
+      "(x satisfies T)<T>",
+    );
+    check(b.tsInstantiationExpression(assertion(), typeArgs), "(<T> x)<T>");
+    check(b.unaryExpression("-", asExpr()), "-(x as T)");
+    check(b.awaitExpression(asExpr()), "await (x as T)");
+    check(b.updateExpression("++", asExpr(), false), "(x as T)++");
+    check(b.updateExpression("++", assertion(), false), "(<T> x)++");
+    check(b.assignmentExpression("=", asExpr(), y), "(x as T) = y");
+    check(b.binaryExpression("+", y, asExpr()), "y + (x as T)");
+    check(b.binaryExpression("<", y, asExpr()), "y < (x as T)");
+    check(b.binaryExpression("<", asExpr(), y), "(x as T) < y");
+    check(b.binaryExpression("|", asExpr(), y), "(x as T) | y");
+    check(b.binaryExpression("&", satisfies(), y), "(x satisfies T) & y");
+    check(b.binaryExpression("**", assertion(), y), "(<T> x) ** y");
+
+    check(b.binaryExpression("*", asExpr(), y), "(x as T) * y");
+    check(
+      b.binaryExpression("+", y, b.binaryExpression("*", asExpr(), y)),
+      "y + (x as T) * y",
+    );
+    check(b.binaryExpression("==", asExpr(), y), "x as T == y");
+    check(b.logicalExpression("||", y, asExpr()), "y || x as T");
+    check(b.binaryExpression("==", y, asExpr()), "y == x as T");
+    check(b.unaryExpression("-", assertion()), "-<T> x");
+  });
+
+  it("reprints a member object replaced by an as expression with parentheses", function () {
+    const ast = recast.parse("foo.bar;", { parser });
+    const member = ast.program.body[0].expression;
+    member.object = types.builders.tsAsExpression(
+      member.object,
+      types.builders.tsAnyKeyword(),
+    );
+    assert.strictEqual(recast.print(ast).code, "(foo as any).bar;");
+  });
+
   it("type parameters: leading line comment on first parameter", function () {
     [
       {
