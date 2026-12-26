@@ -431,6 +431,59 @@ describe("printer", function () {
     assert.strictEqual(printer.print(ast).code, arrayExprWithHoles);
   });
 
+  it("keeps the spacing between existing properties when appending one", function () {
+    const source = [
+      "set({",
+      "  a: 1,",
+      "  // items",
+      "  items: [",
+      "  ],",
+      "  b: 2,",
+      "",
+      "  c: 3",
+      "});",
+    ].join(eol);
+    const ast = parse(source);
+    const obj = ast.program.body[0].expression.arguments[0];
+    obj.properties.push(b.property("init", b.identifier("d"), b.literal(4)));
+    assert.strictEqual(
+      recast.print(ast).code,
+      source.replace("c: 3", "c: 3," + eol + "  d: 4"),
+    );
+  });
+
+  it("keeps blank lines after a property with a trailing line comment", function () {
+    const ast = parse(
+      ["set({", "  a: 1, // note", "", "", "  b: 2", "});"].join(eol),
+    );
+    const obj = ast.program.body[0].expression.arguments[0];
+    obj.properties.push(b.property("init", b.identifier("c"), b.literal(3)));
+    assert.ok(
+      recast.print(ast).code.includes(["a: 1,", "", "", "  b: 2,"].join(eol)),
+    );
+  });
+
+  it("still adds blank lines around multiline properties when pretty-printing", function () {
+    const source = ["set({", "  a: 1,", "  b: {", "    x: 2", "  }", "});"];
+    const ast = parse(source.join(eol));
+    source.splice(2, 0, "");
+    assert.strictEqual(
+      recast.prettyPrint(ast, { tabWidth: 2 }).code,
+      source.join(eol),
+    );
+  });
+
+  it("does not reuse the space occupied by a removed property", function () {
+    const ast = parse(
+      ["set({", "  a: 1,", "  b: 2,", "  c: 3", "});"].join(eol),
+    );
+    ast.program.body[0].expression.arguments[0].properties.splice(1, 1);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["set({", "  a: 1,", "  c: 3", "});"].join(eol),
+    );
+  });
+
   const objectExprWithTrailingComma = "({x: 1, y: 2,});";
   const objectExprWithoutTrailingComma =
     "({" + eol + "  x: 1," + eol + "  y: 2" + eol + "});";

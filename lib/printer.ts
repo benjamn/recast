@@ -802,7 +802,7 @@ function genericPrintNoParens(
           ? ";"
           : ",";
       const fields = [];
-      let allowBreak = false;
+      let prevMultiLine = false;
 
       if (isTypeAnnotation) {
         fields.push("indexers", "callProperties");
@@ -840,18 +840,19 @@ function genericPrintNoParens(
           }
 
           const multiLine = !isTypeAnnotation && lines.length > 1;
-          if (multiLine && allowBreak) {
-            // Similar to the logic for BlockStatement.
-            parts.push("\n");
+          if (i > 0) {
+            const gap =
+              options.reuseWhitespace &&
+              n.type === "ObjectExpression" &&
+              getOriginalPropertyGap(n.properties[i - 1], n.properties[i]);
+            parts.push(gap || (multiLine || prevMultiLine ? "\n\n" : "\n"));
           }
 
           parts.push(lines);
+          prevMultiLine = multiLine;
 
           if (i < len - 1) {
-            // Add an extra line break if the previous object property
-            // had a multi-line value.
-            parts.push(separator + (multiLine ? "\n\n" : "\n"));
-            allowBreak = !multiLine;
+            parts.push(separator);
           } else if (len !== 1 && isTypeAnnotation) {
             parts.push(separator);
           } else if (
@@ -2902,6 +2903,45 @@ function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
   }
 
   return concat(parts);
+}
+
+type NodeWithLines = types.namedTypes.Node & {
+  loc?: { lines?: Lines } | null;
+  original?: types.namedTypes.Node | null;
+};
+
+function getOriginalPropertyGap(prev: NodeWithLines, curr: NodeWithLines) {
+  const lines = prev.loc?.lines;
+  if (!lines || lines !== curr.loc?.lines) return null;
+  if (!prev.original || !curr.original) return null;
+
+  const end = util.getTrueLoc(prev, lines)?.end;
+  const start = util.getTrueLoc(curr, lines)?.start;
+  if (!end || !start || start.line <= end.line) return null;
+
+  // Only reuse whitespace between original neighbors. A removed property
+  // should not leave behind a gap the size of its former source.
+  const pos = lines.skipSpaces(end);
+  if (!pos) return null;
+
+  if (lines.charAt(pos) === ",") {
+    if (!lines.nextPos(pos, true)) return null;
+  } else {
+    // In "a: 1, // note" the comma comes before the trailing comment,
+    // so getTrueLoc already includes it.
+    const comma = prev.loc && lines.skipSpaces(prev.loc.end);
+    if (
+      !comma ||
+      lines.charAt(comma) !== "," ||
+      util.comparePos(comma, end) >= 0
+    ) {
+      return null;
+    }
+  }
+
+  return util.comparePos(pos, start) === 0
+    ? "\n".repeat(start.line - end.line)
+    : null;
 }
 
 function printStatementSequence(
