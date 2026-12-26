@@ -9,6 +9,7 @@ import "./parens-extra";
 import "./parens";
 import "./parser";
 import "./patcher";
+import "./precedence";
 import "./perf";
 import "./printer";
 import "./syntax";

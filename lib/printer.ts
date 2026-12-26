@@ -1,11 +1,7 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { isInLoopHead, printComments } from "./comments";
-import FastPath, {
-  FastPathInstance,
-  isArrowFunctionType,
-  isObjectTypeMethod,
-} from "./fast-path";
+import FastPath, { FastPathInstance } from "./fast-path";
 import { concat, fromString, fromVerbatimString, Lines } from "./lines";
 import {
   normalize as normalizeOptions,
@@ -15,6 +11,7 @@ import {
 } from "./options";
 import { getReprinter } from "./patcher";
 import * as util from "./util";
+import { isArrowFunctionType, isObjectTypeMethod } from "./precedence";
 const namedTypes = types.namedTypes;
 const isString = types.builtInTypes.string;
 const isObject = types.builtInTypes.object;
@@ -277,7 +274,7 @@ function genericPrint(
     // Nodes with decorators can't have parentheses, so we can avoid
     // computing path.needsParens() except in this case.
     if (!options.avoidRootParens) {
-      shouldAddParens = path.needsParens();
+      shouldAddParens = path.needsParens(false, false);
     }
   } else {
     parts.push(decoratorsLines);

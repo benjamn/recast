@@ -21,12 +21,15 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, {
-  FastPathInstance,
+import FastPath, { FastPathInstance } from "./fast-path";
+import {
+  endsWithInstantiation,
   functionTypeNeedsParens,
   isArrowFunctionType,
-} from "./fast-path";
+  isRestrictedOnlyByForInit,
+} from "./precedence";
 import type { ReprintFunction } from "./printer";
+const { Statement } = types.namedTypes;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
@@ -304,7 +307,8 @@ export function getReprinter(path: FastPathInstance) {
         // newNode has a different type than the oldNode, let the printer
         // decide if reprint.newPath needs parentheses, as usual.
         avoidRootParens:
-          oldNode.type === newNode.type && reprint.oldPath.hasParens(),
+          reprint.oldPath.hasGroupingParens() ||
+          (oldNode.type === newNode.type && reprint.oldPath.hasParens()),
       }).indentTail(oldNode.loc.indent);
 
       // A line break directly after throw is a syntax error.
@@ -317,7 +321,11 @@ export function getReprinter(path: FastPathInstance) {
       }
 
       const nls = needsLeadingSpace(lines, oldNode.loc, newLines);
-      const nts = needsTrailingSpace(lines, oldNode.loc, newLines);
+      const nts =
+        needsTrailingSpace(lines, oldNode.loc, newLines) ||
+        // `a<T>==b` would be tokenized as `a<T >= =b`.
+        (lines.charAt(oldNode.loc.end) === "=" &&
+          endsWithInstantiation(newNode));
 
       // If we try to replace the argument of a ReturnStatement like
       // return"asdf" with e.g. a literal null expression, we run the risk
@@ -357,10 +365,15 @@ function isUnparenthesizedThrowArgument(path: any) {
   );
 }
 
+// Pairs of characters that would change meaning if printed side by side:
+// `- -a`, `a < <T>b`, `a / /r/` and `a < !--b` (`<!--` begins a comment in
+// scripts).
+const riskyAdjoiningPairs = ["++", "--", "<<", "//", "<!"];
+
 // If the last character before oldLoc and the first character of newLines
-// are both identifier characters, or both `+` or both `-`, they must be
+// are both identifier characters, or one of riskyAdjoiningPairs, they must be
 // separated by a space, otherwise they will most likely get fused together
-// into a single token (e.g. `- -a` becoming `--a`).
+// into a single token.
 function needsLeadingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
   const posBeforeOldLoc = copyPos(oldLoc.start);
 
@@ -376,8 +389,7 @@ function needsLeadingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
     newFirstChar &&
     ((riskyAdjoiningCharExp.test(charBeforeOldLoc) &&
       riskyAdjoiningCharExp.test(newFirstChar)) ||
-      ((charBeforeOldLoc === "+" || charBeforeOldLoc === "-") &&
-        newFirstChar === charBeforeOldLoc))
+      riskyAdjoiningPairs.includes(charBeforeOldLoc + newFirstChar))
   );
 }
 
@@ -393,6 +405,11 @@ function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
   // Last character of the reprinted node.
   const newLastChar =
     newLines.prevPos(newLastPos) && newLines.charAt(newLastPos);
+
+  // A non-null assertion must not fuse with a following `=` into `!=`.
+  if (newLastChar === "!" && charAfterOldLoc === "=") {
+    return true;
+  }
 
   return (
     newLastChar &&
@@ -570,6 +587,56 @@ function findObjectReprints(
   return findChildReprints(newPath, oldPath, reprints);
 }
 
+// Source that was parsed without parentheses doesn't need them, as long as it
+// stays where it was. This returns true if the node hasn't changed, and nothing
+// that could matter has changed about the nodes around it, up to the statement
+// or parentheses that they are in.
+function isUnchangedInPlace(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+) {
+  if (!types.astNodesAreEquivalent(newPath.getValue(), oldPath.getValue())) {
+    return false;
+  }
+  const newStack = newPath.stack;
+  const ancestor = oldPath.copy();
+  // oldPath begins at the node whose source is being reused.
+  const depth = newStack.length - ancestor.stack.length;
+  while (ancestor.stack.length > 2) {
+    ancestor.stack.length -= 2;
+    const oldNode = ancestor.getValue();
+    if (isArray.check(oldNode)) continue;
+    const newNode = newStack[depth + ancestor.stack.length - 1];
+    const isSame = Object.keys(oldNode).every(
+      (key) =>
+        (typeof oldNode[key] === "object" && oldNode[key] !== null) ||
+        oldNode[key] === newNode[key],
+    );
+    if (!isSame) return false;
+    // A declaration can be in the head of a `for` loop, which matters.
+    if (Statement.check(oldNode) && oldNode.type !== "VariableDeclaration") {
+      return true;
+    }
+    if (oldNode.type === "Program") return true;
+    // The parentheses around the outermost node might not be reused.
+    if (ancestor.stack.length > 1 && ancestor.hasGroupingParens()) return true;
+  }
+  return false;
+}
+
+// Whether an expression around this one has parentheses in its source.
+function isInsideParens(path: FastPathInstance) {
+  const ancestor = path.copy();
+  while (ancestor.stack.length > 2) {
+    ancestor.stack.length -= 2;
+    const node = ancestor.getValue();
+    if (isArray.check(node)) continue;
+    if (!Expression.check(node)) return false;
+    if (ancestor.hasParens()) return true;
+  }
+  return false;
+}
+
 // Whether the source of an arrow function looks like `a => a` instead of
 // `(a) => a`.
 function lacksArrowParens(path: FastPathInstance) {
@@ -606,7 +673,9 @@ function findChildReprints(
     newPath.needsParens() &&
     !oldPath.hasParens() &&
     (newNode.type !== "FunctionTypeAnnotation" ||
-      functionTypeNeedsParens(newPath, oldPath))
+      functionTypeNeedsParens(newPath, oldPath)) &&
+    !(isRestrictedOnlyByForInit(newPath) && isInsideParens(oldPath)) &&
+    !isUnchangedInPlace(newPath, oldPath)
   ) {
     return false;
   }
