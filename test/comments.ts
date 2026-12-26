@@ -1104,6 +1104,40 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps the argument of yield when a comment is edited", function () {
+    const parenthesized = (argument: string) =>
+      ["yield (", "    /* c", "     */ " + argument, "  );"].join(eol);
+
+    [
+      ["yield /* */ a.b;", parenthesized("a.b")],
+      ["yield /* */ (a, b);", parenthesized("(a, b)")],
+      // A line break is not allowed between yield and * either.
+      ["yield /* */ * a.b;", ["yield* /* c", "   */ a.b;"].join(eol)],
+      // These can be patched.
+      [
+        "yield  (/* */ a.b);",
+        ["yield  (/* c", "           */ a.b);"].join(eol),
+      ],
+      ["yield*  /* */ a.b;", ["yield*  /* c", "           */ a.b;"].join(eol)],
+      ["/* */ yield  a.b;", ["/* c", "   */ yield  a.b;"].join(eol)],
+    ].forEach(function ([statement, expected]) {
+      const ast = recast.parse(
+        ["function* f() {", "  " + statement, "}"].join(eol),
+        { parser },
+      );
+      recast.visit(ast, {
+        visitComment(path) {
+          path.value.value = " c\n ";
+          return false;
+        },
+      });
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 2 }).code,
+        ["function* f() {", "  " + expected, "}"].join(eol),
+      );
+    });
+  });
+
   pit("doesn't change parentheses that yield already has", function () {
     const code = [
       "function* f() {",

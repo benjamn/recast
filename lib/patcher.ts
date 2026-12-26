@@ -17,6 +17,7 @@ import {
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
+  isCommentToken,
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
@@ -653,26 +654,33 @@ function findChildReprints(
     return false;
   }
 
-  // A yield expression has the same problem, but only a change at the start of an
-  // argument without parentheses can put a comment directly after yield.
+  // A yield expression has the same problem, but only with a comment directly
+  // after yield. After `yield*` or `yield (`, a line break is fine.
   if (
     YieldExpression.check(newNode) &&
-    oldNode.argument?.loc &&
-    !oldPath.call((path) => path.hasParens(), "argument") &&
-    reprints
-      .slice(originalReprintCount)
-      .some(
-        ({ oldPath }) =>
-          comparePos(
-            oldPath.getValue().loc.start,
-            oldNode.argument.loc.start,
-          ) === 0,
-      )
+    oldNode.argument &&
+    reprints.slice(originalReprintCount).some(({ oldPath }) => {
+      const { start } = oldPath.getValue().loc;
+      return (
+        comparePos(start, oldNode.loc.start) > 0 &&
+        comparePos(start, getTokenAfterYield(oldNode).loc.start) <= 0
+      );
+    })
   ) {
     return false;
   }
 
   return true;
+}
+
+// Returns the first token between yield and the code of its argument, or the
+// first token of the argument.
+function getTokenAfterYield({ loc }: any) {
+  let index = loc.start.token + 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index++;
+  }
+  return loc.tokens[index];
 }
 
 // Returns true if any two direct child nodes of node have overlapping
