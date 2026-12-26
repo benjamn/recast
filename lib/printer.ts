@@ -3084,22 +3084,25 @@ function printMethod(
       parts.push(";");
     }
   } else {
+    // Comments between the name and the parentheses belong to the function.
+    const printFunction = (path: FastPathInstance) =>
+      path.getValue() === nodeValue
+        ? concat([
+            path.call(print, "typeParameters"),
+            "(",
+            printFunctionParams(path, options, print),
+            ")",
+            path.call(print, "returnType"),
+            nodeValue.body ? " " : ";",
+            path.call(print, "body"),
+          ])
+        : print(path);
     parts.push(
-      path.call(print, "value", "typeParameters"),
-      "(",
       path.call(
-        (valuePath) => printFunctionParams(valuePath, options, print),
+        (valuePath) => printComments(valuePath, printFunction),
         "value",
       ),
-      ")",
-      path.call(print, "value", "returnType"),
     );
-
-    if (nodeValue.body) {
-      parts.push(" ", path.call(print, "value", "body"));
-    } else {
-      parts.push(";");
-    }
   }
 
   return concat(parts);

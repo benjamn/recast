@@ -519,3 +519,118 @@ describe("sibling children with shared source ranges", function () {
     },
   );
 });
+
+describe("functions of methods, getters and setters", function () {
+  const parsers = {
+    esprima: require("../parsers/esprima"),
+    acorn: require("../parsers/acorn"),
+    "flow-parser": {
+      parse: (source: string) =>
+        require("flow-parser").parse(source, {
+          tokens: true,
+          esproposal_decorators: true,
+        }),
+    },
+  };
+
+  function getMethod(ast: any) {
+    const [statement] = ast.program.body;
+    return (statement.body?.body || statement.expression.right.properties)[0];
+  }
+
+  function addParam(method: any) {
+    method.value.params.push(b.identifier("x"));
+  }
+
+  function addDefaultValue({ value: { params } }: any) {
+    params[0] = b.assignmentPattern(params[0], b.identifier("d"));
+  }
+
+  for (const [parserName, parser] of Object.entries(parsers)) {
+    function check(
+      source: string,
+      edit: (method: any) => void,
+      expected: string,
+    ) {
+      const ast = recast.parse(source, { parser });
+      edit(getMethod(ast));
+      const output = recast.print(ast).code;
+      assert.strictEqual(output, expected);
+      types.astNodesAreEquivalent.assert(
+        recast.parse(output, { parser }).program,
+        ast.program,
+      );
+    }
+
+    it(parserName + " adds a parameter to a method", function () {
+      for (const start of [
+        "class A { foo(a",
+        "class A { constructor(a",
+        "class A { static async foo(a",
+        "class A { *[foo](a",
+        "x = { foo(a",
+        "x = { async foo(a",
+      ]) {
+        check(start + ") { f( a ) } }", addParam, start + ", x) { f( a ) } }");
+      }
+    });
+
+    it(parserName + " adds a default value to a setter", function () {
+      for (const start of ["class A { set foo(a", "x = { set foo(a"]) {
+        check(
+          start + ") { f( a ) } }",
+          addDefaultValue,
+          start + " = d) { f( a ) } }",
+        );
+      }
+    });
+
+    it(parserName + " replaces the function of a getter", function () {
+      for (const start of ["class A { get foo() ", "x = { get foo() "]) {
+        check(
+          start + "{ return  1 } }",
+          (method) => {
+            method.value = b.functionExpression(null, [], b.blockStatement([]));
+          },
+          start + "{} }",
+        );
+      }
+    });
+
+    it(parserName + " prints a moved function as an expression", function () {
+      for (const source of [
+        "class A { foo() { return  1 } }",
+        "class A { get foo() { return  1 } }",
+        "x = { get foo() { return  1 } }",
+      ]) {
+        const { value } = getMethod(recast.parse(source, { parser }));
+        assert.strictEqual(
+          recast.print(b.returnStatement(value)).code,
+          "return function() { return  1 };",
+        );
+      }
+    });
+  }
+
+  it("keeps decorators, types and comments", function () {
+    for (const [source, expected] of [
+      [
+        "class A { @dec foo<T>(a: T): T { return  a } }",
+        "class A { @dec\nfoo<T>(a: T, x): T { return  a } }",
+      ],
+      [
+        "class A { foo /* b */ (a) /* c */ {} }",
+        "class A { foo/* b */ (a, x) /* c */ {} }",
+      ],
+      [
+        "class A { async foo( // b\n  a) {} }",
+        "class A { async foo(\n  // b\n  a,\n  x\n) {} }",
+      ],
+    ]) {
+      const ast = recast.parse(source, { parser: parsers["flow-parser"] });
+      addParam(getMethod(ast));
+      const { code } = recast.print(ast, { tabWidth: 2, lineTerminator: "\n" });
+      assert.strictEqual(code, expected);
+    }
+  });
+});
