@@ -1,9 +1,15 @@
 import assert from "assert";
 import * as babelParser from "@babel/parser";
 import * as recast from "../main";
+import * as flowParser from "../parsers/flow";
 import { EXPRESSION_LEVELS, kindOf } from "../lib/precedence";
 import {
   EXPRESSIONS,
+  flattenTypes,
+  FLOW_DECLARATIONS,
+  FLOW_TYPE_POSITIONS,
+  FLOW_TYPES,
+  FLOW_TYPES_NESTED_DEEPER,
   forgetParens,
   parsers,
   POSITIONS,
@@ -238,6 +244,306 @@ describe("operator precedence", function () {
       "(a ? b : c) |> d;",
     ].forEach((source) => {
       assert.strictEqual(recast.prettyPrint(parse(source)).code, source);
+    });
+  });
+
+  describe("Flow types", function () {
+    this.timeout(20000);
+
+    // Babel as recast/parsers/flow sets it up, Babel with Flow's syntax
+    // everywhere (which leaves out JSX), and Flow's own parser. They disagree
+    // about what needs parentheses, so each one judges the code it can read.
+    const judges: { [name: string]: (source: string) => any } = {
+      "recast/parsers/flow": (source) => flowParser.parse(source),
+      "Babel with all Flow syntax": (source) =>
+        babelParser.parse(source, {
+          sourceType: "module",
+          tokens: true,
+          plugins: [["flow", { all: true }]],
+        }),
+      "flow-parser": (source) => {
+        const ast = require("flow-parser").parse(source, { tokens: true });
+        assert.deepStrictEqual(ast.errors, []);
+        delete ast.errors;
+        return ast;
+      },
+    };
+    // The printer cannot print these nodes of flow-parser yet.
+    const unprintable =
+      /"type":"(DeclareVariable|PropertyDefinition|TupleTypeAnnotation)"/;
+
+    // What each parser reads in a piece of code, or null if it can't.
+    const meanings = new Map<string, string | null>();
+    const meaningTo = (judge: string, code: string) => {
+      const key = `${judge}\n${code}`;
+      let meaning = meanings.get(key);
+      if (meaning === undefined) {
+        try {
+          meaning = serialize(flattenTypes(forgetParens(judges[judge](code))));
+        } catch {
+          meaning = null;
+        }
+        meanings.set(key, meaning);
+      }
+      return meaning;
+    };
+    const fill = (position: string, type: string) =>
+      position.replace(/HOLE/g, () => `(${type})`);
+
+    Object.keys(judges).forEach((name) => {
+      it(`keep their meaning when nested (${name})`, function () {
+        let count = 0;
+        const check = (source: string) => {
+          const expected = meaningTo(name, source);
+          if (!expected || unprintable.test(expected)) return;
+          const { code } = recast.prettyPrint(
+            forgetParens(judges[name](source)),
+          );
+          // The other parsers must read the same in it, if they can read
+          // the source.
+          Object.keys(judges).forEach((judge) => {
+            const meaning = meaningTo(judge, source);
+            if (!meaning) return;
+            assert.strictEqual(
+              meaningTo(judge, code),
+              meaning,
+              `${source} became ${code} (according to ${judge})`,
+            );
+          });
+          ++count;
+        };
+        FLOW_TYPES.forEach((type) => {
+          FLOW_TYPE_POSITIONS.forEach((outer) => {
+            check(`type A = ${fill(outer, type)};`);
+            // Every declaration, and three levels, for some of the types, to
+            // keep this fast.
+            if (FLOW_TYPES_NESTED_DEEPER.includes(type)) {
+              FLOW_DECLARATIONS.forEach((declaration) =>
+                check(fill(declaration, fill(outer, type))),
+              );
+              FLOW_TYPE_POSITIONS.forEach((inner) =>
+                check(`type A = ${fill(outer, fill(inner, type))};`),
+              );
+            }
+          });
+        });
+        assert.ok(count > 5000, `only ${count} were valid`);
+      });
+    });
+
+    const check = (source: string, expected = source) =>
+      assert.strictEqual(
+        recast.prettyPrint(forgetParens(flowParser.parse(source))).code,
+        expected,
+      );
+
+    it("get parentheses where their first characters would be misread", function () {
+      // `[[` begins an internal slot.
+      check("type A = { [([K])]: X };");
+      check("type A = { [([K] | L)]: X };");
+      check("type A = { [k: [K]]: X };");
+      // `<<` is an operator here, but not after a type's name.
+      check("class C implements I<(<T>() => K)> {}");
+      check("interface I extends J<(<T>() => K)> {}");
+      check("declare class C extends B<(<T>() => K)> {}");
+      check("f?.<(<T>() => K)>();");
+      // recast/parsers/flow takes these for JSX.
+      ["new C<(<T>() => K)>();", "f<<T>() => K>();"].forEach((source) =>
+        assert.strictEqual(
+          recast.prettyPrint(
+            forgetParens(judges["Babel with all Flow syntax"](source)),
+          ).code,
+          source,
+        ),
+      );
+      check("type A = G<<T>() => K>;");
+      check("class C extends B<<T>() => K> {}");
+      check("class C implements I<X, <T>() => K> {}");
+      // A parameter without a name that looks like one with: `(a?: K)`.
+      check("type A = (X, ((?K)[])) => Y;");
+      check("type A = (X, ([?K])) => Y;");
+      check("type A = (...((?K)[])) => X;");
+      check("type A = { m(((?K)[])): X };");
+      check("type A = { (([?K])): X };");
+      check("declare function f(((?K) => X)): Y;");
+      check("declare function f((<T>() => K)): X;");
+      check("type A = (?K)[] => Y;");
+      check("type A = ([?K], X) => Y;");
+      check("type A = (X, (K | L)[]) => Y;");
+      check("type A = (X, <T>() => K) => Y;");
+      // `??` is an operator where a type isn't expected.
+      check("type A = (X, ?(?K)) => Y;");
+      check("declare function f(?(?K)): X;");
+      check("declare export default ?(?K);");
+      check("declare export default (<T>() => K);");
+      check("type A = (??K) => Y;");
+      check("type A = ??K;");
+    });
+
+    it("end an optional indexed access with parentheses", function () {
+      check('type A = (K?.["a"][])["p"];');
+      check('type A = (K?.["a"][][])["p"];');
+      check('type A = K?.["a"][]["p"];');
+      check('type A = K?.["a"][]?.["p"];');
+      check('type A = (K?.["a"])["p"][];');
+    });
+
+    it("get parentheses in the return type of an arrow function", function () {
+      check("x = (a): { p: (K => L) } => b;");
+      check("x = (a): { m(): (K => L) } => b;");
+      check("x = (a): { m((K => L)): X } => b;");
+      check("x = (a): X[(K => L)] => b;");
+      check("x = (a): { p: ((K, L) => M) } => b;");
+      check("x = (a): { p: (c: (K => L)) => M } => b;");
+      check("x = (a): (K => L) => b;");
+      // These are function types whatever follows them.
+      check("x = (a): { p: () => K } => b;");
+      check("x = (a): { p: (c: K) => L } => b;");
+      check("x = (a): { p: <T>(T) => L } => b;");
+      check("x = (a): { m(K): L } => b;");
+      // Brackets and type arguments begin anew.
+      check("x = (a): [K => L] => b;");
+      check("x = (a): G<K => L> => b;");
+      check("x = (a): { p: G<K => L> } => b;");
+      // Other return types and annotations are not affected.
+      check("function f(): { p: K => L } {}");
+      check("x = (a: { p: K => L }) => b;");
+    });
+
+    it("keep an assignment in a type cast within parentheses", function () {
+      check("x = ((k = l): U);");
+      check("x = ((k += l): U);");
+      check("x = (k ? l : m: U);");
+      check("x = (() => k: U);");
+    });
+
+    function edit(source: string, replacement: any, parser: any = flowParser) {
+      const ast = recast.parse(source, { parser });
+      let found = false;
+      visit(ast, {
+        visitGenericTypeAnnotation(path) {
+          if ((path.node.id as any).name !== "HOLE") return this.traverse(path);
+          found = true;
+          path.replace(replacement);
+          return false;
+        },
+      });
+      assert.ok(found);
+      return recast.print(ast).code;
+    }
+    const nullable = () =>
+      b.nullableTypeAnnotation(
+        b.genericTypeAnnotation(b.identifier("N"), null),
+      );
+    const flowParserItself = {
+      parse: (source: string) =>
+        require("flow-parser").parse(source, { tokens: true }),
+    };
+    const bothParsers = [flowParser, flowParserItself];
+
+    it("get parentheses when they are put into existing code", function () {
+      bothParsers.forEach((parser) => {
+        const check = (source: string, replacement: any, expected: string) =>
+          assert.strictEqual(edit(source, replacement, parser), expected);
+        // The parentheses of a parameter list group nothing.
+        check(
+          "type A = { m(HOLE[]): X };",
+          nullable(),
+          "type A = { m(((?N)[])): X };",
+        );
+        check(
+          "type A = { (HOLE[]): X };",
+          nullable(),
+          "type A = { (((?N)[])): X };",
+        );
+        check(
+          "declare function f(HOLE[]): X;",
+          nullable(),
+          "declare function f(((?N)[])): X;",
+        );
+        check("type A = { m(HOLE): X };", nullable(), "type A = { m(?N): X };");
+        check(
+          "type A = { m((HOLE)[]): X };",
+          nullable(),
+          "type A = { m(((?N)[])): X };",
+        );
+        // Those of the first parameter before an arrow do.
+        check("type A = (HOLE[]) => X;", nullable(), "type A = ((?N)[]) => X;");
+        check(
+          "type A = (X, HOLE[]) => Y;",
+          nullable(),
+          "type A = (X, ((?N)[])) => Y;",
+        );
+        check("type A = (X, HOLE) => Y;", nullable(), "type A = (X, ?N) => Y;");
+        // A second pair, where one pair looks like `(a?: K)`.
+        check(
+          "type A = (X, (HOLE)) => Y;",
+          nullable(),
+          "type A = (X, ((?N))) => Y;",
+        );
+        check(
+          "declare function f(X, (HOLE)): Y;",
+          nullable(),
+          "declare function f(X, ((?N))): Y;",
+        );
+        check("type A = ((HOLE)) => Y;", nullable(), "type A = (?N) => Y;");
+        check(
+          "type A = { [HOLE]: X };",
+          b.tupleTypeAnnotation([
+            b.genericTypeAnnotation(b.identifier("N"), null),
+          ]),
+          "type A = { [([N])]: X };",
+        );
+      });
+    });
+
+    it("stay as they are where their parser needed no parentheses", function () {
+      // Flow's own parser takes all of these, and Babel takes none.
+      [
+        "x = (a): { p: K => L } => b;",
+        "x = (a): { p: (K, L) => M }[] => b;",
+        "class C implements I<<T>() => K> {}",
+        "interface I extends J<<T>() => K> {}",
+        "declare function f([?K]): X;",
+        "declare function f(<T>() => K): X;",
+        "type A = (X, [?K]) => Y;",
+        "declare export default <T>() => K;",
+        "declare export default ??K;",
+        "x = (k = l: U);",
+      ].forEach((source) => {
+        const ast = recast.parse(`${source}\nq;`, { parser: flowParserItself });
+        ast.program.body[1].expression = b.identifier("r");
+        assert.strictEqual(recast.print(ast).code, `${source}\nr;`);
+      });
+
+      // An edit within such a type does not add them either.
+      assert.strictEqual(
+        edit(
+          "x = (a): { p: K => HOLE } => b;",
+          b.genericTypeAnnotation(b.identifier("N"), null),
+          flowParserItself,
+        ),
+        "x = (a): { p: K => N } => b;",
+      );
+      assert.strictEqual(
+        edit("x = (a): { p: (K) => HOLE } => b;", nullable(), flowParserItself),
+        "x = (a): { p: K => ?N } => b;",
+      );
+      assert.strictEqual(
+        edit(
+          "x = (a): { p: (X, K) => HOLE } => b;",
+          nullable(),
+          flowParserItself,
+        ),
+        "x = (a): { p: (X, K) => ?N } => b;",
+      );
+    });
+
+    it("do not get a space after the `<` of type arguments", function () {
+      assert.strictEqual(
+        edit("type A = G<<T>() => HOLE>;", nullable()),
+        "type A = G<<T>() => ?N>;",
+      );
     });
   });
 

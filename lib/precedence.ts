@@ -716,11 +716,28 @@ function flowTypeNeedsParens(path: FastPathInstance, parent: any) {
     path.getName() === "objectType";
 
   switch (path.getValue().type) {
+    case "ArrayTypeAnnotation": {
+      // `O?.['x'][]['y']` is one optional chain, unlike `(O?.['x'][])['y']`.
+      let { elementType } = path.getValue();
+      while (elementType.type === "ArrayTypeAnnotation") {
+        ({ elementType } = elementType);
+      }
+      return (
+        isIndexed &&
+        parent.type === "IndexedAccessType" &&
+        elementType.type === "OptionalIndexedAccessType"
+      );
+    }
     case "OptionalIndexedAccessType":
       // `(O?.['x'])['y']` is distinct from `O?.['x']['y']`.
       return isIndexed && parent.type === "IndexedAccessType";
     case "NullableTypeAnnotation":
-      return isIndexed || parent.type === "ArrayTypeAnnotation";
+      return (
+        isIndexed ||
+        parent.type === "ArrayTypeAnnotation" ||
+        (parent.type === "NullableTypeAnnotation" &&
+          startsWhereTokensDiffer(getParentPath(path)!))
+      );
     case "IntersectionTypeAnnotation":
       return (
         isIndexed ||
@@ -772,6 +789,248 @@ export function isArrowFunctionType(path: FastPathInstance) {
   );
 }
 
+// In the return type of an arrow function, Babel only takes `(A) => B` for a
+// function type if it is within parentheses, brackets or type arguments, as
+// in `(a): { p: (A => B) } => a`. Otherwise `(A)` is a type of its own, and
+// the arrow that follows belongs to the arrow function. If `oldPath` is
+// given, types around it that have parentheses in the source keep them.
+function isBareInArrowReturnType(
+  path: FastPathInstance,
+  oldPath: FastPathInstance | null,
+) {
+  const node = path.getValue();
+  if (
+    findingStartOfFlowType ||
+    node.typeParameters ||
+    !node.params.length ||
+    node.params[0].name ||
+    !isInArrowReturnType(path) ||
+    oldPath?.hasParens() ||
+    !isArrowFunctionType(path)
+  ) {
+    return false;
+  }
+
+  // Parentheses around a type in between begin anew as well.
+  for (;;) {
+    path = getParentPath(path)!;
+    if (path.getValue().type === "TypeAnnotation") return true;
+    oldPath = oldPath && getParentPath(oldPath);
+    if (oldPath?.hasParens() || path.needsParens()) return false;
+  }
+}
+
+// Whether a type is in the return type of an arrow function, with no
+// brackets or type arguments around it there.
+function isInArrowReturnType(path: FastPathInstance) {
+  const { stack } = path;
+  for (let i = stack.length - 3; i >= 0; i -= 2) {
+    const parent = stack[i];
+    if (Array.isArray(parent)) continue;
+    switch (parent.type) {
+      case "TupleTypeAnnotation":
+      case "TypeParameterInstantiation":
+        return false;
+      case "TypeAnnotation":
+        return (
+          stack[i - 1] === "returnType" &&
+          stack[i - 2]?.type === "ArrowFunctionExpression"
+        );
+    }
+    if (kindOf(parent).isStatement) return false;
+  }
+  return false;
+}
+
+let findingStartOfFlowType = false;
+
+// What the code of a Flow type begins with, apart from parentheses of its
+// own: "(?" for `(?A)[]`, "[?" for `[?A]`, "<" for `<T>() => A`, and so on.
+// Only the characters that are asked about below are told apart.
+function startOfFlowType(path: FastPathInstance): string {
+  const node = path.getValue();
+  switch (node.type) {
+    case "NullableTypeAnnotation":
+      return "?" + startOfChild(path, "typeAnnotation")[0];
+    case "TupleTypeAnnotation":
+      return (
+        "[" + (node.types?.length ? startOfChild(path, "types", 0)[0] : "]")
+      );
+    case "ArrayTypeAnnotation":
+      return startOfChild(path, "elementType");
+    case "IndexedAccessType":
+    case "OptionalIndexedAccessType":
+      return startOfChild(path, "objectType");
+    case "IntersectionTypeAnnotation":
+    case "UnionTypeAnnotation":
+      return startOfChild(path, "types", 0);
+    case "FunctionTypeAnnotation": {
+      if (node.typeParameters) return "<";
+      const [param] = node.params;
+      if (!param) return node.rest ? "(." : "()";
+      if (param.name) return "(a";
+      const start = startOfChild(path, "params", 0, "typeAnnotation");
+      return node.params.length === 1 &&
+        !node.rest &&
+        isArrowFunctionType(path) &&
+        path.getParentNode()?.type !== "NullableTypeAnnotation" &&
+        param.typeAnnotation.type !== "FunctionTypeAnnotation" &&
+        param.typeAnnotation.type !== "IntersectionTypeAnnotation" &&
+        param.typeAnnotation.type !== "NullableTypeAnnotation" &&
+        param.typeAnnotation.type !== "UnionTypeAnnotation"
+        ? start // Printed as `A => B`.
+        : "(" + start[0];
+    }
+    default:
+      return "a";
+  }
+}
+
+function startOfChild(path: FastPathInstance, ...names: any[]): string {
+  return path.call(
+    (childPath: FastPathInstance) => {
+      // Whether a function type is bare in a return type can depend on the
+      // parentheses that are being decided here, so leave that out.
+      const outermost = !findingStartOfFlowType;
+      findingStartOfFlowType = true;
+      try {
+        return childPath.needsParens()
+          ? "(" + startOfFlowType(childPath)[0]
+          : startOfFlowType(childPath);
+      } finally {
+        if (outermost) findingStartOfFlowType = false;
+      }
+    },
+    ...names,
+  );
+}
+
+// A function type with an arrow can begin with any type in parentheses.
+function isFirstParamOfArrow(paramPath: FastPathInstance) {
+  const functionPath = getParentPath(paramPath);
+  return (
+    !!functionPath &&
+    functionPath.getValue().params[0] === paramPath.getValue() &&
+    isArrowFunctionType(functionPath)
+  );
+}
+
+// Whether a type begins a parameter without a name or a default export. The
+// tokenizer is not expecting a type there, so it takes `??` for an operator.
+function startsWhereTokensDiffer(path: FastPathInstance) {
+  for (;;) {
+    const parentPath = getParentPath(path);
+    if (!parentPath) return false;
+    const parent = parentPath.getValue();
+    switch (parent.type) {
+      case "IntersectionTypeAnnotation":
+      case "UnionTypeAnnotation":
+        if (path.getName() !== 0) return false;
+        break;
+      case "FunctionTypeParam":
+        return !parent.name && !isFirstParamOfArrow(parentPath);
+      case "DeclareExportDeclaration":
+        return true;
+      default:
+        return false;
+    }
+    path = parentPath;
+  }
+}
+
+// Positions where the first characters of a Flow type would be taken for
+// something else.
+function startOfFlowTypeNeedsParens(
+  path: FastPathInstance,
+  parent: any,
+  name: any,
+) {
+  switch (parent.type) {
+    case "ObjectTypeIndexer":
+      // `{ [[A]]: B }` has an internal slot.
+      return name === "key" && !parent.id && startOfFlowType(path)[0] === "[";
+
+    case "TypeParameterInstantiation": {
+      // `f?.<<T>() => A>()` has a shift operator, as `implements A<<T>...`
+      // and `interface A extends B<<T>...` have for Babel, which also takes
+      // `new A<<T>() => B>()` for `(new A<...>)()`.
+      const owner = path.getParentNode(1);
+      return (
+        name === 0 &&
+        (owner?.type === "ClassImplements" ||
+          owner?.type === "InterfaceExtends" ||
+          owner?.type === "NewExpression" ||
+          owner?.type === "OptionalCallExpression" ||
+          // ESTree has a ChainExpression around this.
+          (owner?.type === "CallExpression" && owner.optional === true)) &&
+        startOfFlowType(path)[0] === "<"
+      );
+    }
+
+    case "DeclareExportDeclaration":
+      // Babel takes `<` for the start of a JSX element here.
+      return name === "declaration" && startOfFlowType(path)[0] === "<";
+
+    case "FunctionTypeParam": {
+      if (name !== "typeAnnotation" || parent.name) return false;
+      const start = startOfFlowType(path);
+      // `(?A)[]` and `[?A]` look like a parameter with a name: `(a?: A)`.
+      return isFirstParamOfArrow(getParentPath(path)!)
+        ? false
+        : start === "(?" ||
+            start === "[?" ||
+            (start[0] === "<" &&
+              getParentPath(path)!.getParentNode(3)?.type ===
+                "DeclareFunction");
+    }
+
+    default:
+      return false;
+  }
+}
+
+// `(A, (?B)) => C` has a parameter with a name that is missing, so a nullable
+// type that is a parameter itself needs a second pair of parentheses.
+export function needsTwoPairsOfParens(path: FastPathInstance) {
+  const parent = path.getParentNode();
+  return (
+    parent?.type === "FunctionTypeParam" &&
+    !parent.name &&
+    path.getName() === "typeAnnotation" &&
+    startOfFlowType(path)[0] === "?" &&
+    !isFirstParamOfArrow(getParentPath(path)!)
+  );
+}
+
+// Not every parser needs the parentheses that the start of a Flow type calls
+// for: Flow's own takes `implements A<<T>() => B>`. This returns true if the
+// type was parsed without them in the same kind of place, so that its source
+// can be kept.
+export function wasParsedWithoutParensAtStart(
+  path: FastPathInstance,
+  oldPath: FastPathInstance,
+) {
+  const reason = reasonForParensAtStart(path);
+  return reason !== null && reason === reasonForParensAtStart(oldPath);
+}
+
+function reasonForParensAtStart(path: FastPathInstance): string | null {
+  const node = path.getValue();
+  const parent = path.getParentNode();
+  if (!parent) return null;
+  if (node.type === "AssignmentExpression") {
+    return parent.type === "TypeCastExpression" ? parent.type : null;
+  }
+  if (startOfFlowTypeNeedsParens(path, parent, path.getName())) {
+    return parent.type + startOfFlowType(path);
+  }
+  return node.type === "NullableTypeAnnotation" &&
+    parent.type === "NullableTypeAnnotation" &&
+    startsWhereTokensDiffer(getParentPath(path)!)
+    ? "??"
+    : null;
+}
+
 // The return type of a function type extends as far as possible, so it needs
 // parentheses if something follows that would become part of it. That can come
 // from further up, as in `?(() => void) | A`. If `oldPath` is given, types
@@ -780,6 +1039,18 @@ export function functionTypeNeedsParens(
   path: FastPathInstance,
   oldPath: FastPathInstance | null = null,
 ) {
+  const parent = path.getParentNode();
+  if (
+    (parent && startOfFlowTypeNeedsParens(path, parent, path.getName())) ||
+    (isBareInArrowReturnType(path, oldPath) &&
+      // Flow's own parser takes most of these as they are.
+      !(
+        oldPath?.getValue().type === "FunctionTypeAnnotation" &&
+        isBareInArrowReturnType(oldPath, oldPath)
+      ))
+  ) {
+    return true;
+  }
   for (;;) {
     const parentPath = getParentPath(path);
     if (
@@ -842,9 +1113,11 @@ export function grammarRequiresParens(
   }
 
   // Flow types. TypeScript has TSParenthesizedType nodes instead.
+  if (startOfFlowTypeNeedsParens(path, parent, name)) return true;
   switch (node.type) {
     case "FunctionTypeAnnotation":
       return functionTypeNeedsParens(path);
+    case "ArrayTypeAnnotation":
     case "IntersectionTypeAnnotation":
     case "NullableTypeAnnotation":
     case "OptionalIndexedAccessType":
@@ -911,6 +1184,10 @@ export function grammarRequiresParens(
 
     case "BinaryExpression":
       return node.operator === "in" && isInsideForInit(path);
+
+    // Babel doesn't take `(a = b: T)`, unlike Flow's own parser.
+    case "AssignmentExpression":
+      return parent.type === "TypeCastExpression" && name === "expression";
 
     // These begin a declaration, block or loop at the start of a statement.
     case "ClassExpression":

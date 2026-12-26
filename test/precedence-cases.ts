@@ -296,3 +296,114 @@ export function unwrapTypes(node: any): any {
   });
   return node;
 }
+
+export const FLOW_TYPES = [
+  "K",
+  "?K",
+  "??K",
+  "K | L",
+  "K & L",
+  "?K | L",
+  "() => K",
+  "K => L",
+  "(K) => L | M",
+  "(a: K) => L",
+  "(...K) => L",
+  "() => ?K",
+  "() => () => K",
+  "<U>(U) => K",
+  "K[]",
+  "?K[]",
+  'K["a"]',
+  'K?.["a"]',
+  "typeof k",
+  "[K]",
+  "[?K]",
+  "{ a: K }",
+  "{ a: K => L }",
+  "G<K => L>",
+];
+export const FLOW_TYPES_NESTED_DEEPER = [
+  "K",
+  "?K",
+  "K | L",
+  "K => L",
+  'K?.["a"]',
+  "[?K]",
+  "<U>(U) => K",
+];
+export const FLOW_TYPE_POSITIONS = [
+  "HOLE",
+  "?HOLE",
+  "HOLE[]",
+  "HOLE | X",
+  "X | HOLE",
+  "HOLE & X",
+  "X & HOLE",
+  'HOLE["p"]',
+  "X[HOLE]",
+  'HOLE?.["p"]',
+  "X?.[HOLE]",
+  "G<HOLE>",
+  "G<X, HOLE>",
+  "[HOLE]",
+  "[X, HOLE]",
+  "{ a: HOLE }",
+  "{ [HOLE]: X }",
+  "{ [k: HOLE]: X }",
+  "{ ...HOLE }",
+  "{ m(): HOLE }",
+  "{ m(HOLE): X }",
+  "{ m(X, HOLE): X }",
+  "{ (HOLE): X }",
+  "() => HOLE",
+  "(a: HOLE) => X",
+  "HOLE => X",
+  "(X, HOLE) => Y",
+  "(...HOLE) => X",
+  "<T: HOLE>() => X",
+];
+export const FLOW_DECLARATIONS = [
+  "type A = HOLE;",
+  "opaque type A: HOLE = X;",
+  "let v: HOLE;",
+  "function f(a: HOLE): X {}",
+  "function f(): HOLE {}",
+  "class C { p: HOLE }",
+  "class C extends B<HOLE> {}",
+  "class C implements I<HOLE> {}",
+  "interface I extends J<HOLE> { p: HOLE }",
+  "declare function f(): HOLE;",
+  "declare function f(HOLE): X;",
+  "declare function f(X, HOLE): X;",
+  "declare class C extends B<HOLE> { m(HOLE): X }",
+  "declare export default HOLE;",
+  "declare module.exports: HOLE;",
+  "(k: HOLE).p;",
+  "f<HOLE>();",
+  "new C<HOLE>();",
+  "f?.<HOLE>();",
+  "x = (a): HOLE => b;",
+  "x = async (a): HOLE => b;",
+  "x = (a: HOLE) => b;",
+  "x = <T: HOLE>(a: T): HOLE => b;",
+  "x = c ? (a): HOLE => b : d;",
+  "x = (a = (b): HOLE => c): X => d;",
+];
+
+// `(K | L) | M` and `K | L | M` are the same type.
+export function flattenTypes(node: any): any {
+  if (!node || typeof node !== "object") return node;
+  Object.keys(node).forEach((key) => {
+    if (key !== "loc" && key !== "tokens") node[key] = flattenTypes(node[key]);
+  });
+  if (
+    node.type === "UnionTypeAnnotation" ||
+    node.type === "IntersectionTypeAnnotation"
+  ) {
+    node.types = node.types.flatMap((type: any) =>
+      type.type === node.type ? type.types : [type],
+    );
+  }
+  return node;
+}

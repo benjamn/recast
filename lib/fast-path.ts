@@ -1,6 +1,11 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
-import { grammarRequiresParens, kindOf, parentOwnsParens } from "./precedence";
+import {
+  grammarRequiresParens,
+  kindOf,
+  parentOwnsParens,
+  isObjectTypeMethod,
+} from "./precedence";
 import * as util from "./util";
 
 const n = types.namedTypes;
@@ -246,7 +251,7 @@ FPp.hasParens = function () {
     if (nextToken.value === ")") {
       // If the node preceded by a `(` token and followed by a `)` token,
       // then of course it has parentheses.
-      return true;
+      return !isFlowMethodParameterList(this, prevToken);
     }
 
     // If this is one of the few Expression types that can't come first in
@@ -269,6 +274,34 @@ FPp.hasParens = function () {
   return false;
 };
 
+// In `{ m(A): B }` and `declare function f(A): B`, the parentheses around `A`
+// are those of the parameter list. Unlike those of `(A) => B`, they never
+// group a type, so `A` has none of its own.
+function isFlowMethodParameterList(path: FastPathInstance, openingToken: any) {
+  // The path is that of the parameter or of its type, which begin together.
+  const depth = path.getNode().type === "FunctionTypeParam" ? 0 : 1;
+  const param = depth ? path.getParentNode() : path.getNode();
+  if (param?.type !== "FunctionTypeParam" || param.name) return false;
+  const functionType = path.getParentNode(depth);
+  const owner = path.getParentNode(depth + 1);
+  if (
+    functionType?.type !== "FunctionTypeAnnotation" ||
+    functionType.params[0] !== param ||
+    !(
+      n.ObjectTypeCallProperty.check(owner) ||
+      isObjectTypeMethod(owner) ||
+      n.DeclareFunction.check(path.getParentNode(depth + 3))
+    )
+  ) {
+    return false;
+  }
+  const { loc, typeParameters } = functionType;
+  const index = typeParameters?.loc
+    ? typeParameters.loc.end?.token
+    : loc?.start?.token;
+  return !loc?.tokens || loc.tokens[index] === openingToken;
+}
+
 // Like hasParens, but ignores parentheses that belong to the syntax of the
 // parent, such as those in `f(x)` and `if (x)`.
 FPp.hasGroupingParens = function () {
@@ -276,6 +309,7 @@ FPp.hasGroupingParens = function () {
   const prev = this.getPrevToken(node);
   const next = this.getNextToken(node);
   if (!prev || !next || prev.value !== "(" || next.value !== ")") return false;
+  if (isFlowMethodParameterList(this, prev)) return false;
   const name = this.getName();
   const field =
     typeof name === "number" ? this.stack[this.stack.length - 4] : name;

@@ -27,6 +27,8 @@ import {
   functionTypeNeedsParens,
   isArrowFunctionType,
   isRestrictedOnlyByForInit,
+  needsTwoPairsOfParens,
+  wasParsedWithoutParensAtStart,
 } from "./precedence";
 import type { ReprintFunction } from "./printer";
 const { Statement } = types.namedTypes;
@@ -299,6 +301,7 @@ export function getReprinter(path: FastPathInstance) {
         patcher.deleteComments(oldNode);
       }
 
+      const hasGroupingParens = reprint.oldPath.hasGroupingParens();
       let newLines = print(reprint.newPath, {
         includeComments: needToPrintNewPathWithComments,
         // If the oldNode we're replacing already had parentheses, we may
@@ -307,9 +310,23 @@ export function getReprinter(path: FastPathInstance) {
         // newNode has a different type than the oldNode, let the printer
         // decide if reprint.newPath needs parentheses, as usual.
         avoidRootParens:
-          reprint.oldPath.hasGroupingParens() ||
-          (oldNode.type === newNode.type && reprint.oldPath.hasParens()),
+          hasGroupingParens ||
+          (oldNode.type === newNode.type &&
+            (reprint.oldPath.hasParens() ||
+              // The source shows which parentheses its parser can do without.
+              (newNode.type === "FunctionTypeAnnotation" &&
+                !newNode.extra?.parenthesized &&
+                !functionTypeNeedsParens(reprint.newPath, reprint.oldPath)))),
       }).indentTail(oldNode.loc.indent);
+
+      if (
+        newNode.type === "FunctionTypeParam"
+          ? reprint.oldPath.hasParens() &&
+            reprint.newPath.call(needsTwoPairsOfParens, "typeAnnotation")
+          : hasGroupingParens && needsTwoPairsOfParens(reprint.newPath)
+      ) {
+        newLines = linesModule.concat(["(", newLines, ")"]);
+      }
 
       // A line break directly after throw is a syntax error.
       if (
@@ -320,7 +337,10 @@ export function getReprinter(path: FastPathInstance) {
         newLines = linesModule.concat(["(", newLines, ")"]);
       }
 
-      const nls = needsLeadingSpace(lines, oldNode.loc, newLines);
+      const nls =
+        needsLeadingSpace(lines, oldNode.loc, newLines) &&
+        // `A<<T>() => B>` is fine where it doesn't get parentheses.
+        newNode.type !== "FunctionTypeAnnotation";
       const nts =
         needsTrailingSpace(lines, oldNode.loc, newLines) ||
         // `a<T>==b` would be tokenized as `a<T >= =b`.
@@ -350,7 +370,12 @@ export function getReprinter(path: FastPathInstance) {
     const patchedLines = patcher.get(origLoc).indentTail(-orig.loc.indent);
 
     if (path.needsParens()) {
-      return linesModule.concat(["(", patchedLines, ")"]);
+      const pairs = needsTwoPairsOfParens(path) ? 2 : 1;
+      return linesModule.concat([
+        "(".repeat(pairs),
+        patchedLines,
+        ")".repeat(pairs),
+      ]);
     }
 
     return patchedLines;
@@ -675,6 +700,7 @@ function findChildReprints(
     (newNode.type !== "FunctionTypeAnnotation" ||
       functionTypeNeedsParens(newPath, oldPath)) &&
     !(isRestrictedOnlyByForInit(newPath) && isInsideParens(oldPath)) &&
+    !wasParsedWithoutParensAtStart(newPath, oldPath) &&
     !isUnchangedInPlace(newPath, oldPath)
   ) {
     return false;

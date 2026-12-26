@@ -11,7 +11,11 @@ import {
 } from "./options";
 import { getReprinter } from "./patcher";
 import * as util from "./util";
-import { isArrowFunctionType, isObjectTypeMethod } from "./precedence";
+import {
+  isArrowFunctionType,
+  isObjectTypeMethod,
+  needsTwoPairsOfParens,
+} from "./precedence";
 const namedTypes = types.namedTypes;
 const isString = types.builtInTypes.string;
 const isObject = types.builtInTypes.object;
@@ -280,14 +284,16 @@ function genericPrint(
     parts.push(decoratorsLines);
   }
 
+  const pairs = shouldAddParens && needsTwoPairsOfParens(path) ? 2 : 1;
+
   if (shouldAddParens) {
-    parts.unshift("(");
+    parts.unshift("(".repeat(pairs));
   }
 
   parts.push(linesWithoutParens);
 
   if (shouldAddParens) {
-    parts.push(")");
+    parts.push(")".repeat(pairs));
   }
 
   return concat(parts);
