@@ -376,6 +376,45 @@ describe("type syntax", function () {
     );
   });
 
+  [
+    "function f(): () => void {}",
+    "function f(): () => () => void {}",
+    "function f(): (cb: () => void) => () => void {}",
+    "function f(): (() => void) => () => void {}",
+    "function f(m: (cb: () => void) => () => void): void {}",
+    "declare function f(): () => void;",
+    "declare function f(): (cb: () => void) => () => void;",
+    "declare function f(): (() => void) => () => void;",
+    "declare function f(m: (cb: () => void) => () => void): void;",
+    "declare function f((() => void) => () => void): void;",
+    "declare export default (x: A) => B;",
+    "type T = A => B => C;",
+    "type T = Array<() => void>;",
+    "type T = { [k: string]: () => void };",
+    "type T = { m(): void };",
+    "type T = { m: () => void };",
+    "type T = { get a(): A };",
+    "type T = { set a(b: A): void };",
+    "class A<T: number> {}",
+    "class A<T: () => void> {}",
+    "declare class C { constructor(): void }",
+    "declare class C { f(): D }",
+    "declare class C { [number]: string }",
+    "declare class C { [key: number]: string }",
+    "declare class C { static make(): C }",
+    "declare class C { static make: () => C }",
+    "declare class C { static instance: C }",
+    "declare class C { [[slot]]: any }",
+    "declare class C { [[slot]]?: any }",
+    "declare class C { [[slot]](arg: any): any }",
+    "declare class C { static [[slot]]: () => any }",
+    "declare class C { static [[slot]](arg: any): any }",
+  ].forEach((source) => {
+    it(`prints ${source}`, () => {
+      check(source, flowParserParseOptions);
+    });
+  });
+
   it("can pretty-print [Optional]IndexedAccessType AST nodes", () => {
     check("type A = Obj?.['a'];", flowParserParseOptions);
     check("type B = Array<string>?.[number];", flowParserParseOptions);

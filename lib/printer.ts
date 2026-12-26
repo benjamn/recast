@@ -1776,7 +1776,8 @@ function genericPrintNoParens(
     // transformed away before printing.
     case "TypeAnnotation":
       if (n.typeAnnotation) {
-        if (n.typeAnnotation.type !== "FunctionTypeAnnotation") {
+        // In `declare function f(): void`, the type follows the name directly.
+        if (!namedTypes.DeclareFunction.check(path.getParentNode(1))) {
           parts.push(": ");
         }
         parts.push(path.call(print, "typeAnnotation"));
@@ -1964,18 +1965,9 @@ function genericPrintNoParens(
       const parent = path.getParentNode(0);
       const isArrowFunctionTypeAnnotation = !(
         namedTypes.ObjectTypeCallProperty.check(parent) ||
-        (namedTypes.ObjectTypeInternalSlot.check(parent) && parent.method) ||
+        isObjectTypeMethod(parent) ||
         namedTypes.DeclareFunction.check(path.getParentNode(2))
       );
-
-      const needsColon =
-        isArrowFunctionTypeAnnotation &&
-        !namedTypes.FunctionTypeParam.check(parent) &&
-        !namedTypes.TypeAlias.check(parent);
-
-      if (needsColon) {
-        parts.push(": ");
-      }
 
       const params = printFunctionParams(path, options, print);
       const needsParens =
@@ -2098,10 +2090,12 @@ function genericPrintNoParens(
 
     case "ObjectTypeProperty":
       return concat([
+        n.static ? "static " : "",
+        n.kind === "get" || n.kind === "set" ? n.kind + " " : "",
         printVariance(path, print),
         path.call(print, "key"),
         n.optional ? "?" : "",
-        ": ",
+        isObjectTypeMethod(n) ? "" : ": ",
         path.call(print, "value"),
       ]);
 
@@ -2112,7 +2106,7 @@ function genericPrintNoParens(
         path.call(print, "id"),
         "]]",
         n.optional ? "?" : "",
-        n.value.type !== "FunctionTypeAnnotation" ? ": " : "",
+        isObjectTypeMethod(n) ? "" : ": ",
         path.call(print, "value"),
       ]);
 
@@ -2214,7 +2208,11 @@ function genericPrintNoParens(
       parts.push(path.call(print, "name"));
 
       if (n.bound) {
-        parts.push(path.call(print, "bound"));
+        // flow-parser doesn't wrap the bound in a TypeAnnotation.
+        parts.push(
+          namedTypes.TypeAnnotation.check(n.bound) ? "" : ": ",
+          path.call(print, "bound"),
+        );
       }
 
       if (n["default"]) {
@@ -3562,6 +3560,16 @@ function printFlowDeclaration(
   }
 
   return concat(parts);
+}
+
+// Whether a member of a Flow object type or declared class is printed like
+// `f(): T` and not like `f: () => T`.
+function isObjectTypeMethod(node: any) {
+  return (
+    (node?.type === "ObjectTypeProperty" ||
+      node?.type === "ObjectTypeInternalSlot") &&
+    (node.method || node.kind === "get" || node.kind === "set")
+  );
 }
 
 function printVariance(path: FastPathInstance, print: PrintFunction) {
