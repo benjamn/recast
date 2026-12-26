@@ -325,6 +325,35 @@ FPp.getNextToken = function (node) {
   return null;
 };
 
+// TypeScript doesn't parse a conditional type directly after the `extends` of
+// another one or of `infer A extends B`, nor in a function type there.
+function isAfterExtends(path: FastPathInstance) {
+  let type = path.getNode();
+  for (let i = 0; ; ++i) {
+    const parent = path.getParentNode(i);
+    switch (parent?.type) {
+      case "TSConditionalType":
+        return parent.extendsType === type;
+      case "TSInferType":
+        return true;
+      case "TSFunctionType":
+      case "TSConstructorType":
+      case "TSTypeAnnotation":
+      case "TSTypePredicate":
+      case "TSTypeParameterDeclaration":
+      case "TSTypeParameter":
+      case "Identifier":
+      case "ObjectPattern":
+      case "ArrayPattern":
+      case "RestElement":
+        type = parent;
+        break;
+      default:
+        return false;
+    }
+  }
+}
+
 // Inspired by require("ast-types").NodePath.prototype.needsParens, but
 // more efficient because we're iterating backwards through a stack.
 FPp.needsParens = function (assumeExpressionContext) {
@@ -694,6 +723,51 @@ FPp.needsParens = function (assumeExpressionContext) {
     case "IntersectionTypeAnnotation":
     case "UnionTypeAnnotation":
       return parent.type === "NullableTypeAnnotation";
+
+    // The TypeScript types that can need parentheses, ordered from the loosest
+    // to the tightest: wherever a type needs them, so do the types above it.
+    case "TSConditionalType":
+      if (isAfterExtends(this)) {
+        return true;
+      }
+    // Fall through to TSFunctionType...
+    case "TSFunctionType":
+    case "TSConstructorType":
+      if (
+        parent.type === "TSUnionType" ||
+        (parent.type === "TSConditionalType" && name === "checkType")
+      ) {
+        return true;
+      }
+    // Fall through to TSUnionType...
+    case "TSUnionType":
+      if (parent.type === "TSIntersectionType") {
+        return true;
+      }
+    // Fall through to TSIntersectionType...
+    case "TSIntersectionType":
+      if (parent.type === "TSTypeOperator") {
+        return true;
+      }
+    // Fall through to TSInferType...
+    case "TSInferType":
+      // The constraint of `infer A extends B` would take in what follows it.
+      if (
+        node.type === "TSInferType" &&
+        node.typeParameter.constraint &&
+        (parent.type === "TSUnionType" ||
+          parent.type === "TSIntersectionType" ||
+          parent.type === "TSTypeOperator")
+      ) {
+        return true;
+      }
+    // Fall through to TSTypeOperator...
+    case "TSTypeOperator":
+      return (
+        parent.type === "TSArrayType" ||
+        parent.type === "TSOptionalType" ||
+        (parent.type === "TSIndexedAccessType" && name === "objectType")
+      );
 
     case "Literal":
       return (
