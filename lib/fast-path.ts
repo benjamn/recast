@@ -896,6 +896,11 @@ FPp.firstInStatement = function () {
       continue;
     }
 
+    if (n.TaggedTemplateExpression.check(parent) && childName === "tag") {
+      invariant(parent.tag === child);
+      continue;
+    }
+
     if (n.MemberExpression.check(parent) && childName === "object") {
       invariant(parent.object === child);
       continue;

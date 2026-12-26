@@ -894,6 +894,10 @@ describe("printer", function () {
     const fn = () => b.functionExpression(null, [], b.blockStatement([]));
     const cls = () => b.classExpression(null, b.classBody([]));
     const x = b.identifier("x");
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
 
     [
       [b.callExpression(fn(), []), "(function() {})()"],
@@ -904,6 +908,11 @@ describe("printer", function () {
       [b.memberExpression(cls(), x), "(class {}).x"],
       [b.logicalExpression("||", fn(), x), "(function() {}) || x"],
       [b.conditionalExpression(cls(), x, x), "(class {}) ? x : x"],
+      [b.taggedTemplateExpression(fn(), quasi), "(function() {})`x`"],
+      [
+        b.taggedTemplateExpression(b.memberExpression(cls(), x), quasi),
+        "(class {}).x`x`",
+      ],
       // These can't be mistaken for a declaration.
       [b.logicalExpression("||", x, fn()), "x || function() {}"],
       [b.callExpression(x, [cls()]), "x(class {})"],
