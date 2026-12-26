@@ -834,6 +834,7 @@ FPp.firstInStatement = function () {
   const s = this.stack;
   let parentName, parent;
   let childName, child;
+  let childPath;
   let parentIndex = s.length - 1;
 
   for (let i = s.length - 1; i >= 0; i -= 2) {
@@ -846,7 +847,8 @@ FPp.firstInStatement = function () {
       // The parentheses around an expression come before its first operand, as
       // in `({} as T).x`.
       if (child && child !== this.getNode()) {
-        const childPath = this.copy();
+        // One copy is enough, because the way up only shortens it.
+        childPath = childPath || this.copy();
         childPath.stack.length = parentIndex + 1;
         if (childPath.needsParens()) {
           return false;
@@ -901,6 +903,11 @@ FPp.firstInStatement = function () {
       continue;
     }
 
+    if (n.TaggedTemplateExpression.check(parent) && childName === "tag") {
+      invariant(parent.tag === child);
+      continue;
+    }
+
     if (n.MemberExpression.check(parent) && childName === "object") {
       invariant(parent.object === child);
       continue;
@@ -927,13 +934,11 @@ FPp.firstInStatement = function () {
 };
 
 // Whether the code of an expression starts with the operand that has the given
-// name, as in `x++`, `x\`...\``, `x!`, `x as T` or `x<T>`.
+// name, as in `x++`, `x!`, `x as T` or `x<T>`.
 function isFirstOperand(node: any, name: any) {
   switch (node.type) {
     case "UpdateExpression":
       return !node.prefix && name === "argument";
-    case "TaggedTemplateExpression":
-      return name === "tag";
     case "TSNonNullExpression":
     case "TSAsExpression":
     case "TSSatisfiesExpression":
