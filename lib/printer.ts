@@ -287,7 +287,14 @@ function genericPrintNoParens(
       // Babel 6
       if (n.directives) {
         path.each(function (childPath) {
-          parts.push(maybeAddSemicolon(print(childPath)), "\n");
+          const directive = childPath.getValue();
+          const isLast = directive === n.directives[n.directives.length - 1];
+          parts.push(
+            maybeAddSemicolon(print(childPath)),
+            isLast && n.body.length === 0
+              ? "\n"
+              : getSpaceAfterDirective(directive, options),
+          );
         }, "directives");
       }
 
@@ -702,9 +709,13 @@ function genericPrintNoParens(
       // Babel 6
       if (n.directives) {
         path.each(function (childPath) {
+          const directive = childPath.getValue();
+          const isLast = directive === n.directives[n.directives.length - 1];
           parts.push(
             maybeAddSemicolon(print(childPath).indent(options.tabWidth)),
-            n.directives.length > 1 || !naked.isEmpty() ? "\n" : "",
+            isLast && naked.isEmpty()
+              ? ""
+              : getSpaceAfterDirective(directive, options),
           );
         }, "directives");
       }
@@ -2974,6 +2985,17 @@ function printStatementSequence(
   });
 
   return concat(parts);
+}
+
+// Directives are not part of the statement list in ASTs from Babel, so the
+// blank lines after them have to be kept separately.
+function getSpaceAfterDirective(directive: any, options: NormalizedOptions) {
+  const lines = directive.loc && directive.loc.lines;
+  const trueLoc =
+    lines && options.reuseWhitespace && util.getTrueLoc(directive, lines);
+  const afterEnd = trueLoc && lines.skipSpaces(trueLoc.end);
+  const gap = afterEnd ? afterEnd.line - trueLoc.end.line : 1;
+  return "\n".repeat(Math.max(gap, 1));
 }
 
 function maxSpace(s1: string | null, s2: string) {
