@@ -1099,7 +1099,7 @@ function runTestsForParser(parserId: any) {
     ast.program.body[0].body.body[0].argument.comments[0].value = "new";
     assert.strictEqual(
       recast.print(ast).code,
-      ["function f() {", "  return x/*new*/;", "}"].join(eol),
+      "function f() {\n  return x/*new*/;\n}",
     );
   });
 
@@ -1107,10 +1107,7 @@ function runTestsForParser(parserId: any) {
     const ast = recast.parse("a(); // old\nb();", { parser });
     ast.program.body[0].comments[0].value = " new";
     ast.program.body.push(b.expressionStatement(b.identifier("c")));
-    assert.strictEqual(
-      recast.print(ast).code,
-      ["a(); // new", "b();", "c;"].join(eol),
-    );
+    assert.strictEqual(recast.print(ast).code, "a(); // new\nb();\nc;");
   });
 
   // Babel also lists this comment among the trailingComments of a().
@@ -1118,10 +1115,7 @@ function runTestsForParser(parserId: any) {
     const ast = recast.parse("a();\n\n// old\nb();\nc();", { parser });
     ast.program.body[1].comments[0].value = " new";
     ast.program.body.pop();
-    assert.strictEqual(
-      recast.print(ast).code,
-      ["a();", "", "// new", "b();"].join(eol),
-    );
+    assert.strictEqual(recast.print(ast).code, "a();\n\n// new\nb();");
   });
 
   // See issue #297.
@@ -1361,7 +1355,7 @@ function runTestsForParser(parserId: any) {
     ].forEach(function (code) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
-      assert.strictEqual(output, code.split("\n").join(eol));
+      assert.strictEqual(output, code);
     });
   });
 
@@ -1375,7 +1369,7 @@ function runTestsForParser(parserId: any) {
     ].forEach(function ([code, expected]) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
-      assert.strictEqual(output, expected.split("\n").join(eol));
+      assert.strictEqual(output, expected);
     });
   });
 
@@ -1386,7 +1380,7 @@ function runTestsForParser(parserId: any) {
     ast.program.body[0].finalizer = b.blockStatement([]);
     assert.strictEqual(
       recast.print(ast).code,
-      ["try {", "  a();", "} // one", "catch (e) {} finally {}"].join(eol),
+      "try {\n  a();\n} // one\ncatch (e) {} finally {}",
     );
   });
 
@@ -1400,10 +1394,7 @@ function runTestsForParser(parserId: any) {
     ].forEach(function ([code, expected]) {
       const ast = recast.parse(code, { parser });
       ast.program.body[0].expression.right.test = b.identifier("y");
-      assert.strictEqual(
-        recast.print(ast).code,
-        expected.split("\n").join(eol),
-      );
+      assert.strictEqual(recast.print(ast).code, expected);
     });
   });
 

@@ -823,7 +823,7 @@ describe("TypeScript", function () {
       },
     ].forEach(({ input, output }) => {
       const code = recast.prettyPrint(recast.parse(input, { parser })).code;
-      assert.strictEqual(code, output.split("\n").join(eol));
+      assert.strictEqual(code, output);
       recast.parse(code, { parser });
     });
   });
@@ -839,7 +839,7 @@ describe("TypeScript", function () {
     ].forEach(function (code) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
-      assert.strictEqual(output, code.split("\n").join(eol));
+      assert.strictEqual(output, code);
     });
   });
 
@@ -889,7 +889,7 @@ describe("TypeScript", function () {
     ast.program.body[0].declare = true;
     assert.strictEqual(
       recast.print(ast).code,
-      ["declare type A = // one", '| "a"', '| "b";'].join(eol),
+      'declare type A = // one\n| "a"\n| "b";',
     );
   });
 });

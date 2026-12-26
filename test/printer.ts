@@ -2046,6 +2046,109 @@ describe("printer", function () {
     );
   });
 
+  describe("without options.lineTerminator", function () {
+    const printer = new Printer({ tabWidth: 2 });
+    const lines = ["function f(x) {", "  return `a", "b`;", "}", "", "f(1);"];
+    const newLines = ["function g() {", "  return;", "}"];
+    const newFunction = () =>
+      b.functionDeclaration(
+        b.identifier("g"),
+        [],
+        b.blockStatement([b.returnStatement(null)]),
+      );
+
+    [
+      { name: "LF", terminator: "\n" },
+      { name: "CRLF", terminator: "\r\n" },
+      { name: "CR", terminator: "\r" },
+    ].forEach(({ name, terminator }) => {
+      it(`keeps ${name} line terminators of the source`, function () {
+        const source = lines.join(terminator);
+        const ast = parse(source);
+        assert.strictEqual(printer.printGenerically(ast).code, source);
+        assert.strictEqual(printer.print(ast).code, source);
+        assert.strictEqual(new Printer().print(ast).code, source);
+
+        const expected = [...lines, "", ...newLines].join(terminator);
+        ast.program.body.push(newFunction());
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+
+        // The root node may be new, too.
+        const program = b.program(ast.program.body);
+        assert.strictEqual(printer.print(program).code, expected);
+        assert.strictEqual(printer.printGenerically(program).code, expected);
+      });
+    });
+
+    it("uses the most common line terminator of the source", function () {
+      assert.strictEqual(
+        printer.print(parse("a;\r\nb;\nc;\nd;")).code,
+        "a;\nb;\nc;\nd;",
+      );
+      assert.strictEqual(
+        printer.print(parse("a;\r\nb;\r\nc;\nd;")).code,
+        "a;\r\nb;\r\nc;\r\nd;",
+      );
+    });
+
+    it("keeps template literals if the source uses U+2028 or U+2029", function () {
+      ["\u2028", "\u2029"].forEach((terminator) => {
+        const ast = parse(["`a\nb`;", "", "c;"].join(terminator));
+        const expected = "`a\nb`;\n\nc;";
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
+    });
+
+    it("prefers the source of the root node", function () {
+      const moved = parse("c(\r\n  1,\r\n  2\r\n);").program.body[0];
+
+      const ast = parse("a;\nb;");
+      ast.program.body[1] = moved;
+      assert.strictEqual(printer.print(ast).code, "a;\nc(\n  1,\n  2\n);");
+
+      const oneLine = parse("a;");
+      oneLine.program.body[0] = moved;
+      assert.strictEqual(
+        printer.print(oneLine).code,
+        ["c(", "  1,", "  2", ");"].join(eol),
+      );
+    });
+
+    it("uses the source of a comment if no node has one", function () {
+      ["\n", "\r\n"].forEach((terminator) => {
+        const comment = ["/*", " * a", " */", ""].join(terminator);
+        const { comments } = parse(comment + "a;").program.body[0];
+
+        const program = b.program([]);
+        program.comments = comments;
+        assert.strictEqual(printer.print(program).code, comment);
+        assert.strictEqual(printer.printGenerically(program).code, comment);
+
+        const statement = b.expressionStatement(b.identifier("b"));
+        statement.comments = comments;
+        const expected = comment + "b;";
+        assert.strictEqual(printer.print(statement).code, expected);
+        assert.strictEqual(printer.printGenerically(statement).code, expected);
+      });
+    });
+
+    it("prefers options.lineTerminator, even if it is empty", function () {
+      const ast = parse("a;\nb;");
+      ["\r\n", ""].forEach((lineTerminator) => {
+        const printer = new Printer({ lineTerminator });
+        const expected = ["a;", "b;"].join(lineTerminator);
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
+    });
+
+    it("uses os.EOL if there is no source", function () {
+      assert.strictEqual(printer.print(newFunction()).code, newLines.join(eol));
+    });
+  });
+
   it("preserves indentation in unmodified template expressions", function () {
     const printer = new Printer({
       tabWidth: 2,
@@ -3405,7 +3508,8 @@ describe("printer", function () {
         const ast = parse(source, { parser });
         ast.program.body = mutate(ast.program.body);
         const { code } = new Printer().print(ast);
-        assert.strictEqual(code, expected.join(eol));
+        const terminator = source.includes("\n") ? "\n" : eol;
+        assert.strictEqual(code, expected.join(terminator));
         types.astNodesAreEquivalent.assert(
           parse(code, { parser }).program,
           ast.program,

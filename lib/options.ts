@@ -63,7 +63,9 @@ export interface Options extends DeprecatedOptions {
   reuseWhitespace?: boolean;
 
   /**
-   * Override this option to use a different line terminator, e.g. \r\n.
+   * Override this option to use a different line terminator, e.g. \r\n. If
+   * you do not pass this option explicitly, the most common one of \n, \r\n
+   * and \r in the original code will be used, if there is one.
    * @default require("os").EOL || "\n"
    */
   lineTerminator?: string;
