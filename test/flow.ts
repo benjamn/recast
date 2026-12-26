@@ -351,6 +351,31 @@ describe("type syntax", function () {
     check("type F = string[] => B;", flowParserParseOptions);
   });
 
+  it("reuses parameters without a name when a function type changes", () => {
+    [
+      ["type F = A   => B;", "type F = A => C;"],
+      ["type F = (A   , ...rest: D) => B;", "type F = (A, ...rest: D) => C;"],
+      ["type F = (A, D  ,) => B;", "type F = (A, D) => C;"],
+      ["type F = (D   => A) => B;", "type F = (D   => A) => C;"],
+      ["type F = (A   | D) => B;", "type F = (A   | D) => C;"],
+    ].forEach(([source, expected]) => {
+      ["../parsers/flow", "flow-parser"].forEach((parser) => {
+        const ast = parse(source, { parser: require(parser) });
+        const { right } = ast.program.body[0];
+        ast.program.body[0].right = types.builders.functionTypeAnnotation(
+          right.params,
+          types.builders.genericTypeAnnotation(
+            types.builders.identifier("C"),
+            null,
+          ),
+          right.rest,
+          null,
+        );
+        assert.strictEqual(new Printer().print(ast).code, expected);
+      });
+    });
+  });
+
   it("parenthesizes a parameter that is printed with a trailing comma", () => {
     const code = ["type F = (", "  string,", ") => void;"].join(eol);
     assert.strictEqual(

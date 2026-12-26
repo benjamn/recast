@@ -341,6 +341,14 @@ export function fixFaultyLocations(node: any, lines: Lines) {
         }
       }
     }
+  } else if (node.type === "FunctionTypeParam" && !node.name) {
+    // Babel includes the token after a parameter without a name in its .loc,
+    // such as the arrow in `A => B`.
+    const typeLoc = node.typeAnnotation?.loc;
+    if (loc && typeLoc) {
+      loc.start = copyPos(typeLoc.start);
+      loc.end = copyPos(typeLoc.end);
+    }
   }
 }
 
