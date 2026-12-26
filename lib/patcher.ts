@@ -22,7 +22,11 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  functionTypeNeedsParens,
+  isArrowFunctionType,
+} from "./fast-path";
 import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
@@ -218,6 +222,26 @@ function isCommentOutside(node: unknown, { start, end }: Loc) {
   );
 }
 
+// The source of a Flow function type fits only where it needs an arrow too,
+// unlike the `(): T` of a method or declared function. After `?` it also needs
+// parentheses, because Babel parses `?A => B` as `(?A) => B`.
+function canReuseFunctionType(path: FastPathInstance, orig: any) {
+  const { loc, returnType } = orig;
+  if (!isArrowFunctionType(path) || !returnType?.loc) return false;
+
+  const tokens = loc.tokens
+    .slice(loc.start.token, returnType.loc.start.token)
+    .filter((token: any) => !isCommentToken(token))
+    .map((token: any) => token.value);
+  const arrow = tokens.lastIndexOf("=>");
+  if (arrow < 0 || tokens.lastIndexOf(":") > arrow) return false;
+
+  return (
+    path.getParentNode()?.type !== "NullableTypeAnnotation" ||
+    (/^[(<]$/.test(tokens[0]) && tokens[arrow - 1] === ")")
+  );
+}
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -231,7 +255,16 @@ export function getReprinter(path: FastPathInstance) {
   const lines = origLoc && origLoc.lines;
   const reprints: Reprint[] = [];
 
-  if (!lines || !findReprints(path, reprints)) return;
+  if (!lines) return;
+
+  if (
+    types.namedTypes.FunctionTypeAnnotation.check(node) &&
+    !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (!findReprints(path, reprints)) return;
 
   // The comments before and after this node are outside origLoc, so they
   // can't be patched here. They are printed together with the node instead,
@@ -577,7 +610,12 @@ function findChildReprints(
   // If this node needs parentheses and will not be wrapped with
   // parentheses when reprinted, then return false to skip reprinting and
   // let it be printed generically.
-  if (newPath.needsParens() && !oldPath.hasParens()) {
+  if (
+    newPath.needsParens() &&
+    !oldPath.hasParens() &&
+    (newNode.type !== "FunctionTypeAnnotation" ||
+      functionTypeNeedsParens(newPath, oldPath))
+  ) {
     return false;
   }
 
