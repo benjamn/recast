@@ -193,7 +193,7 @@ var result = recast.print(transform(recast.parse(source, {
 console.log(result.code); // Resulting string of code.
 console.log(result.map); // JSON source map.
 
-var SourceMapConsumer = require("source-map").SourceMapConsumer;
+var SourceMapConsumer = require("source-map-js").SourceMapConsumer;
 var smc = new SourceMapConsumer(result.map);
 console.log(smc.originalPositionFor({
   line: 3,

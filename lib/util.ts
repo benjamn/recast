@@ -1,11 +1,8 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const n = types.namedTypes;
-import sourceMap from "source-map";
-import type {
-  RawSourceMap,
-  SourceMapGenerator as BaseSourceMapGenerator,
-} from "source-map";
+import sourceMap from "source-map-js";
+import type { RawSourceMap } from "source-map-js";
 import type { FastPathInstance } from "./fast-path";
 import type { Lines } from "./lines";
 import type { InputSourceMap, Options, TrailingCommaOptions } from "./options";
@@ -30,11 +27,6 @@ export interface TokenizedLoc extends Loc {
   end: Pos & { token: number };
   tokens: Token[];
 }
-
-/** Adds a method that is missing from the types of `source-map`. */
-export type SourceMapGeneratorWithJSON = BaseSourceMapGenerator & {
-  toJSON(): RawSourceMap;
-};
 
 export function hasDanglingElse(
   node: types.namedTypes.IfStatement["consequent"],
@@ -118,6 +110,16 @@ export function composeSourceMaps(
   const sourcesToContents: Record<string, string> = {};
 
   smcLatter.eachMapping(function (mapping) {
+    const generated = {
+      line: mapping.generatedLine,
+      column: mapping.generatedColumn,
+    };
+
+    if (mapping.originalLine === null || mapping.originalColumn === null) {
+      smg.addMapping({ generated });
+      return;
+    }
+
     const origPos = smcFormer.originalPositionFor({
       line: mapping.originalLine,
       column: mapping.originalColumn,
@@ -125,16 +127,14 @@ export function composeSourceMaps(
 
     const sourceName = origPos.source;
     if (sourceName === null) {
+      smg.addMapping({ generated });
       return;
     }
 
     smg.addMapping({
       source: sourceName,
       original: copyPos(origPos),
-      generated: {
-        line: mapping.generatedLine,
-        column: mapping.generatedColumn,
-      },
+      generated,
       name: mapping.name,
     });
 
@@ -145,7 +145,7 @@ export function composeSourceMaps(
     }
   });
 
-  return (smg as SourceMapGeneratorWithJSON).toJSON();
+  return smg.toJSON();
 }
 
 export function getTrueLoc(node: any, lines: Lines): Loc | null {
