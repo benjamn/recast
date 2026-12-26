@@ -2008,8 +2008,6 @@ describe("printer", function () {
       { name: "LF", terminator: "\n" },
       { name: "CRLF", terminator: "\r\n" },
       { name: "CR", terminator: "\r" },
-      { name: "U+2028", terminator: "\u2028" },
-      { name: "U+2029", terminator: "\u2029" },
     ].forEach(({ name, terminator }) => {
       it(`keeps ${name} line terminators of the source`, function () {
         const source = lines.join(terminator);
@@ -2039,10 +2037,15 @@ describe("printer", function () {
         printer.print(parse("a;\r\nb;\r\nc;\nd;")).code,
         "a;\r\nb;\r\nc;\r\nd;",
       );
-      assert.strictEqual(
-        printer.print(parse("a;\u2028b;\u2028c;\nd;")).code,
-        "a;\u2028b;\u2028c;\u2028d;",
-      );
+    });
+
+    it("keeps template literals if the source uses U+2028 or U+2029", function () {
+      ["\u2028", "\u2029"].forEach((terminator) => {
+        const ast = parse(["`a\nb`;", "", "c;"].join(terminator));
+        const expected = "`a\nb`;\n\nc;";
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      });
     });
 
     it("prefers the source of the root node", function () {

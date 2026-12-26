@@ -37,8 +37,8 @@ export class Lines {
   constructor(
     private infos: LineInfo[],
     sourceFileName: string | null = null,
-    // The most common line terminator of the string that these lines were
-    // created from, or null if it had none.
+    // The most common one of \n, \r\n and \r in the string that these lines
+    // were created from, or null if it had none of them.
     public readonly lineTerminator: string | null = null,
   ) {
     invariant(infos.length > 0);
@@ -771,14 +771,14 @@ const leadingSpaceExp = /^\s*/;
 const lineTerminatorSeqExp =
   /\u000D\u000A|\u000D(?!\u000A)|\u000A|\u2028|\u2029/;
 
+// U+2028 and U+2029 do not count. Unlike \r\n and \r, they are not the same as
+// \n in a template literal, so using them could change the value of one.
 function guessLineTerminator(string: string) {
   const counts = new Map<string, number>();
   let maxCount = 0;
   let result: string | null = null;
 
-  for (const [terminator] of string.matchAll(
-    new RegExp(lineTerminatorSeqExp, "g"),
-  )) {
+  for (const [terminator] of string.matchAll(/\r\n?|\n/g)) {
     const count = (counts.get(terminator) || 0) + 1;
     counts.set(terminator, count);
 

@@ -1214,10 +1214,7 @@ function runTestsForParser(parserId: any) {
     ].forEach(function ([code, expected]) {
       const ast = recast.parse(code, { parser });
       ast.program.body[0].expression.right.test = b.identifier("y");
-      assert.strictEqual(
-        recast.print(ast).code,
-        expected.split("\n").join(eol),
-      );
+      assert.strictEqual(recast.print(ast).code, expected);
     });
   });
 
