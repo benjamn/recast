@@ -279,6 +279,20 @@ describe("patcher", function () {
       "type T = (_?: number) => string;",
     );
   });
+
+  it("notices a change to a property that wasn't enumerable", () => {
+    const parser = {
+      parse(source: string) {
+        const ast = require("../parsers/esprima").parse(source);
+        const { expression } = ast.body[0];
+        Object.defineProperty(expression, "name", { enumerable: false });
+        return ast;
+      },
+    };
+    const ast = recast.parse("a;", { parser });
+    ast.program.body[0].expression.name = "b";
+    assert.strictEqual(recast.print(ast).code, "b;");
+  });
 });
 
 describe("parentheses of arrow function parameters", function () {

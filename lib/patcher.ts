@@ -30,7 +30,7 @@ import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
-const hasOwn = Object.prototype.hasOwnProperty;
+const isEnumerable = Object.prototype.propertyIsEnumerable;
 const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
 
 type Comment = types.namedTypes.Comment;
@@ -646,7 +646,7 @@ function findChildReprints(
 
   const keys = Object.keys(oldNode);
   for (const key of Object.keys(newNode)) {
-    if (!hasOwn.call(oldNode, key)) keys.push(key);
+    if (!isEnumerable.call(oldNode, key)) keys.push(key);
   }
 
   // Don't bother traversing file.tokens, an often very large array
