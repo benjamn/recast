@@ -1,9 +1,9 @@
 import invariant from "tiny-invariant";
-import sourceMap from "source-map";
-import type { RawSourceMap } from "source-map";
+import sourceMap from "source-map-js";
+import type { RawSourceMap, SourceMapGenerator } from "source-map-js";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos, SourceMapGeneratorWithJSON } from "./util";
+import { comparePos } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -31,7 +31,7 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: SourceMapGeneratorWithJSON | null = null;
+  private cachedSourceMap: SourceMapGenerator | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -92,9 +92,7 @@ export class Lines {
       return updateJSON(targetLines.cachedSourceMap.toJSON());
     }
 
-    const smg = new sourceMap.SourceMapGenerator(
-      updateJSON(),
-    ) as SourceMapGeneratorWithJSON;
+    const smg = new sourceMap.SourceMapGenerator(updateJSON());
     const sourcesToContents: Record<string, string> = {};
 
     targetLines.mappings.forEach(function (mapping) {

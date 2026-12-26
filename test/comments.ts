@@ -7,7 +7,7 @@ import { Printer } from "../lib/printer";
 import { fromString } from "../lib/lines";
 import assert from "assert";
 import { EOL as eol } from "os";
-import { SourceMapConsumer } from "source-map";
+import { SourceMapConsumer } from "source-map-js";
 
 const annotated = [
   "function dup(/* string */ s,",

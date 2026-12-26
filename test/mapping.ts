@@ -1,5 +1,5 @@
 import assert from "assert";
-import sourceMap from "source-map";
+import sourceMap from "source-map-js";
 import * as recast from "../main";
 import * as types from "ast-types";
 const n = types.namedTypes;
