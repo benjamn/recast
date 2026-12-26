@@ -653,10 +653,22 @@ export class Lines {
           prevInfo.sliceEnd -
           prevInfo.sliceStart;
 
-        prevInfo.line =
-          prevInfo.line.slice(0, prevInfo.sliceEnd) +
-          indent +
-          info.line.slice(info.sliceStart, info.sliceEnd);
+        const isLineEmpty = prevInfo.indent === 0 && prevInfo.sliceEnd === 0;
+        const isPieceBlank = info.sliceStart === info.sliceEnd;
+
+        if (isLineEmpty && !isPieceBlank && !prevInfo.locked && !info.locked) {
+          // Nothing comes before this piece on its line, so its indentation
+          // is the indentation of the line. As literal spaces, it could not
+          // be converted to tabs later.
+          prevInfo.line = info.line.slice(info.sliceStart, info.sliceEnd);
+          prevInfo.indent = info.indent;
+          prevInfo.sliceStart = 0;
+        } else {
+          prevInfo.line =
+            prevInfo.line.slice(0, prevInfo.sliceEnd) +
+            indent +
+            info.line.slice(info.sliceStart, info.sliceEnd);
+        }
 
         // Whether a line can be reindented depends on what starts it, so a
         // locked piece only locks the line when nothing comes before it.
