@@ -128,7 +128,79 @@ export function parse(source: string, options?: Partial<Options>) {
 
   // Return a copy of the original AST so that any changes made may be
   // compared to the original.
-  return new TreeCopier(lines, tokens).copy(file);
+  const copier = new TreeCopier(lines, tokens);
+  if (source !== sourceWithoutTabs) {
+    copier.fixOffsets = restoreOffsets(source, sourceWithoutTabs);
+  }
+  const copy = copier.copy(file);
+  if (copier.fixOffsets) {
+    // Comments can also appear in the token list.
+    for (const token of tokens) {
+      if (!copier.seen.has(token)) copier.fixOffsets(token);
+    }
+  }
+  return copy;
+}
+
+// Only the leading whitespace and line endings change in the parser
+// input. Count back from each line end to recover string offsets without
+// changing the visual columns that Recast uses to print the tree.
+function restoreOffsets(source: string, input: string) {
+  function lineEnds(text: string) {
+    const ends = Array.from(
+      text.matchAll(/\r\n|[\r\n\u2028\u2029]/g),
+      (m) => m.index,
+    );
+    ends.push(text.length);
+    return ends;
+  }
+
+  const original = lineEnds(source);
+  const parsed = lineEnds(input);
+
+  function lineAt(index: number, line: number) {
+    if (index <= parsed[line] && (line === 0 || index > parsed[line - 1])) {
+      return line;
+    }
+
+    // Recast may already have moved or removed a node's location.
+    let low = 0;
+    let high = parsed.length - 1;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (parsed[mid] < index) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  function offset(
+    index: number,
+    pos?: types.namedTypes.Position & { index?: number },
+  ) {
+    if (index === 0) return 0;
+    const line = lineAt(index, pos ? pos.line - 1 : -1);
+    const result = index + original[line] - parsed[line];
+    // Babel can share positions between nodes and tokens.
+    if (pos?.index === index) pos.index = result;
+    return result;
+  }
+
+  return function (node: any) {
+    const loc = node.loc;
+    if (typeof node.start === "number") {
+      node.start = offset(node.start, loc?.start);
+    }
+    if (typeof node.end === "number") {
+      node.end = offset(node.end, loc?.end);
+    }
+    if (Array.isArray(node.range)) {
+      node.range = [
+        offset(node.range[0], loc?.start),
+        offset(node.range[1], loc?.end),
+      ];
+    }
+  };
 }
 
 const stringTypes = [
@@ -190,6 +262,7 @@ function restoreTemplateWhitespace(node: any, lines: Lines) {
 }
 
 interface TreeCopierType {
+  fixOffsets?: (node: any) => void;
   lines: Lines;
   tokens: util.Token[];
   startTokenIndex: number;
@@ -234,7 +307,8 @@ TCp.copy = function (node) {
   // Some parsers (e.g. esprima and acorn) reuse one Identifier object for
   // both names of an unaliased specifier or shorthand property. Copy each
   // occurrence separately so renaming one name doesn't rename the other.
-  if (this.seen.has(node) && node.type !== "Identifier") {
+  const seen = this.seen.has(node);
+  if (seen && node.type !== "Identifier") {
     return this.seen.get(node);
   }
 
@@ -251,6 +325,7 @@ TCp.copy = function (node) {
     return node;
   }
 
+  if (!seen && node.type) this.fixOffsets?.(node);
   util.fixFaultyLocations(node, this.lines);
 
   const copy: any = Object.create(Object.getPrototypeOf(node));

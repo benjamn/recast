@@ -199,6 +199,38 @@ function runTestsForParser(parserId: string) {
     }
   });
 
+  it(
+    "[" + parserName + "] keeps source offsets after leading tabs",
+    function () {
+      const code =
+        "function foo(bar) {\r\n\t// comment\r\n \treturn { bar };\r\n}";
+      const ast = parse(code, { parser, tabWidth: 4, range: true });
+      const statement = ast.program.body[0].body.body[0];
+      const token = ast.tokens.find((t: any) => t.value === "return");
+
+      function check(node: any, text: string) {
+        const start = code.lastIndexOf(text);
+        const end = start + text.length;
+        assert.deepStrictEqual(node.range ?? [node.start, node.end], [
+          start,
+          end,
+        ]);
+        if (typeof node.loc?.start.index === "number") {
+          assert.strictEqual(node.loc.start.index, start);
+          assert.strictEqual(node.loc.end.index, end);
+        }
+      }
+
+      assert.strictEqual(token.loc.start.column, 4);
+      assert.strictEqual(statement.loc.start.column, 4);
+      check(token, "return");
+      check(statement.comments[0], "// comment");
+      check(statement.argument.properties[0].value, "bar");
+      check(statement, "return { bar };");
+      assert.strictEqual(new Printer({ tabWidth: 4 }).print(ast).code, code);
+    },
+  );
+
   it("[" + parserName + "] Only comment followed by space", function () {
     const printer = new Printer();
 
