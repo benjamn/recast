@@ -573,8 +573,9 @@ export class Lines {
     end: Pos = this.lastPos(),
     options?: Options,
   ) {
-    const { tabWidth, useTabs, reuseWhitespace, lineTerminator } =
-      normalizeOptions(options);
+    const { tabWidth, useTabs, reuseWhitespace, lineTerminator } = options
+      ? normalizeOptions(options)
+      : defaultOptions;
 
     const parts = [];
 
@@ -647,7 +648,7 @@ export class Lines {
 
       if (prevInfo) {
         const info = linesOrNull.infos[0];
-        const indent = new Array(info.indent + 1).join(" ");
+        const indent = info.indent > 0 ? " ".repeat(info.indent) : "";
         const prevLine = infos.length;
         const prevColumn =
           Math.max(prevInfo.indent, 0) +
@@ -731,6 +732,9 @@ export class Lines {
     return emptyLines.join(list);
   }
 }
+
+// Many small strings are converted and sliced without any options.
+const defaultOptions = normalizeOptions();
 
 const fromStringCache: Record<string, Lines> = {};
 const hasOwn = fromStringCache.hasOwnProperty;
@@ -821,8 +825,9 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable && hasOwn.call(fromStringCache, string))
     return fromStringCache[string];
 
+  const strings = string.split(lineTerminatorSeqExp);
   const lines = new Lines(
-    string.split(lineTerminatorSeqExp).map(function (line) {
+    strings.map(function (line) {
       // TODO: handle null exec result
       const spaces = leadingSpaceExp.exec(line)![0];
       return {
@@ -834,8 +839,8 @@ export function fromString(string: string | Lines, options?: Options): Lines {
         sliceEnd: line.length,
       };
     }),
-    normalizeOptions(options).sourceFileName,
-    guessLineTerminator(string),
+    options?.sourceFileName,
+    strings.length > 1 ? guessLineTerminator(string) : null,
   );
 
   if (cacheable) fromStringCache[string] = lines;
