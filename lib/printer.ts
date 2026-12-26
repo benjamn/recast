@@ -660,6 +660,9 @@ function genericPrintNoParens(
         }
 
         parts.push(" from ");
+      } else if (n.importKind === "type" || n.importKind === "typeof") {
+        // Unlike `import "a"`, `import type "a"` is a syntax error.
+        parts.push("{} from ");
       }
 
       parts.push(

@@ -449,6 +449,20 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps the braces of an import type without specifiers", function () {
+    const ast = recast.parse(
+      ['import type { A } from "a";', 'import { B } from "b";'].join(eol),
+      { parser },
+    );
+    ast.program.body.forEach((node: any) => {
+      node.specifiers = [];
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      ['import type {} from "a";', 'import "b";'].join(eol),
+    );
+  });
+
   it("TSModuleBlock: removed child", function () {
     const code = [
       "namespace Numbers {",
