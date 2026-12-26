@@ -127,6 +127,7 @@ export function composeSourceMaps(
 
     const sourceName = origPos.source;
     if (sourceName === null) {
+      smg.addMapping({ generated });
       return;
     }
 

@@ -386,4 +386,25 @@ describe("source maps", function () {
     assert.strictEqual(sourceAt(6), null);
     assert.strictEqual(sourceAt(10), "a.js");
   });
+
+  it("keeps unmapped regions of an inputSourceMap", function () {
+    const ast = parse("a;b;c;", { sourceFileName: "input.js" });
+    const { code, map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap: {
+        version: 3,
+        sources: ["original.js"],
+        names: [],
+        mappings: "AAAA,E,EAAE",
+      },
+    });
+    const smc = new sourceMap.SourceMapConsumer(map);
+    const sourceOf = (name: string) =>
+      smc.originalPositionFor({ line: 1, column: code.indexOf(name) }).source;
+
+    assert.strictEqual(code, "a;b;c;");
+    assert.strictEqual(sourceOf("a"), "original.js");
+    assert.strictEqual(sourceOf("b"), null);
+    assert.strictEqual(sourceOf("c"), "original.js");
+  });
 });
