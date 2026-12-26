@@ -470,6 +470,17 @@ function printTrailingComment(
   return concat(parts);
 }
 
+// ast-types treats the variables of a loop as a statement, but unlike after
+// other statements, a //-style comment after them would hide the rest of the
+// head.
+function isInLoopHead(path: FastPathInstance) {
+  const name = path.getName();
+  return (
+    n.VariableDeclaration.check(path.getValue()) &&
+    (name === "init" || name === "left")
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -484,28 +495,30 @@ export function printComments(
   }
 
   const leadingParts: Lines[] = [];
-  const trailingParts = [innerLines];
+  const trailingParts: (string | Lines)[] = [innerLines];
+  const isStatement = n.Statement.check(value) && !isInLoopHead(path);
+  let endsWithLineComment = false;
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
     const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");
+    const isBlockComment =
+      comment.type === "Block" || comment.type === "CommentBlock";
 
-    if (
-      leading ||
-      (trailing &&
-        !(
-          n.Statement.check(value) ||
-          comment.type === "Block" ||
-          comment.type === "CommentBlock"
-        ))
-    ) {
+    if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));
+      endsWithLineComment = !isBlockComment;
     }
   }, "comments");
 
-  leadingParts.push.apply(leadingParts, trailingParts);
-  return concat(leadingParts);
+  // Type parameters are a statement to ast-types as well, but the parameters
+  // or the rest of the class come after them.
+  if (endsWithLineComment && n.TSTypeParameterDeclaration.check(value)) {
+    trailingParts.push("\n");
+  }
+
+  return concat([...leadingParts, ...trailingParts]);
 }
