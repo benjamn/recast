@@ -1326,8 +1326,13 @@ function genericPrintNoParens(
 
       return concat(parts);
 
-    case "ThrowStatement":
-      return concat(["throw ", path.call(print, "argument"), ";"]);
+    case "ThrowStatement": {
+      const argLines = path.call(print, "argument");
+      if (argLines.length > 1 && argLines.startsWithComment()) {
+        return concat(["throw (", argLines, ");"]);
+      }
+      return concat(["throw ", argLines, ";"]);
+    }
 
     case "SwitchStatement":
       return concat([
