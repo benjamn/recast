@@ -328,6 +328,14 @@ FPp.getNextToken = function (node) {
 // Inspired by require("ast-types").NodePath.prototype.needsParens, but
 // more efficient because we're iterating backwards through a stack.
 FPp.needsParens = function (assumeExpressionContext) {
+  return needsParens.call(this, assumeExpressionContext, true);
+};
+
+function needsParens(
+  this: FastPathInstance,
+  assumeExpressionContext?: boolean,
+  checkForLoopInit: boolean = true,
+): boolean {
   const node = this.getNode();
 
   // If the value of this path is some child of a Node and not a Node
@@ -472,7 +480,10 @@ FPp.needsParens = function (assumeExpressionContext) {
         return true;
 
       case "BinaryExpression":
-        return PRECEDENCE[node.operator] < PRECEDENCE["<"];
+        if (PRECEDENCE[node.operator] < PRECEDENCE["<"]) {
+          return true;
+        }
+        break;
     }
   }
 
@@ -620,7 +631,16 @@ FPp.needsParens = function (assumeExpressionContext) {
         }
 
         default:
-          return false;
+          break;
+      }
+
+      if (
+        checkForLoopInit &&
+        node.type === "BinaryExpression" &&
+        node.operator === "in" &&
+        isInForLoopInit(this)
+      ) {
+        return true;
       }
 
       break;
@@ -777,7 +797,134 @@ FPp.needsParens = function (assumeExpressionContext) {
   }
 
   return false;
-};
+}
+
+// Returns true if `path` (a `BinaryExpression` with `operator === "in"`) sits
+// inside the `[~In]` initializer of a `for` or `for-in` loop without an
+// enclosing parenthesized expression or delimiter that re-enables `in`.
+function isInForLoopInit(path: FastPathInstance): boolean {
+  const s = path.stack;
+  for (let i = s.length - 3; i >= 0; i -= 2) {
+    const parent = s[i];
+    if (!n.Node.check(parent)) {
+      continue;
+    }
+
+    const fieldName = s[i + 1];
+
+    if (parent.type === "ForStatement") {
+      return fieldName === "init";
+    }
+
+    if (parent.type === "ForInStatement") {
+      return fieldName === "left";
+    }
+
+    let propagates = false;
+    switch (parent.type) {
+      case "VariableDeclarator":
+        propagates = fieldName === "init";
+        break;
+      case "VariableDeclaration":
+        propagates = fieldName === "declarations";
+        break;
+      case "SequenceExpression":
+        propagates = fieldName === "expressions";
+        break;
+      case "AssignmentExpression":
+        propagates = fieldName === "right";
+        break;
+      case "ConditionalExpression":
+        propagates = fieldName === "test" || fieldName === "alternate";
+        break;
+      case "LogicalExpression":
+        propagates = fieldName === "left" || fieldName === "right";
+        break;
+      case "BinaryExpression": {
+        const op = (parent as types.namedTypes.BinaryExpression).operator;
+        // An enclosing `in` either sits outside any `[~In]` context, is
+        // shielded above, or will be parenthesized itself (shielding us).
+        propagates =
+          op !== "in" &&
+          (fieldName === "left" || fieldName === "right") &&
+          !(PRECEDENCE[op] > PRECEDENCE["in"]);
+        break;
+      }
+      case "ArrowFunctionExpression":
+        propagates = fieldName === "body";
+        break;
+      case "YieldExpression":
+        propagates = fieldName === "argument";
+        break;
+      case "TSAsExpression":
+      case "TSSatisfiesExpression":
+        propagates = fieldName === "expression";
+        break;
+    }
+
+    if (!propagates) {
+      return false;
+    }
+
+    // If the enclosing expression will itself be printed with parentheses,
+    // those parentheses re-enable the `in` operator inside it.
+    if (
+      parent.type !== "VariableDeclarator" &&
+      parent.type !== "VariableDeclaration"
+    ) {
+      const parentPath = Object.create(FastPath.prototype) as FastPathInstance;
+      parentPath.stack = s.slice(0, i + 1);
+      if (needsParens.call(parentPath, false, false)) {
+        return false;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** @internal */
+export function hasEnclosingForInitParens(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+): boolean {
+  const node = newPath.getNode();
+  if (
+    !node ||
+    node.type !== "BinaryExpression" ||
+    node.operator !== "in" ||
+    newPath.getValue() !== node
+  ) {
+    return false;
+  }
+
+  // If this `in` expression needs parentheses for a reason other than being in
+  // a `for` loop initializer, parentheses around an ancestor cannot replace
+  // parentheses directly on this node.
+  if (needsParens.call(newPath, false, false)) {
+    return false;
+  }
+
+  // Check whether an enclosing expression inside the reprinted subtree already
+  // has parentheses in the original source.
+  const s = oldPath.stack;
+  for (let i = s.length - 3; i >= 0; i -= 2) {
+    const ancestor = s[i];
+    if (!n.Node.check(ancestor)) {
+      continue;
+    }
+    if (!n.Expression.check(ancestor)) {
+      return false;
+    }
+    const ancestorPath = Object.create(FastPath.prototype) as FastPathInstance;
+    ancestorPath.stack = s.slice(0, i + 1);
+    if (ancestorPath.hasParens()) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function isBinary(node: unknown) {
   return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);

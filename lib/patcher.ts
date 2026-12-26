@@ -19,7 +19,10 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  hasEnclosingForInitParens,
+} from "./fast-path";
 import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
@@ -546,7 +549,11 @@ function findChildReprints(
   // If this node needs parentheses and will not be wrapped with
   // parentheses when reprinted, then return false to skip reprinting and
   // let it be printed generically.
-  if (newPath.needsParens() && !oldPath.hasParens()) {
+  if (
+    newPath.needsParens() &&
+    !oldPath.hasParens() &&
+    !hasEnclosingForInitParens(newPath, oldPath)
+  ) {
     return false;
   }
 
