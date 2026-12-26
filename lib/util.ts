@@ -576,6 +576,12 @@ export function canOmitFunctionTypeParens(node: any) {
   }
 }
 
+// The parts of a Flow enum are not Printable in ast-types, and it doesn't know
+// the ones that only flow-parser has.
+export function isEnumPart(node: any) {
+  return /^Enum\w*(Body|Member)$/.test(node.type);
+}
+
 // Whether an arrow function can be printed as `a => a` instead of
 // `(a) => a`.
 export function canOmitArrowParens(node: any) {
