@@ -452,6 +452,17 @@ describe("printer", function () {
     );
   });
 
+  it("keeps blank lines after a property with a trailing line comment", function () {
+    const ast = parse(
+      ["set({", "  a: 1, // note", "", "", "  b: 2", "});"].join(eol),
+    );
+    const obj = ast.program.body[0].expression.arguments[0];
+    obj.properties.push(b.property("init", b.identifier("c"), b.literal(3)));
+    assert.ok(
+      recast.print(ast).code.includes(["a: 1,", "", "", "  b: 2,"].join(eol)),
+    );
+  });
+
   it("still adds blank lines around multiline properties when pretty-printing", function () {
     const source = ["set({", "  a: 1,", "  b: {", "    x: 2", "  }", "});"];
     const ast = parse(source.join(eol));

@@ -2849,11 +2849,15 @@ function printDecorators(path: FastPathInstance, printPath: PrintFunction) {
   return concat(parts);
 }
 
-type NodeWithLines = types.namedTypes.Node & { loc?: { lines?: Lines } | null };
+type NodeWithLines = types.namedTypes.Node & {
+  loc?: { lines?: Lines } | null;
+  original?: types.namedTypes.Node | null;
+};
 
 function getOriginalPropertyGap(prev: NodeWithLines, curr: NodeWithLines) {
   const lines = prev.loc?.lines;
   if (!lines || lines !== curr.loc?.lines) return null;
+  if (!prev.original || !curr.original) return null;
 
   const end = util.getTrueLoc(prev, lines)?.end;
   const start = util.getTrueLoc(curr, lines)?.start;
@@ -2862,16 +2866,26 @@ function getOriginalPropertyGap(prev: NodeWithLines, curr: NodeWithLines) {
   // Only reuse whitespace between original neighbors. A removed property
   // should not leave behind a gap the size of its former source.
   const pos = lines.skipSpaces(end);
-  if (
-    pos &&
-    lines.charAt(pos) === "," &&
-    lines.nextPos(pos, true) &&
-    util.comparePos(pos, start) === 0
-  ) {
-    return "\n".repeat(start.line - end.line);
+  if (!pos) return null;
+
+  if (lines.charAt(pos) === ",") {
+    if (!lines.nextPos(pos, true)) return null;
+  } else {
+    // In "a: 1, // note" the comma comes before the trailing comment,
+    // so getTrueLoc already includes it.
+    const comma = prev.loc && lines.skipSpaces(prev.loc.end);
+    if (
+      !comma ||
+      lines.charAt(comma) !== "," ||
+      util.comparePos(comma, end) >= 0
+    ) {
+      return null;
+    }
   }
 
-  return null;
+  return util.comparePos(pos, start) === 0
+    ? "\n".repeat(start.line - end.line)
+    : null;
 }
 
 function printStatementSequence(
