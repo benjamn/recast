@@ -717,12 +717,15 @@ FPp.needsParens = function (assumeExpressionContext) {
           return true;
       }
 
+    // Flow types. TypeScript has TSParenthesizedType nodes instead.
     case "OptionalIndexedAccessType":
-      return node.optional && parent.type === "IndexedAccessType";
-
+    case "NullableTypeAnnotation":
     case "IntersectionTypeAnnotation":
     case "UnionTypeAnnotation":
-      return parent.type === "NullableTypeAnnotation";
+      return flowTypeNeedsParens(node, parent);
+
+    case "FunctionTypeAnnotation":
+      return functionTypeNeedsParens(this);
 
     // The TypeScript types that can need parentheses, ordered from the loosest
     // to the tightest: wherever a type needs them, so do the types above it.
@@ -920,6 +923,72 @@ function containsCallExpression(node: unknown): boolean {
   }
 
   return false;
+}
+
+function flowTypeNeedsParens(node: any, parent: any) {
+  const isIndexed =
+    (parent.type === "IndexedAccessType" ||
+      parent.type === "OptionalIndexedAccessType") &&
+    parent.objectType === node;
+
+  switch (node.type) {
+    case "OptionalIndexedAccessType":
+      // `(O?.['x'])['y']` is distinct from `O?.['x']['y']`.
+      return isIndexed && parent.type === "IndexedAccessType";
+    case "NullableTypeAnnotation":
+      return isIndexed || parent.type === "ArrayTypeAnnotation";
+    case "IntersectionTypeAnnotation":
+      return (
+        isIndexed ||
+        parent.type === "ArrayTypeAnnotation" ||
+        parent.type === "NullableTypeAnnotation"
+      );
+    case "UnionTypeAnnotation":
+      return (
+        isIndexed ||
+        parent.type === "ArrayTypeAnnotation" ||
+        parent.type === "NullableTypeAnnotation" ||
+        parent.type === "IntersectionTypeAnnotation"
+      );
+    default:
+      return false;
+  }
+}
+
+// The return type of a function type extends as far as possible, so it needs
+// parentheses if something follows that would become part of it. That can come
+// from further up, as in `?(() => void) | A`.
+function functionTypeNeedsParens(path: FastPathInstance) {
+  let child = path.getNode();
+  for (let level = 0; ; level++) {
+    const parent = path.getParentNode(level);
+    if (!parent || flowTypeNeedsParens(child, parent)) return false;
+
+    switch (parent.type) {
+      case "ArrayTypeAnnotation":
+        return true;
+      case "IndexedAccessType":
+      case "OptionalIndexedAccessType":
+        return parent.objectType === child;
+      case "IntersectionTypeAnnotation":
+      case "UnionTypeAnnotation":
+        if (parent.types[parent.types.length - 1] !== child) return true;
+        break;
+      case "NullableTypeAnnotation":
+        break;
+      case "TypeAnnotation": {
+        // In `(a): (() => void) => b`, the arrow of the function follows.
+        const owner = path.getParentNode(level + 1);
+        return (
+          owner?.type === "ArrowFunctionExpression" &&
+          owner.returnType === parent
+        );
+      }
+      default:
+        return false;
+    }
+    child = parent;
+  }
 }
 
 FPp.canBeFirstInStatement = function () {

@@ -1973,6 +1973,8 @@ function genericPrintNoParens(
       const needsParens =
         !isArrowFunctionTypeAnnotation ||
         !util.canOmitFunctionTypeParens(n) ||
+        // Babel parses `?A => B` as `(?A) => B`.
+        parent?.type === "NullableTypeAnnotation" ||
         params.length > 1 ||
         !printDanglingComments(path, print).isEmpty();
 
