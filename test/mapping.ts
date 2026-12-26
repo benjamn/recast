@@ -1,5 +1,5 @@
 import assert from "assert";
-import sourceMap from "source-map";
+import sourceMap from "source-map-js";
 import * as recast from "../main";
 import * as types from "ast-types";
 const n = types.namedTypes;
@@ -8,6 +8,7 @@ const NodePath = types.NodePath;
 import { fromString } from "../lib/lines";
 import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
+import { composeSourceMaps } from "../lib/util";
 import { EOL as eol } from "os";
 
 describe("source maps", function () {
@@ -321,5 +322,89 @@ describe("source maps", function () {
     check(4, 0, 2, 6); // update
     check(4, 25, 2, 31); // }
     check(5, 0, 3, 0); // }
+  });
+
+  it("maps the parameter of a reprinted index signature", function () {
+    const code = "interface A { [key: string]: number }";
+    const ast = parse(code, {
+      parser: require("../parsers/typescript"),
+      sourceFileName: "source.ts",
+    });
+    ast.program.body[0].body.body[0].readonly = true;
+
+    const printed = recast.print(ast, { sourceMapName: "output.map" });
+    assert.strictEqual(
+      printed.code,
+      "interface A { readonly [key: string]: number }",
+    );
+
+    const smc = new sourceMap.SourceMapConsumer(printed.map);
+    ["key", "string"].forEach(function (name) {
+      assert.deepEqual(
+        smc.originalPositionFor({
+          line: 1,
+          column: printed.code.indexOf(name),
+        }),
+        {
+          source: "source.ts",
+          line: 1,
+          column: code.indexOf(name),
+          name: null,
+        },
+      );
+    });
+  });
+
+  it("accepts an inputSourceMap without the content of its sources", function () {
+    const inputSourceMap = {
+      version: 3,
+      sources: ["original.js"],
+      names: [],
+      mappings: "AAAA",
+      sourcesContent: [null],
+    };
+    const ast = parse("a;", { sourceFileName: "input.js" });
+    const { map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap,
+    });
+
+    assert.deepStrictEqual(map.sources, ["original.js"]);
+    assert.strictEqual(map.sourcesContent, undefined);
+  });
+
+  it("keeps unmapped regions when composing source maps", function () {
+    const map = composeSourceMaps(
+      { version: 3, sources: ["a.js"], names: [], mappings: "AAAA" },
+      { version: "3", sources: ["b.js"], names: [], mappings: "AAAA,K,KAAU" },
+    );
+    const smc = new sourceMap.SourceMapConsumer(map!);
+    const sourceAt = (column: number) =>
+      smc.originalPositionFor({ line: 1, column }).source;
+
+    assert.strictEqual(sourceAt(4), "a.js");
+    assert.strictEqual(sourceAt(6), null);
+    assert.strictEqual(sourceAt(10), "a.js");
+  });
+
+  it("keeps unmapped regions of an inputSourceMap", function () {
+    const ast = parse("a;b;c;", { sourceFileName: "input.js" });
+    const { code, map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap: {
+        version: 3,
+        sources: ["original.js"],
+        names: [],
+        mappings: "AAAA,E,EAAE",
+      },
+    });
+    const smc = new sourceMap.SourceMapConsumer(map);
+    const sourceOf = (name: string) =>
+      smc.originalPositionFor({ line: 1, column: code.indexOf(name) }).source;
+
+    assert.strictEqual(code, "a;b;c;");
+    assert.strictEqual(sourceOf("a"), "original.js");
+    assert.strictEqual(sourceOf("b"), null);
+    assert.strictEqual(sourceOf("c"), "original.js");
   });
 });

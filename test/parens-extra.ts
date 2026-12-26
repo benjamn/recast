@@ -31,6 +31,19 @@ describe("parens from node.extra.parenthesized", function () {
   it("AwaitExpression", function () {
     check("async () => ({...(await obj)})");
     check("(async function* () { yield await foo })");
+    check("async () => ({...await obj})");
+    check("async () => await a ?? await b");
+  });
+
+  it("AwaitExpression after a pipeline operator", function () {
+    // The minimal pipeline proposal rejects `a |> await b`.
+    const ast = parse("async () => a |> b");
+    const arrow = ast.program.body[0].expression;
+    arrow.body.right = types.builders.awaitExpression(arrow.body.right);
+
+    const code = "async () => a |> (await b)";
+    assert.strictEqual(printer.print(ast).code, code);
+    parse(code);
   });
 
   it("YieldExpression", function () {

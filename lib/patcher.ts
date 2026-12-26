@@ -2,39 +2,72 @@ import invariant from "tiny-invariant";
 import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
+const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
+const Comment = types.namedTypes.Comment;
 const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
+const TemplateElement = types.namedTypes.TemplateElement;
+const YieldExpression = types.namedTypes.YieldExpression;
 import {
+  canOmitArrowParens,
+  canOmitFunctionTypeParens,
   comparePos,
   copyPos,
   getUnionOfKeys,
+  hasDefiniteAssertion,
+  hasDefiniteToken,
   hasDanglingElse,
+  isCommentToken,
+  isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath from "./fast-path";
+import FastPath, { FastPathInstance } from "./fast-path";
+import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
 const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
 
+type Comment = types.namedTypes.Comment;
+type Lines = linesModule.Lines;
+type Node = types.namedTypes.Node;
+type Loc = types.namedTypes.SourceLocation;
+type Pos = types.namedTypes.Position;
+
+interface Replacement {
+  lines: Lines;
+  start: Pos;
+  end: Pos;
+}
+
+/** A new node to print over the source of an old one. */
+interface Reprint {
+  oldPath: FastPathInstance;
+  newPath: FastPathInstance;
+}
+
 interface PatcherType {
-  replace(loc: any, lines: any): any;
-  get(loc?: any): any;
-  tryToReprintComments(newNode: any, oldNode: any, print: any): any;
-  deleteComments(node: any): any;
+  replace(loc: Loc, lines: string | Lines): void;
+  get(loc?: Loc): Lines;
+  tryToReprintComments(
+    newNode: any,
+    oldNode: any,
+    print: ReprintFunction,
+  ): boolean;
+  deleteComments(node: any): void;
 }
 
 interface PatcherConstructor {
-  new (lines: any): PatcherType;
+  new (lines: Lines): PatcherType;
 }
 
-const Patcher = function Patcher(this: PatcherType, lines: any) {
+const Patcher = function Patcher(this: PatcherType, lines: Lines) {
   invariant(this instanceof Patcher);
   invariant(lines instanceof linesModule.Lines);
 
   const self = this,
-    replacements: any[] = [];
+    replacements: Replacement[] = [];
 
   self.replace = function (loc, lines) {
     if (isString.check(lines)) lines = linesModule.fromString(lines);
@@ -54,9 +87,9 @@ const Patcher = function Patcher(this: PatcherType, lines: any) {
     };
 
     let sliceFrom = loc.start,
-      toConcat: any[] = [];
+      toConcat: Lines[] = [];
 
-    function pushSlice(from: any, to: any) {
+    function pushSlice(from: Pos, to: Pos) {
       invariant(comparePos(from, to) <= 0);
       toConcat.push(lines.slice(from, to));
     }
@@ -77,7 +110,7 @@ const Patcher = function Patcher(this: PatcherType, lines: any) {
 
     return linesModule.concat(toConcat);
   };
-} as any as PatcherConstructor;
+} as unknown as PatcherConstructor;
 export { Patcher };
 
 const Pp: PatcherType = Patcher.prototype;
@@ -90,17 +123,8 @@ Pp.tryToReprintComments = function (newNode, oldNode, print) {
     return true;
   }
 
-  const newPath = FastPath.from(newNode);
-  const oldPath = FastPath.from(oldNode);
-
-  newPath.stack.push("comments", getSurroundingComments(newNode));
-  oldPath.stack.push("comments", getSurroundingComments(oldNode));
-
-  const reprints: any[] = [];
-  const ableToReprintComments = findArrayReprints(newPath, oldPath, reprints);
-
-  // No need to pop anything from newPath.stack or oldPath.stack, since
-  // newPath and oldPath are fresh local variables.
+  const reprints: Reprint[] = [];
+  const ableToReprintComments = findCommentReprints(newNode, oldNode, reprints);
 
   if (ableToReprintComments && reprints.length > 0) {
     reprints.forEach(function (reprint) {
@@ -122,15 +146,36 @@ Pp.tryToReprintComments = function (newNode, oldNode, print) {
 // comments that occur inside node.loc. Returns an empty array for nodes
 // with no leading or trailing comments.
 function getSurroundingComments(node: any) {
-  const result: any[] = [];
+  const result: Comment[] = [];
   if (node.comments && node.comments.length > 0) {
-    node.comments.forEach(function (comment: any) {
+    node.comments.forEach(function (comment: Comment) {
       if (comment.leading || comment.trailing) {
         result.push(comment);
       }
     });
   }
   return result;
+}
+
+function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
+  const newPath = FastPath.from(newNode);
+  const oldPath = FastPath.from(oldNode);
+
+  newPath.stack.push("comments", getSurroundingComments(newNode));
+  oldPath.stack.push("comments", getSurroundingComments(oldNode));
+
+  // No need to pop anything from newPath.stack or oldPath.stack, since
+  // newPath and oldPath are fresh local variables.
+  return findArrayReprints(newPath, oldPath, reprints);
+}
+
+// Whether newNode has comments that can't all be kept as they are in oldNode.
+function hasNewComments(newNode: any, oldNode: any) {
+  const reprints: Reprint[] = [];
+  return (
+    getSurroundingComments(newNode).length > 0 &&
+    (!findCommentReprints(newNode, oldNode, reprints) || reprints.length > 0)
+  );
 }
 
 Pp.deleteComments = function (node) {
@@ -140,14 +185,14 @@ Pp.deleteComments = function (node) {
 
   const patcher = this;
 
-  node.comments.forEach(function (comment: any) {
+  node.comments.forEach(function (comment: Comment) {
     if (comment.leading) {
       // Delete leading comments along with any trailing whitespace they
       // might have.
       patcher.replace(
         {
-          start: comment.loc.start,
-          end: node.loc.lines.skipSpaces(comment.loc.end, false, false),
+          start: comment.loc!.start,
+          end: node.loc.lines.skipSpaces(comment.loc!.end, false, false),
         },
         "",
       );
@@ -156,8 +201,8 @@ Pp.deleteComments = function (node) {
       // might have.
       patcher.replace(
         {
-          start: node.loc.lines.skipSpaces(comment.loc.start, true, false),
-          end: comment.loc.end,
+          start: node.loc.lines.skipSpaces(comment.loc!.start, true, false),
+          end: comment.loc!.end,
         },
         "",
       );
@@ -165,7 +210,15 @@ Pp.deleteComments = function (node) {
   });
 };
 
-export function getReprinter(path: any) {
+function isCommentOutside(node: unknown, { start, end }: Loc) {
+  return (
+    Comment.check(node) &&
+    (comparePos(node.loc!.end, start) <= 0 ||
+      comparePos(node.loc!.start, end) >= 0)
+  );
+}
+
+export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
   // Make sure that this path refers specifically to a Node, rather than
@@ -176,14 +229,21 @@ export function getReprinter(path: any) {
   const orig = (node as any).original;
   const origLoc = orig && orig.loc;
   const lines = origLoc && origLoc.lines;
-  const reprints: any[] = [];
+  const reprints: Reprint[] = [];
 
   if (!lines || !findReprints(path, reprints)) return;
 
-  return function (print: any) {
+  // The comments before and after this node are outside origLoc, so they
+  // can't be patched here. They are printed together with the node instead,
+  // see printComments and tryToReprintComments.
+  const innerReprints = reprints.filter(
+    (reprint) => !isCommentOutside(reprint.oldPath.getValue(), origLoc),
+  );
+
+  return function (print: ReprintFunction) {
     const patcher = new Patcher(lines);
 
-    reprints.forEach(function (reprint) {
+    innerReprints.forEach(function (reprint) {
       const newNode = reprint.newPath.getValue();
       const oldNode = reprint.oldPath.getValue();
 
@@ -214,6 +274,15 @@ export function getReprinter(path: any) {
           oldNode.type === newNode.type && reprint.oldPath.hasParens(),
       }).indentTail(oldNode.loc.indent);
 
+      // A line break directly after throw is a syntax error.
+      if (
+        newLines.length > 1 &&
+        newLines.startsWithComment() &&
+        isUnparenthesizedThrowArgument(reprint.oldPath)
+      ) {
+        newLines = linesModule.concat(["(", newLines, ")"]);
+      }
+
       const nls = needsLeadingSpace(lines, oldNode.loc, newLines);
       const nts = needsTrailingSpace(lines, oldNode.loc, newLines);
 
@@ -221,8 +290,10 @@ export function getReprinter(path: any) {
       // return"asdf" with e.g. a literal null expression, we run the risk
       // of ending up with returnnull, so we need to add an extra leading
       // space in situations where that might happen. Likewise for
-      // "asdf"in obj. See #170.
-      if (nls || nts) {
+      // "asdf"in obj. See #170. The text of a TemplateElement can't fuse
+      // with the code around it, and a space added there would become part
+      // of the string.
+      if ((nls || nts) && !TemplateElement.check(oldNode)) {
         const newParts = [];
         nls && newParts.push(" ");
         newParts.push(newLines);
@@ -245,11 +316,19 @@ export function getReprinter(path: any) {
   };
 }
 
+function isUnparenthesizedThrowArgument(path: any) {
+  return (
+    path.getName() === "argument" &&
+    path.getParentNode()?.type === "ThrowStatement" &&
+    !path.hasParens()
+  );
+}
+
 // If the last character before oldLoc and the first character of newLines
 // are both identifier characters, or both `+` or both `-`, they must be
 // separated by a space, otherwise they will most likely get fused together
 // into a single token (e.g. `- -a` becoming `--a`).
-function needsLeadingSpace(oldLines: any, oldLoc: any, newLines: any) {
+function needsLeadingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
   const posBeforeOldLoc = copyPos(oldLoc.start);
 
   // The character just before the location occupied by oldNode.
@@ -272,7 +351,7 @@ function needsLeadingSpace(oldLines: any, oldLoc: any, newLines: any) {
 // If the last character of newLines and the first character after oldLoc
 // are both identifier characters, they must be separated by a space,
 // otherwise they will most likely get fused together into a single token.
-function needsTrailingSpace(oldLines: any, oldLoc: any, newLines: any) {
+function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
   // The character just after the location occupied by oldNode.
   const charAfterOldLoc = oldLines.charAt(oldLoc.end);
 
@@ -290,7 +369,7 @@ function needsTrailingSpace(oldLines: any, oldLoc: any, newLines: any) {
   );
 }
 
-function findReprints(newPath: any, reprints: any) {
+function findReprints(newPath: FastPathInstance, reprints: Reprint[]) {
   const newNode = newPath.getValue();
   Printable.assert(newNode);
 
@@ -315,7 +394,11 @@ function findReprints(newPath: any, reprints: any) {
   return canReprint;
 }
 
-function findAnyReprints(newPath: any, oldPath: any, reprints: any) {
+function findAnyReprints(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
 
@@ -330,7 +413,11 @@ function findAnyReprints(newPath: any, oldPath: any, reprints: any) {
   return false;
 }
 
-function findArrayReprints(newPath: any, oldPath: any, reprints: any) {
+function findArrayReprints(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
 
@@ -361,7 +448,11 @@ function findArrayReprints(newPath: any, oldPath: any, reprints: any) {
   return true;
 }
 
-function findObjectReprints(newPath: any, oldPath: any, reprints: any) {
+function findObjectReprints(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
   const newNode = newPath.getValue();
   isObject.assert(newNode);
 
@@ -394,11 +485,10 @@ function findObjectReprints(newPath: any, oldPath: any, reprints: any) {
       newParentNode !== null &&
       newParentNode.type === "FunctionTypeAnnotation"
     ) {
-      const oldNeedsParens =
-        oldParentNode.params.length !== 1 || !!oldParentNode.params[0].name;
-      const newNeedParens =
-        newParentNode.params.length !== 1 || !!newParentNode.params[0].name;
-      if (!oldNeedsParens && newNeedParens) {
+      if (
+        canOmitFunctionTypeParens(oldParentNode) &&
+        !canOmitFunctionTypeParens(newParentNode)
+      ) {
         return false;
       }
     }
@@ -406,8 +496,8 @@ function findObjectReprints(newPath: any, oldPath: any, reprints: any) {
     // Here we need to decide whether the reprinted code for newNode is
     // appropriate for patching into the location of oldNode.
 
-    if ((newNode as any).type === (oldNode as any).type) {
-      const childReprints: any[] = [];
+    if ((newNode as Node).type === (oldNode as Node).type) {
+      const childReprints: Reprint[] = [];
 
       if (findChildReprints(newPath, oldPath, childReprints)) {
         reprints.push.apply(reprints, childReprints);
@@ -452,7 +542,19 @@ function findObjectReprints(newPath: any, oldPath: any, reprints: any) {
   return findChildReprints(newPath, oldPath, reprints);
 }
 
-function findChildReprints(newPath: any, oldPath: any, reprints: any) {
+// Whether the source of an arrow function looks like `a => a` instead of
+// `(a) => a`.
+function lacksArrowParens(path: FastPathInstance) {
+  const { params } = path.getValue();
+  const nextToken = params.length === 1 && path.getNextToken(params[0]);
+  return !!nextToken && nextToken.value === "=>";
+}
+
+function findChildReprints(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
 
@@ -479,9 +581,36 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
     return false;
   }
 
+  // The parentheses in `(a) => a` belong to the function, not to its
+  // parameter. If the parameter of `a => a` needs them now, or could need
+  // them because of a new or edited comment, reprint the function.
+  if (
+    ArrowFunctionExpression.check(newNode) &&
+    lacksArrowParens(oldPath) &&
+    (!canOmitArrowParens(newNode) ||
+      hasNewComments(newNode.params[0], oldNode.params[0]))
+  ) {
+    return false;
+  }
+
   // Adding or removing an import/export alias changes syntax that belongs
   // to the specifier itself, not to either of its identifiers.
   if (isShorthandSpecifier(newNode) !== isShorthandSpecifier(oldNode)) {
+    return false;
+  }
+
+  // The same goes for `{ a }` turning into `{ a: b }`.
+  if (isShorthandProperty(newNode) !== isShorthandProperty(oldNode)) {
+    return false;
+  }
+
+  // The `!` of `let x!: T` is within the source of the identifier, but
+  // belongs to the declarator.
+  if (
+    newNode.type === "Identifier" &&
+    newPath.getParentNode() &&
+    hasDefiniteAssertion(newPath) !== hasDefiniteToken(oldNode)
+  ) {
     return false;
   }
 
@@ -545,6 +674,22 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
     return false;
   }
 
+  // Patch a changed throw argument as a unit. A leading comment on its
+  // leftmost child may require parentheses around the whole expression,
+  // not just that child (e.g. a destructuring assignment target).
+  if (
+    reprints.length > originalReprintCount &&
+    isUnparenthesizedThrowArgument(oldPath) &&
+    oldNode.loc
+  ) {
+    for (let i = originalReprintCount; i < reprints.length; ++i) {
+      const loc = reprints[i].oldPath.getValue().loc;
+      if (comparePos(loc.start, oldNode.loc.start) === 0) {
+        return false;
+      }
+    }
+  }
+
   // Return statements might end up running into ASI issues due to
   // comments inserted deep within the tree, so reprint them if anything
   // changed within them.
@@ -555,13 +700,39 @@ function findChildReprints(newPath: any, oldPath: any, reprints: any) {
     return false;
   }
 
+  // A yield expression has the same problem, but only with a comment directly
+  // after yield. After `yield*` or `yield (`, a line break is fine.
+  if (
+    YieldExpression.check(newNode) &&
+    oldNode.argument &&
+    reprints.slice(originalReprintCount).some(({ oldPath }) => {
+      const { start } = oldPath.getValue().loc;
+      return (
+        comparePos(start, oldNode.loc.start) > 0 &&
+        comparePos(start, getTokenAfterYield(oldNode).loc.start) <= 0
+      );
+    })
+  ) {
+    return false;
+  }
+
   return true;
+}
+
+// Returns the first token between yield and the code of its argument, or the
+// first token of the argument.
+function getTokenAfterYield({ loc }: any) {
+  let index = loc.start.token + 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index++;
+  }
+  return loc.tokens[index];
 }
 
 // Returns true if any two direct child nodes of node have overlapping
 // source ranges.
 function hasOverlappingChildren(node: any) {
-  const locs: any[] = [];
+  const locs: Loc[] = [];
 
   Object.keys(node).forEach(function (key) {
     if (key === "loc" || key.charAt(0) === "_") {

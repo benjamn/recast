@@ -128,6 +128,86 @@ it("should not double parentheses in Babel", function () {
   );
 });
 
+describe("should drop parentheses around nodes moved into JSX", function () {
+  const b = types.builders;
+  const printer = new Printer({ tabWidth: 2 });
+
+  function wrap(children: any[], attributes: any[] = []) {
+    return b.jsxElement(
+      b.jsxOpeningElement(b.jsxIdentifier("P"), attributes),
+      b.jsxClosingElement(b.jsxIdentifier("P")),
+      children,
+    );
+  }
+
+  // Edits the body of the arrow function in the source.
+  function edit(source: string, change: (body: any) => any) {
+    const ast = parse(source, { parser: require("../parsers/babel") });
+    const arrow = ast.program.body[0].declarations[0].init;
+    arrow.body = change(arrow.body);
+    return ast;
+  }
+
+  it("when wrapping an element", function () {
+    const ast = edit("const A = () => (\n  <B />\n);", (body) => wrap([body]));
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (\n  <P><B /></P>\n);",
+    );
+    assert.strictEqual(
+      printer.printGenerically(ast).code,
+      "const A = () => <P><B /></P>;",
+    );
+  });
+
+  it("when wrapping a fragment in a fragment", function () {
+    const ast = edit("const A = () => (<>\n  <B  />\n</>);", (body) =>
+      b.jsxFragment(b.jsxOpeningFragment(), b.jsxClosingFragment(), [body]),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (<><>\n    <B  />\n  </></>);",
+    );
+  });
+
+  it("when replacing an expression container", function () {
+    const ast = edit("const A = () => <P>{a ? (<B />) : c}</P>;", (body) => {
+      body.children[0] = body.children[0].expression.consequent;
+      return body;
+    });
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => <P><B /></P>;",
+    );
+  });
+
+  it("when moving an element or a string into an attribute", function () {
+    const ast = edit('const A = () => f((<B />), ("c"));', (body) =>
+      wrap(
+        [],
+        [
+          b.jsxAttribute(b.jsxIdentifier("b"), body.arguments[0]),
+          b.jsxAttribute(b.jsxIdentifier("c"), body.arguments[1]),
+        ],
+      ),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      'const A = () => <P b=<B /> c="c"></P>;',
+    );
+  });
+
+  it("but keep them inside an expression container", function () {
+    const ast = edit("const A = () => (\n  <B>{a && (<C />)}</B>\n);", (body) =>
+      wrap([body]),
+    );
+    assert.strictEqual(
+      printer.print(ast).code,
+      "const A = () => (\n  <P><B>{a && (<C />)}</B></P>\n);",
+    );
+  });
+});
+
 describe("should preserve significant whitespace around JSX expressions", function () {
   // When a JSXElement subtree is reprinted generically (for example because an
   // identifier inside it changed), the printer collapses source indentation on
@@ -287,3 +367,167 @@ describe("should not add extra indentation before JSXClosingElement", function (
     );
   });
 });
+
+// https://github.com/benjamn/recast/issues/213
+for (const { title, parser } of [
+  { title: "Babel", parser: require("../parsers/babel") },
+  { title: "Flow", parser: require("../parsers/flow") },
+  { title: "Esprima", parser: require("../parsers/esprima") },
+]) {
+  describe(`should not decode or JS-escape JSX strings (${title})`, function () {
+    const b = types.builders;
+    const printer = new Printer({ tabWidth: 2 });
+
+    function checkPretty(source: string) {
+      const ast = parse(source, { parser });
+      assert.strictEqual(printer.printGenerically(ast).code, source + ";");
+    }
+
+    function parseElement(source: string) {
+      const ast = parse(source, { parser });
+      return { ast, element: ast.program.body[0].expression };
+    }
+
+    it("keeps entities in text when pretty-printing", function () {
+      checkPretty("<b>&lt;i&gt; &#123;x&#125; &amp;lt; &#10003;</b>");
+    });
+
+    it("keeps entities that decode to whitespace", function () {
+      checkPretty("<b>&nbsp;{x}&nbsp;</b>");
+      checkPretty("<b>&nbsp;hello</b>");
+    });
+
+    it("keeps entities in text when reprinting a changed element", function () {
+      const { ast, element } = parseElement("<b>&lt;i&gt; {x}</b>");
+      element.children.push(b.jsxText("!"));
+      assert.strictEqual(printer.print(ast).code, "<b>&lt;i&gt; {x}!</b>");
+    });
+
+    it("prints the new value of changed text", function () {
+      const { ast, element } = parseElement("<b>&lt;</b>");
+      element.children[0].value = "new";
+      assert.strictEqual(printer.print(ast).code, "<b>new</b>");
+    });
+
+    it("keeps entities in attributes", function () {
+      checkPretty('<b title="&quot;a&quot; &amp;lt; b" />');
+    });
+
+    it("round-trips literal entities in edited and built attributes", function () {
+      const { ast, element } = parseElement('<b title="&lt;" />');
+      const attribute = element.openingElement.attributes[0];
+      const text = "&#65; &amp; &quot;";
+      attribute.value.value = text;
+
+      function check(code: string) {
+        const { element } = parseElement(code);
+        assert.strictEqual(
+          element.openingElement.attributes[0].value.value,
+          text,
+        );
+      }
+
+      check(printer.print(ast).code);
+      attribute.value = b.literal(text);
+      check(printer.printGenerically(ast).code);
+    });
+
+    it("does not escape backslashes in attributes", function () {
+      checkPretty('<b pattern="\\d+" />');
+    });
+
+    it("keeps line breaks in attributes", function () {
+      const { ast } = parseElement('<b title="one\n    two" />');
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        '<b\n  title="one\n    two" />;',
+      );
+    });
+
+    it("preserves formatting-sensitive characters in attributes", function () {
+      const { ast } = parseElement('<b title="one\n\ttwo" />');
+
+      function check(code: string, expected: string) {
+        const { element } = parseElement(code);
+        const [printed] = element.openingElement.attributes;
+        assert.strictEqual(printed.value.value, expected);
+      }
+
+      check(printer.printGenerically(ast).code, "one\n\ttwo");
+      const original = parseElement('<b title="one\n\u00a0two" />');
+      check(printer.printGenerically(original.ast).code, "one\n\u00a0two");
+      const edited = parseElement('<b title="old" />');
+      const attribute = edited.element.openingElement.attributes[0];
+      const text = "a\u2028b\u2029c";
+      attribute.value.value = text;
+      check(printer.print(edited.ast).code, text);
+      attribute.value = b.literal(text);
+      check(printer.printGenerically(edited.ast).code, text);
+    });
+
+    it("round-trips literal whitespace in JSX attributes", function () {
+      const tabs = new Printer({ useTabs: true, tabWidth: 2 });
+      for (const text of ["a\rb", "one\n\u00a0two", "a\r\n    b", "a\n    b"]) {
+        const { ast, element } = parseElement('<b title="old" />');
+        const [attribute] = element.openingElement.attributes;
+        function check(code: string) {
+          const { element } = parseElement(code);
+          const [printed] = element.openingElement.attributes;
+          assert.strictEqual(printed.value.value, text);
+        }
+        attribute.value.value = text;
+        check(tabs.print(ast).code);
+        attribute.value = b.literal(text);
+        check(tabs.printGenerically(ast).code);
+      }
+    });
+
+    it("does not escape quotes in changed attributes", function () {
+      const { ast, element } = parseElement('<b title="&lt;" />');
+      const { value } = element.openingElement.attributes[0];
+
+      value.value = 'say "hi"';
+      assert.strictEqual(printer.print(ast).code, "<b title='say \"hi\"' />");
+
+      value.value = 'it\'s "hi"';
+      assert.strictEqual(
+        printer.print(ast).code,
+        '<b title="it\'s &quot;hi&quot;" />',
+      );
+    });
+
+    it("respects the quote option in attributes", function () {
+      const print = (source: string, quote: "single" | "double" | "auto") =>
+        new Printer({ quote }).printGenerically(parse(source, { parser })).code;
+
+      assert.strictEqual(print('<b a="x" />', "single"), "<b a='x' />;");
+      assert.strictEqual(print("<b a='x' />", "double"), '<b a="x" />;');
+      assert.strictEqual(print("<b a='\"' />", "auto"), "<b a='\"' />;");
+      assert.strictEqual(print('<b a="\'" />', "single"), '<b a="\'" />;');
+    });
+
+    it("reprints a JS string moved into a JSX attribute", function () {
+      const { ast, element } = parseElement("<b title={'it\\'s'} />");
+      const [attribute] = element.openingElement.attributes;
+      attribute.value = attribute.value.expression;
+      assert.strictEqual(printer.print(ast).code, '<b title="it\'s" />');
+    });
+
+    it("does not reuse JS escapes when a JS string moves into JSX", function () {
+      const { ast, element } = parseElement(
+        "<b title={'it\\'s'}>{'it\\'s'}</b>",
+      );
+      const [attribute] = element.openingElement.attributes;
+      attribute.value = attribute.value.expression;
+      element.children = [element.children[0].expression];
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        "<b title=\"it's\">it's</b>;",
+      );
+    });
+
+    it("still prints JS strings in expression containers", function () {
+      checkPretty('<b title={"\\\\d\\n"}>{"\\\\"}</b>');
+    });
+  });
+}

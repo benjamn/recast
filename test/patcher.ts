@@ -80,7 +80,7 @@ describe("patcher", function () {
       const lines = fromString(trickyCode).indent(indent);
       const file = parse(lines.toString());
       const reprinter = FastPath.from(file).call(
-        (bodyPath: any) => getReprinter(bodyPath),
+        (bodyPath) => getReprinter(bodyPath)!,
         "program",
         "body",
         0,
@@ -192,6 +192,41 @@ describe("patcher", function () {
     }
   });
 
+  ["esprima", "acorn", "babel", "typescript", "flow"].forEach(
+    function (parserName) {
+      it(
+        "should not add spaces inside template literals with " + parserName,
+        function () {
+          const parser = require(`../parsers/${parserName}`);
+          const cases: [string, string[], string][] = [
+            // The text before ${ used to get a trailing space whenever it
+            // ended with an identifier character.
+            ["x = `item-${i}`;", ["item_", ""], "x = `item_${i}`;"],
+            ["x = `${i}-${j}`;", ["a", "b", "c"], "x = `a${i}b${j}c`;"],
+            ["x = tag`-${i}`;", ["$", ""], "x = tag`$${i}`;"],
+            ["x = `-\n-${i}`;", ["a\n  b", ""], "x = `a\n  b${i}`;"],
+          ];
+
+          for (const [code, quasis, expected] of cases) {
+            const ast = recast.parse(code, { parser });
+            recast.visit(ast, {
+              visitTemplateLiteral(path) {
+                path.node.quasis.forEach((quasi, i) => {
+                  quasi.value = { raw: quasis[i], cooked: quasis[i] };
+                });
+                return false;
+              },
+            });
+            assert.strictEqual(
+              recast.print(ast, { lineTerminator: "\n" }).code,
+              expected,
+            );
+          }
+        },
+      );
+    },
+  );
+
   it("should not add spaces to the beginnings of lines", function () {
     const twoLineCode = [
       "return", // Because of ASI rules, these two lines will
@@ -242,6 +277,134 @@ describe("patcher", function () {
     assert.strictEqual(
       recast.print(strAST, { tabWidth: 2 }).code,
       "type T = (_?: number) => string;",
+    );
+  });
+});
+
+describe("parentheses of arrow function parameters", function () {
+  ["babel", "flow", "typescript"].forEach(function (parserName) {
+    const parser = require("../parsers/" + parserName);
+
+    function check(input: string, edit: (fn: any) => void, expected: string) {
+      const ast = recast.parse(input, { parser });
+      types.visit(ast, {
+        visitArrowFunctionExpression(path) {
+          edit(path.node);
+          return false;
+        },
+      });
+
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      types.astNodesAreEquivalent.assert(
+        recast.parse(code, { parser }).program,
+        ast.program,
+      );
+    }
+
+    function addType({ params: [param] }: any) {
+      const Props = b.identifier("Props");
+      param.typeAnnotation =
+        parserName === "typescript"
+          ? b.tsTypeAnnotation(b.tsTypeReference(Props))
+          : b.typeAnnotation(b.genericTypeAnnotation(Props, null));
+    }
+
+    // https://github.com/benjamn/recast/issues/264
+    it(parserName + " adds them when the parameter gets a type", function () {
+      check(
+        "const f = props => { /* keep */ };",
+        addType,
+        "const f = (props: Props) => { /* keep */ };",
+      );
+      check(
+        "list.map(async a => a, b);",
+        addType,
+        "list.map(async (a: Props) => a, b);",
+      );
+    });
+
+    it(parserName + " leaves existing ones alone", function () {
+      check(
+        "const f = ( props )  =>  0;",
+        addType,
+        "const f = ( props: Props )  =>  0;",
+      );
+      check(
+        "export default ( props )  =>  0;",
+        addType,
+        "export default ( props: Props )  =>  0;",
+      );
+    });
+
+    it(
+      parserName + " adds them around a comment that breaks the line",
+      function () {
+        function makeAsync(fn: any) {
+          fn.async = true;
+        }
+
+        check(
+          ["const load = id => // cached", "  fetch(id);"].join(eol),
+          makeAsync,
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          ["load((", "  id", "  /* unused */", ") => 0);"].join(eol),
+          makeAsync,
+          ["load(async (", "  id", "  /* unused */", ") => 0);"].join(eol),
+        );
+        check(
+          "const load = async id => fetch(id);",
+          ({ params: [param] }) => {
+            param.comments = [b.commentLine(" cached", true)];
+          },
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          "const load = id /* cached */ => fetch(id);",
+          makeAsync,
+          "const load = async id /* cached */ => fetch(id);",
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments[0].value = " cached\n ";
+          },
+          ["load(async (", "  id /* cached", "   */", ") => id);"].join(eol),
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments.unshift(b.commentLine(" cached", true));
+          },
+          [
+            "load(async (",
+            "  // cached",
+            "  id /* cached */",
+            ") => id);",
+          ].join(eol),
+        );
+        check(
+          "load(async /* cached */ id => id);",
+          ({ params: [param] }) => {
+            // A copy of the comment, as made by a codemod.
+            const { type, value, leading, trailing } = param.comments[0];
+            param.comments = [{ type, value, leading, trailing }];
+          },
+          ["load(async (", "  /* cached */", "  id", ") => id);"].join(eol),
+        );
+      },
     );
   });
 });
@@ -392,6 +555,37 @@ describe("sibling children with shared source ranges", function () {
           assert.strictEqual(recast.print(ast).code, "({ foo: bar, x });");
         },
       );
+
+      it(parserName + " renames a shorthand property key", function () {
+        const ast = recast.parse("({ foo, x });", { parser });
+        ast.program.body[0].expression.properties[0].key.name = "bar";
+        assert.strictEqual(recast.print(ast).code, "({ bar: foo, x });");
+      });
+
+      it(
+        parserName + " renames a shorthand property with a default value",
+        function () {
+          const code = "const { foo = 1, x } = y;";
+          const parsePattern = () => {
+            const ast = recast.parse(code, { parser });
+            return { ast, pattern: ast.program.body[0].declarations[0].id };
+          };
+
+          const value = parsePattern();
+          value.pattern.properties[0].value.left.name = "bar";
+          assert.strictEqual(
+            recast.print(value.ast).code,
+            "const { foo: bar = 1, x } = y;",
+          );
+
+          const key = parsePattern();
+          key.pattern.properties[0].key.name = "bar";
+          assert.strictEqual(
+            recast.print(key.ast).code,
+            "const { bar: foo = 1, x } = y;",
+          );
+        },
+      );
     },
   );
 });
@@ -502,11 +696,33 @@ describe("cast-parentheses", function () {
   );
 });
 
+describe("JSDoc cast boundaries", function () {
+  it("keeps a multiline type annotation outside its parentheses", function () {
+    const ast = recast.parse(
+      "const result = /**\n * @type {number}\n */ (value);",
+    );
+    const output = recast.prettyPrint(ast).code;
+    assert.match(output, /@type \{number\}[\s*]*\/\s*\(value\)/);
+    assert.strictEqual(
+      new Function("value", output + "; return result;")(3),
+      3,
+    );
+  });
+
+  it("drops unnecessary grouping after an ordinary JSDoc comment", function () {
+    const ast = recast.parse("const result = /** documentation */ (value);");
+    const output = recast.prettyPrint(ast).code;
+    assert.match(output, /documentation/);
+    assert.doesNotMatch(output, /\(value\)/);
+  });
+});
+
 describe("cast-contexts", function () {
   ["esprima", "acorn", "babel", "babel-ts", "flow", "typescript"].forEach(
     function (parserName) {
       const parser = require("../parsers/" + parserName);
-      const source = "function source() { return /* note */ (value); }";
+      const source =
+        "function source() { return /** @type {*} */ /* note */ (value); }";
 
       function extract() {
         const ast = recast.parse(source, { parser });
@@ -713,7 +929,7 @@ describe("cast-type-contexts", function () {
         parserName + " keeps transplanted " + context.name + " names valid",
         function () {
           const ast = recast.parse(
-            "function f() { return /* note */ (value); }",
+            "function f() { return /** @type {*} */ /* note */ (value); }",
             { parser },
           );
           const value = ast.program.body[0].body.body[0].argument;
@@ -759,7 +975,7 @@ describe("cast-type-contexts", function () {
         parserName + " keeps transplanted " + context.name + " names valid",
         function () {
           const ast = recast.parse(
-            "function f() { return /* note */ (value); }",
+            "function f() { return /** @type {*} */ /* note */ (value); }",
             { parser },
           );
           const value = ast.program.body[0].body.body[0].argument;
@@ -781,7 +997,9 @@ describe("cast-literal-contexts", function () {
     const parser = require("../parsers/" + parserName);
     function extract(value: string) {
       const ast = recast.parse(
-        "function source() { return /* note */ (" + value + "); }",
+        "function source() { return /** @type {*} */ /* note */ (" +
+          value +
+          "); }",
         { parser },
       );
       return { ast, value: ast.program.body[0].body.body[0].argument };

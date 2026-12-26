@@ -1,11 +1,32 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const n = types.namedTypes;
-import sourceMap from "source-map";
-import type { Options, TrailingCommaOptions } from "./options";
+import sourceMap from "source-map-js";
+import type { RawSourceMap } from "source-map-js";
+import type { FastPathInstance } from "./fast-path";
+import type { Lines } from "./lines";
+import type { InputSourceMap, Options, TrailingCommaOptions } from "./options";
 const SourceMapConsumer = sourceMap.SourceMapConsumer;
 const SourceMapGenerator = sourceMap.SourceMapGenerator;
+type Loc = types.namedTypes.SourceLocation;
+type Node = types.namedTypes.Node;
+type Pos = types.namedTypes.Position;
+type Printable = types.namedTypes.Printable;
+
 const hasOwn = Object.prototype.hasOwnProperty;
+
+export interface Token {
+  type: unknown;
+  value: string;
+  loc: Loc;
+}
+
+/** The location of a parsed node, with the range of its tokens. */
+export interface TokenizedLoc extends Loc {
+  start: Pos & { token: number };
+  end: Pos & { token: number };
+  tokens: Token[];
+}
 
 export function hasDanglingElse(
   node: types.namedTypes.IfStatement["consequent"],
@@ -26,7 +47,26 @@ export function hasDanglingElse(
   }
 }
 
-export function getLineTerminator() {
+// The name of the child statement that the end of a statement belongs to, such
+// as the body of a loop.
+export function getLastChildStatement(node: any): string | null {
+  switch (node?.type) {
+    case "IfStatement":
+      return node.alternate ? "alternate" : "consequent";
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return "body";
+    default:
+      return null;
+  }
+}
+
+export function getLineTerminator(): string {
   return isBrowser() ? "\n" : require("os").EOL || "\n";
 }
 
@@ -36,15 +76,15 @@ export function isBrowser() {
   );
 }
 
-export function getOption(options: any, key: any, defaultValue: any) {
+export function getOption(options: any, key: string, defaultValue: unknown) {
   if (options && hasOwn.call(options, key)) {
     return options[key];
   }
   return defaultValue;
 }
 
-export function getUnionOfKeys(...args: any[]) {
-  const result: any = {};
+export function getUnionOfKeys(...args: object[]) {
+  const result: Record<string, true> = {};
   const argc = args.length;
   for (let i = 0; i < argc; ++i) {
     const keys = Object.keys(args[i]);
@@ -56,18 +96,21 @@ export function getUnionOfKeys(...args: any[]) {
   return result;
 }
 
-export function comparePos(pos1: any, pos2: any) {
+export function comparePos(pos1: Pos, pos2: Pos) {
   return pos1.line - pos2.line || pos1.column - pos2.column;
 }
 
-export function copyPos(pos: any) {
+export function copyPos(pos: Pos): Pos {
   return {
     line: pos.line,
     column: pos.column,
   };
 }
 
-export function composeSourceMaps(formerMap: any, latterMap: any) {
+export function composeSourceMaps(
+  formerMap: InputSourceMap | null | undefined,
+  latterMap: RawSourceMap | null | undefined,
+): InputSourceMap | null {
   if (formerMap) {
     if (!latterMap) {
       return formerMap;
@@ -76,16 +119,26 @@ export function composeSourceMaps(formerMap: any, latterMap: any) {
     return latterMap || null;
   }
 
-  const smcFormer = new SourceMapConsumer(formerMap);
+  const smcFormer = new SourceMapConsumer(formerMap as RawSourceMap);
   const smcLatter = new SourceMapConsumer(latterMap);
   const smg = new SourceMapGenerator({
     file: latterMap.file,
     sourceRoot: latterMap.sourceRoot,
   });
 
-  const sourcesToContents: any = {};
+  const sourcesToContents: Record<string, string> = {};
 
   smcLatter.eachMapping(function (mapping) {
+    const generated = {
+      line: mapping.generatedLine,
+      column: mapping.generatedColumn,
+    };
+
+    if (mapping.originalLine === null || mapping.originalColumn === null) {
+      smg.addMapping({ generated });
+      return;
+    }
+
     const origPos = smcFormer.originalPositionFor({
       line: mapping.originalLine,
       column: mapping.originalColumn,
@@ -93,16 +146,14 @@ export function composeSourceMaps(formerMap: any, latterMap: any) {
 
     const sourceName = origPos.source;
     if (sourceName === null) {
+      smg.addMapping({ generated });
       return;
     }
 
     smg.addMapping({
       source: sourceName,
       original: copyPos(origPos),
-      generated: {
-        line: mapping.generatedLine,
-        column: mapping.generatedColumn,
-      },
+      generated,
       name: mapping.name,
     });
 
@@ -113,10 +164,10 @@ export function composeSourceMaps(formerMap: any, latterMap: any) {
     }
   });
 
-  return (smg as any).toJSON();
+  return smg.toJSON();
 }
 
-export function getTrueLoc(node: any, lines: any) {
+export function getTrueLoc(node: any, lines: Lines): Loc | null {
   // It's possible that node is newly-created (not parsed by Esprima),
   // in which case it probably won't have a .loc property (or an
   // .original property for that matter). That's fine; we'll just
@@ -130,7 +181,7 @@ export function getTrueLoc(node: any, lines: any) {
     end: node.loc.end,
   };
 
-  function include(node: any) {
+  function include(node: Printable) {
     expandLoc(result, node.loc);
   }
 
@@ -167,7 +218,10 @@ export function getTrueLoc(node: any, lines: any) {
   return result;
 }
 
-function expandLoc(parentLoc: any, childLoc: any) {
+function expandLoc(
+  parentLoc: Loc | null | undefined,
+  childLoc: Loc | null | undefined,
+) {
   if (parentLoc && childLoc) {
     if (comparePos(childLoc.start, parentLoc.start) < 0) {
       parentLoc.start = childLoc.start;
@@ -179,7 +233,7 @@ function expandLoc(parentLoc: any, childLoc: any) {
   }
 }
 
-export function fixFaultyLocations(node: any, lines: any) {
+export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
     if (loc.start.line < 1) {
@@ -204,7 +258,7 @@ export function fixFaultyLocations(node: any, lines: any) {
   if (loc && node.decorators) {
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the decorated node) so that it includes node.decorators.
-    node.decorators.forEach(function (decorator: any) {
+    node.decorators.forEach(function (decorator: Printable) {
       expandLoc(loc, decorator.loc);
     });
   } else if (node.declaration && isExportDeclaration(node)) {
@@ -220,7 +274,7 @@ export function fixFaultyLocations(node: any, lines: any) {
     // (here, the export declaration) so that it includes node.decorators.
     const decorators = node.declaration.decorators;
     if (decorators) {
-      decorators.forEach(function (decorator: any) {
+      decorators.forEach(function (decorator: Printable) {
         expandLoc(loc, decorator.loc);
       });
     }
@@ -290,12 +344,12 @@ export function fixFaultyLocations(node: any, lines: any) {
   }
 }
 
-function fixForLoopHead(node: any, lines: any) {
+function fixForLoopHead(node: any, lines: Lines) {
   if (node.type !== "ForStatement") {
     return;
   }
 
-  function fix(child: any) {
+  function fix(child: Printable | null) {
     const loc = child && child.loc;
     const start = loc && loc.start;
     const end = loc && copyPos(loc.end);
@@ -317,7 +371,7 @@ function fixForLoopHead(node: any, lines: any) {
   fix(node.update);
 }
 
-function fixTemplateLiteral(node: any, lines: any) {
+function fixTemplateLiteral(node: any, lines: Lines) {
   if (node.type !== "TemplateLiteral") {
     return;
   }
@@ -352,12 +406,12 @@ function fixTemplateLiteral(node: any, lines: any) {
 
   // Now we need to exclude ${ and } characters from the .loc's of all
   // quasi elements, since some parsers accidentally include them.
-  node.expressions.forEach(function (expr: any, i: any) {
+  node.expressions.forEach(function (expr: Printable, i: number) {
     // Rewind from expr.loc.start over any whitespace and the ${ that
     // precedes the expression. The position of the $ should be the same
     // as the .loc.end of the preceding quasi element, but some parsers
     // accidentally include the ${ in the .loc of the quasi element.
-    const dollarCurlyPos = lines.skipSpaces(expr.loc.start, true, false);
+    const dollarCurlyPos = lines.skipSpaces(expr.loc!.start, true, false)!;
     if (
       lines.prevPos(dollarCurlyPos) &&
       lines.charAt(dollarCurlyPos) === "{" &&
@@ -372,7 +426,7 @@ function fixTemplateLiteral(node: any, lines: any) {
 
     // Likewise, some parsers accidentally include the } that follows
     // the expression in the .loc of the following quasi element.
-    const rightCurlyPos = lines.skipSpaces(expr.loc.end, false, false);
+    const rightCurlyPos = lines.skipSpaces(expr.loc!.end, false, false)!;
     if (lines.charAt(rightCurlyPos) === "}") {
       invariant(lines.nextPos(rightCurlyPos));
       // Now rightCurlyPos is technically the position just after the }.
@@ -384,7 +438,7 @@ function fixTemplateLiteral(node: any, lines: any) {
   });
 }
 
-export function isExportDeclaration(node: any) {
+export function isExportDeclaration(node: Node | null | undefined) {
   if (node)
     switch (node.type) {
       case "ExportDeclaration":
@@ -399,13 +453,45 @@ export function isExportDeclaration(node: any) {
   return false;
 }
 
-export function getParentExportDeclaration(path: any) {
+export function getParentExportDeclaration(path: FastPathInstance) {
   const parentNode = path.getParentNode();
   if (path.getName() === "declaration" && isExportDeclaration(parentNode)) {
     return parentNode;
   }
 
   return null;
+}
+
+// Whether the path is the `x` of a variable declaration with a definite
+// assignment assertion, as in `let x!: T`.
+export function hasDefiniteAssertion(path: FastPathInstance) {
+  const id = path.getValue();
+  const parent = path.getParentNode();
+  return (
+    parent?.type === "VariableDeclarator" &&
+    parent.id === id &&
+    !!parent.definite &&
+    !!id.typeAnnotation
+  );
+}
+
+export function isCommentToken(token: Token | null | undefined) {
+  // The babel, babel-ts, typescript and flow parsers include comments in
+  // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
+  // whereas syntactic tokens carry a token-type object.
+  const type = token && token.type;
+  return type === "CommentLine" || type === "CommentBlock";
+}
+
+// Whether the source of an identifier looks like `x!: T`.
+export function hasDefiniteToken({ loc, typeAnnotation }: any): boolean {
+  return (
+    !!loc?.tokens &&
+    !!typeAnnotation?.loc &&
+    loc.tokens
+      .slice(loc.start.token, typeAnnotation.loc.start.token)
+      .some((token: Token) => token.value === "!" && !isCommentToken(token))
+  );
 }
 
 export function isTrailingCommaEnabled(
@@ -419,6 +505,23 @@ export function isTrailingCommaEnabled(
   return !!trailingComma;
 }
 
+// Specifier names are identifiers or, since ES2022, string literals
+// (export { "a" as "b" } from "m"), which have no name property.
+function getModuleExportName(node: any): string | undefined {
+  if (node.type === "Identifier") {
+    return "identifier:" + node.name;
+  }
+  if (typeof node.value === "string") {
+    return "string:" + node.value;
+  }
+  return undefined;
+}
+
+function isSameModuleExportName(a: any, b: any) {
+  const name = getModuleExportName(a);
+  return name !== undefined && name === getModuleExportName(b);
+}
+
 // Returns true if node is an import/export specifier whose alias the
 // printer omits because both of its names are the same.
 export function isShorthandSpecifier(node: any) {
@@ -426,14 +529,69 @@ export function isShorthandSpecifier(node: any) {
     case "ImportSpecifier":
       return (
         !!node.imported &&
-        (!node.local || node.local.name === node.imported.name)
+        (!node.local || isSameModuleExportName(node.local, node.imported))
       );
     case "ExportSpecifier":
       return (
         !!node.local &&
-        (!node.exported || node.exported.name === node.local.name)
+        (!node.exported || isSameModuleExportName(node.exported, node.local))
       );
     default:
       return false;
   }
+}
+
+// Returns true if the key of a shorthand property still matches its value.
+// Codemods that rename one of them usually leave .shorthand alone.
+export function isShorthandProperty(node: any) {
+  if (
+    !node.shorthand ||
+    (node.type !== "Property" && node.type !== "ObjectProperty")
+  ) {
+    return false;
+  }
+
+  const { key, value } = node;
+  const target = value.type === "AssignmentPattern" ? value.left : value;
+  return key.name === target.name;
+}
+
+// Whether a Flow function type can be printed as `A => B` instead of
+// `(A) => B`.
+export function canOmitFunctionTypeParens(node: any) {
+  const [param] = node.params;
+  if (
+    node.params.length !== 1 ||
+    param.name ||
+    node.rest ||
+    node.typeParameters
+  ) {
+    return false;
+  }
+
+  switch (param.typeAnnotation.type) {
+    // For example, `A | B => C` means `A | (B => C)`.
+    case "FunctionTypeAnnotation":
+    case "IntersectionTypeAnnotation":
+    case "NullableTypeAnnotation":
+    case "UnionTypeAnnotation":
+      return false;
+    default:
+      return true;
+  }
+}
+
+// Whether an arrow function can be printed as `a => a` instead of
+// `(a) => a`.
+export function canOmitArrowParens(node: any) {
+  const [param] = node.params;
+  return (
+    node.params.length === 1 &&
+    param.type === "Identifier" &&
+    !param.optional &&
+    !param.typeAnnotation &&
+    !node.rest &&
+    !node.typeParameters &&
+    !node.returnType
+  );
 }

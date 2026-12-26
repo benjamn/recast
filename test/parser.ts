@@ -247,6 +247,38 @@ function runTestsForParser(parserId: string) {
     check("`a\n${3}\nb`");
     check("`${`${3}`}`");
   });
+
+  it("[" + parserName + "] keeps tabs in template literal values", function () {
+    function check(template: string, ...cooked: string[]) {
+      const ast = parse("x = " + template, { parser });
+      const { quasis } = ast.program.body[0].expression.right;
+      assert.deepStrictEqual(
+        quasis.map((quasi: any) => quasi.value.cooked),
+        cooked,
+      );
+      assert.strictEqual(
+        quasis.map((quasi: any) => quasi.value.raw).join("${y}"),
+        template.slice(1, -1),
+      );
+    }
+
+    check("`\n\ta\n\t\tb\n`", "\n\ta\n\t\tb\n");
+    check("`\n  \ta\n\t b\n\t`", "\n  \ta\n\t b\n\t");
+    check("`a\n\t${y}\n\tb`", "a\n\t", "\n\tb");
+    // Escape sequences have different lengths in the raw and cooked values.
+    check("`\\n\\x41\\u0042\\u{1F600}\n\ta`", "\nAB\u{1F600}\n\ta");
+    check("`a\\\n\tb\\\\\n\tc`", "a\tb\\\n\tc");
+  });
+
+  // Esprima rejects this syntax.
+  if (parserName !== "esprima") {
+    it("[" + parserName + "] keeps tabs after invalid escapes", function () {
+      const code = "x`\\u{\n\t}\n  \t\tb`";
+      const ast = parse(code, { parser });
+      const [quasi] = ast.program.body[0].expression.quasi.quasis;
+      assert.strictEqual(quasi.value.raw, code.slice(2, -1));
+    });
+  }
 }
 
 // The token indices recast records on every node.loc are computed incrementally
@@ -371,5 +403,59 @@ describe("ecmaVersion option", function () {
       new Printer().print(ast).code,
       ["var a = {...x};", "var b = 2;", ""].join("\n"),
     );
+  });
+});
+
+describe("tokens of custom parsers", function () {
+  // The README suggests passing Acorn itself as the parser. It leaves
+  // ast.tokens undefined, so recast used to tokenize the source again with
+  // Esprima, which threw for syntax that only Acorn knows (#834).
+  const acorn = require("acorn");
+  const unknownToEsprima = [
+    ["BigInt literals", "const n = 1n;\n"],
+    ["numeric separators", "const n = 1_000;\n"],
+    ["private fields", "class A {\n  #x = 1;\n}\n"],
+  ];
+
+  unknownToEsprima.forEach(function ([label, code]) {
+    it(`parses and reprints ${label} with acorn as the parser`, function () {
+      const ast = parse(code, { parser: acorn, ecmaVersion: 2022 } as any);
+      assert.strictEqual(new Printer().print(ast).code, code);
+    });
+  });
+
+  it("uses the same tokens as the preconfigured acorn parser", function () {
+    const code = "const n = 1n; // comment\n";
+    const getTokens = (parser: any) =>
+      parse(code, { parser }).tokens.map(({ value, loc }: any) => [
+        value,
+        loc.start.line,
+        loc.start.column,
+        loc.end.column,
+      ]);
+    assert.deepStrictEqual(
+      getTokens(acorn),
+      getTokens(require("../parsers/acorn")),
+    );
+  });
+
+  [
+    ["no tokens", { onToken: null }],
+    ["tokens without locations", { locations: false }],
+  ].forEach(function ([label, overrides]: any) {
+    it(`falls back to esprima for a parser that reports ${label}`, function () {
+      const code = "var x = 1;\n";
+      const ast = parse(code, {
+        parser: {
+          parse: (source: string, options: any) =>
+            acorn.parse(source, { ...options, ...overrides }),
+        },
+      });
+      assert.deepStrictEqual(
+        ast.tokens.map((token: any) => token.value),
+        ["var", "x", "=", "1", ";"],
+      );
+      assert.strictEqual(new Printer().print(ast).code, code);
+    });
   });
 });

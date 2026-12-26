@@ -6,6 +6,8 @@ import { Printer } from "../lib/printer";
 import * as types from "ast-types";
 import { EOL as eol } from "os";
 
+const acornParser = require("../parsers/acorn");
+const babelParser = require("../parsers/babel");
 const printer = new Printer();
 const { namedTypes: n, builders: b, NodePath } = types;
 
@@ -53,6 +55,13 @@ const operators = [
 ];
 
 describe("parens", function () {
+  it("preserves parentheses as written in concise arrow bodies", function () {
+    check("const a = b => function(a) {};");
+    check("const a = b => function(a) {}();");
+    check("const a = b => class {};");
+    check("const a = b => ({ method() {} }).method();");
+  });
+
   it("Arithmetic", function () {
     check("1 - 2");
     check("  2 +2 ");
@@ -156,6 +165,12 @@ describe("parens", function () {
   });
 
   it("NewExpression", function () {
+    check("new (A || B)(x)");
+    check("new (a + b)()");
+    check("new (!a)()");
+    check("new (() => {})()");
+    check("new (factory())()");
+    check("new (factory().ns.Ctor)(x)");
     check("new (a.b())");
     check("new (a.b())(c)");
     check("new a.b(c)");
@@ -218,6 +233,101 @@ describe("parens", function () {
     check("async () => [...(await obj)]");
     check("async () => (await a) ? b : c");
     check("async () => (await a).b");
+    check("async () => await (a || b)");
+    check("async () => await (a + b)");
+    check("async () => await (a ? b : c)");
+    check("async () => await (a = b)");
+    check("async () => await (() => a)");
+    check("async () => await -a");
+    check("async () => await await a");
+    check("async () => await (a, b)");
+  });
+
+  it("AwaitExpression without parentheses (issue #1191)", function () {
+    check("async () => await a || await b");
+    check("async () => a && await b");
+    check("async () => await a + await b");
+    check("async () => a ** await b");
+    check("async () => !await a");
+    check("async () => typeof await a");
+    check("async () => [...await a]");
+    check("async () => f(...await a)");
+    check("async () => await a ? b : c");
+  });
+
+  it("AwaitExpression as an operand", function () {
+    const print = (node: any) => printer.printGenerically(node).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const aw = b.awaitExpression(x);
+
+    // `await` is a unary operator, so these positions need no parentheses.
+    assert.strictEqual(print(b.unaryExpression("!", aw)), "!await x");
+    assert.strictEqual(print(b.unaryExpression("void", aw)), "void await x");
+    assert.strictEqual(print(b.logicalExpression("||", aw, y)), "await x || y");
+    assert.strictEqual(print(b.logicalExpression("??", y, aw)), "y ?? await x");
+    assert.strictEqual(print(b.binaryExpression("*", aw, y)), "await x * y");
+    assert.strictEqual(print(b.binaryExpression("**", y, aw)), "y ** await x");
+    assert.strictEqual(
+      print(b.conditionalExpression(aw, y, x)),
+      "await x ? y : x",
+    );
+    assert.strictEqual(
+      print(b.arrayExpression([b.spreadElement(aw)])),
+      "[...await x]",
+    );
+
+    // These positions do.
+    assert.strictEqual(
+      print(b.binaryExpression("**", aw, y)),
+      "(await x) ** y",
+    );
+    assert.strictEqual(print(b.memberExpression(aw, y)), "(await x).y");
+    assert.strictEqual(print(b.memberExpression(aw, y, true)), "(await x)[y]");
+    assert.strictEqual(print(b.callExpression(aw, [])), "(await x)()");
+    assert.strictEqual(print(b.newExpression(aw, [])), "new (await x)()");
+  });
+
+  it("AwaitExpression argument", function () {
+    const aw = (arg: any) =>
+      printer.printGenerically(b.awaitExpression(arg)).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+
+    assert.strictEqual(aw(b.logicalExpression("||", x, y)), "await (x || y)");
+    assert.strictEqual(aw(b.binaryExpression("+", x, y)), "await (x + y)");
+    assert.strictEqual(
+      aw(b.conditionalExpression(x, y, x)),
+      "await (x ? y : x)",
+    );
+    assert.strictEqual(aw(b.assignmentExpression("=", x, y)), "await (x = y)");
+    assert.strictEqual(aw(b.yieldExpression(x)), "await (yield x)");
+    assert.strictEqual(aw(b.unaryExpression("-", x)), "await -x");
+  });
+
+  it("as and satisfies expressions as unary operands", function () {
+    const print = (node: any) => printer.printGenerically(node).code;
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const asExpr = b.tsAsExpression(x, b.tsNumberKeyword());
+    const satisfies = b.tsSatisfiesExpression(x, b.tsNumberKeyword());
+
+    // Without the parentheses, `| y` would become part of the type.
+    assert.strictEqual(
+      print(b.binaryExpression("|", b.awaitExpression(asExpr), y)),
+      "await (x as number) | y",
+    );
+    assert.strictEqual(
+      print(b.binaryExpression("|", b.awaitExpression(satisfies), y)),
+      "await (x satisfies number) | y",
+    );
+    assert.strictEqual(
+      print(
+        b.binaryExpression(
+          "|",
+          b.awaitExpression(b.unaryExpression("-", asExpr)),
+          y,
+        ),
+      ),
+      "await -(x as number) | y",
+    );
   });
 
   it("YieldExpression", function () {
@@ -264,6 +374,16 @@ describe("parens", function () {
     check("test[() => {}]");
 
     check("(() => {}) + (() => {})");
+  });
+
+  it("wraps arrow functions in unary operands and conditional tests", () => {
+    check("typeof (x => x)");
+    check("!(x => x)");
+    check("(x => x) ? yes : no");
+
+    const branches = "ok ? x => x : y => y";
+    const ast = parseExpression(branches);
+    assert.strictEqual(printer.printGenerically(ast).code, branches);
   });
 
   it("ReprintedParens", function () {
@@ -426,6 +546,19 @@ describe("parens", function () {
 
   it("should be added to function expressions at start of sequence", function () {
     check("(function (){})(), 0");
+  });
+
+  it("should be added at the start of tagged templates and updates", function () {
+    check("({}).a`x`");
+    check("(function (){})`x`");
+    check("(class {}).a++");
+    check("({}).a--");
+    check("() => ({}).a`x`");
+    check("() => ({}).a++");
+    check("() => function (){}`x`");
+    check("a = {}.a`x`");
+    check("a = {}.a++");
+    check("++{}.a");
   });
 
   it("issues #504 and #512", function () {
@@ -597,5 +730,96 @@ describe("parens", function () {
       ).code,
       "a?.b?.c",
     );
+  });
+
+  it("keeps parentheses that end an optional chain", function () {
+    // Prints the AST without the original source, for both AST formats.
+    function checkChain(code: string, parsers = [acornParser, babelParser]) {
+      parsers.forEach((parser) => {
+        const ast = parse(code, { parser });
+        types.visit(ast, {
+          visitNode(path) {
+            delete (path.node as any).extra;
+            this.traverse(path);
+          },
+        });
+        assert.strictEqual(printer.printGenerically(ast).code, code);
+      });
+    }
+
+    checkChain("(a?.b).c;");
+    checkChain("(a?.b)[c];");
+    checkChain("(a?.b)();");
+    checkChain("(a?.()).b;");
+    checkChain("(a?.b.c)();");
+    checkChain("(a?.b)?.c;", [acornParser]);
+
+    // Babel's parser rejects these two.
+    checkChain("new (a?.b)();", [acornParser]);
+    checkChain("(a?.b)`x`;", [acornParser]);
+
+    // Its AST for them can still be built.
+    const member = b.optionalMemberExpression(
+      b.identifier("a"),
+      b.identifier("b"),
+    );
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
+    assert.strictEqual(
+      printer.print(b.newExpression(member, [])).code,
+      "new (a?.b)()",
+    );
+    assert.strictEqual(
+      printer.print(b.taggedTemplateExpression(member, quasi)).code,
+      "(a?.b)`x`",
+    );
+
+    // No parentheses inside a chain, or where nothing continues it.
+    checkChain("a?.b.c;");
+    checkChain("a?.b.c();");
+    checkChain("a?.[b]?.(c).d;");
+    checkChain("!a?.b;");
+    checkChain("f(a?.b);");
+
+    // An object or function that starts a statement still needs them.
+    checkChain("({})?.a;");
+    checkChain("(function() {})?.();");
+
+    // The object is replaced in code that is otherwise kept as is.
+    const ast = parse("x.c( y );", { parser: acornParser });
+    ast.program.body[0].expression.callee.object = parse("a?.b", {
+      parser: acornParser,
+    }).program.body[0].expression;
+    assert.strictEqual(printer.print(ast).code, "(a?.b).c( y );");
+  });
+
+  it("parenthesizes unary expressions that are called", function () {
+    check("(!a)()");
+    check("(typeof a)(b)");
+    check("!a()");
+    check("(-a).b()");
+
+    const not = b.unaryExpression("!", b.identifier("a"));
+
+    assert.strictEqual(printer.print(b.callExpression(not, [])).code, "(!a)()");
+
+    assert.strictEqual(
+      printer.print(b.optionalCallExpression(not, [], true)).code,
+      "(!a)?.()",
+    );
+
+    assert.strictEqual(
+      printer.print(
+        b.unaryExpression("!", b.callExpression(b.identifier("a"), [])),
+      ).code,
+      "!a()",
+    );
+
+    // The callee is replaced in code that is otherwise kept as is.
+    const ast = parse("fn( x );");
+    ast.program.body[0].expression.callee = not;
+    assert.strictEqual(printer.print(ast).code, "(!a)( x );");
   });
 });
