@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.25.1](https://github.com/benjamn/recast/compare/v0.25.0...v0.25.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **comments:** keep // comments out of the modifiers of class members ([#1559](https://github.com/benjamn/recast/issues/1559)) ([b7be689](https://github.com/benjamn/recast/commit/b7be6898bac6eb07dff0d67a202d699d546cef36))
+* **printer:** add the missing semicolon of a clause before its comments ([#1546](https://github.com/benjamn/recast/issues/1546)) ([d782e33](https://github.com/benjamn/recast/commit/d782e333e034ec1fc8c87d272defe563c5a745d9))
+* **printer:** keep parentheses around unnamed Flow function parameters ([#1564](https://github.com/benjamn/recast/issues/1564)) ([fbbfea6](https://github.com/benjamn/recast/commit/fbbfea6fe7c93842602d277274411e43a479fabf))
+* **printer:** keep the parentheses of an object returned with as ([#1560](https://github.com/benjamn/recast/issues/1560)) ([99e28a5](https://github.com/benjamn/recast/commit/99e28a523ac78ff0a2b0aa24fe5cf21f5a53aa8c))
+* **printer:** no trailing comma after a rest element in array patterns ([#1562](https://github.com/benjamn/recast/issues/1562)) ([87a3c1e](https://github.com/benjamn/recast/commit/87a3c1eed6b4be1fea15daa84f4abb1438117eaf))
+* **printer:** parenthesize functions and classes that start an exported expression ([#1551](https://github.com/benjamn/recast/issues/1551)) ([559b70a](https://github.com/benjamn/recast/commit/559b70a627f3b07c9154120869fb9b8cf304bd1c))
+* **printer:** parenthesize objects, functions and classes that start more expressions ([#1552](https://github.com/benjamn/recast/issues/1552)) ([526dc30](https://github.com/benjamn/recast/commit/526dc30471b6242fa974e3403b33757c09d746c6))
+* **printer:** parenthesize yield arguments with leading comments ([#1553](https://github.com/benjamn/recast/issues/1553)) ([71f7679](https://github.com/benjamn/recast/commit/71f7679b8aca664da7a4cd340a247849d427f981))
+* **printer:** print a semicolon after index signatures in classes ([#1565](https://github.com/benjamn/recast/issues/1565)) ([178bf5c](https://github.com/benjamn/recast/commit/178bf5cffd3b8786646990d643ce4a8490c5add1))
+* **printer:** print Flow `declare export *` and `declare type` ([#1561](https://github.com/benjamn/recast/issues/1561)) ([55ba161](https://github.com/benjamn/recast/commit/55ba161d8f4f19e31cffac886bca2feedecf9a66))
+* **printer:** print the body of do expressions ([#1542](https://github.com/benjamn/recast/issues/1542)) ([ad15ab3](https://github.com/benjamn/recast/commit/ad15ab3abebc6bc78e3b331514b1da53cacc624d))
+
+
+### Performance Improvements
+
+* cut the installed package size by 30% ([#1556](https://github.com/benjamn/recast/issues/1556)) ([be7ead8](https://github.com/benjamn/recast/commit/be7ead8f49cd7e0ca1531479425426e9ec62b9b2))
+
 ## [0.25.0](https://github.com/benjamn/recast/compare/v0.24.7...v0.25.0) (2026-12-26)
 
 
