@@ -2285,6 +2285,37 @@ describe("printer", function () {
       });
     });
 
+    it("keeps escaped U+2028 and U+2029 and the locations after them", function () {
+      ["acorn", "babel", "esprima", "flow", "typescript"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        ["\u2028", "\u2029"].forEach((separator) => {
+          const raw = `a\\${separator}\tb`;
+          [`"${raw}"`, `\`${raw}\``].forEach((literal) => {
+            const source = `x = ${literal};\nfoo(1);`;
+            const ast = parse(source, { parser, tabWidth: 4 });
+            const [first, second] = ast.program.body;
+
+            const { type, value, extra, quasis, ...rest } =
+              first.expression.right;
+            if (type === "TemplateLiteral") {
+              assert.strictEqual(quasis[0].value.raw, raw, name);
+              assert.strictEqual(quasis[0].value.cooked, "a\tb", name);
+            } else {
+              assert.strictEqual(extra?.raw ?? rest.raw, literal, name);
+              assert.strictEqual(value, "a\tb", name);
+            }
+
+            second.expression.arguments.push(b.identifier("z"));
+            assert.strictEqual(
+              new Printer().print(ast).code,
+              `x = ${literal};\nfoo(1, z);`,
+              name,
+            );
+          });
+        });
+      });
+    });
+
     it("keeps tabs in the value of a multi-line string literal", function () {
       ["acorn", "babel", "flow", "typescript"].forEach((name) => {
         const parser = require(`../parsers/${name}`);

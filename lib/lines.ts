@@ -572,6 +572,8 @@ export class Lines {
 
   // Like toString, but keeps every U+2028 and U+2029. A parser needs them,
   // since a string literal may contain them, but not other line terminators.
+  // The exception is one after a backslash: Babel does not count it as a line
+  // terminator, and the value is the same with another one.
   toParserInput(options?: Options) {
     return this.sliceString(this.firstPos(), this.lastPos(), options, true);
   }
@@ -594,9 +596,10 @@ export class Lines {
       if (line > start.line) {
         // A locked line is part of a string or template literal, where
         // another line terminator would change the value.
-        parts.push(
-          ((keepSeparators || info.locked) && info.separator) || lineTerminator,
-        );
+        const keepSeparator = keepSeparators
+          ? !endsWithBackslashEscape(parts[parts.length - 1])
+          : info.locked;
+        parts.push((keepSeparator && info.separator) || lineTerminator);
       }
 
       if (line === start.line) {
@@ -646,6 +649,11 @@ export class Lines {
     }
 
     return parts.join("");
+  }
+
+  // The U+2028 or U+2029 before the given line, if it follows one.
+  getSeparator(line: number) {
+    return this.infos[line - 1].separator;
   }
 
   isEmpty() {
@@ -801,6 +809,11 @@ const leadingSpaceExp = /^\s*/;
 // As specified here: http://www.ecma-international.org/ecma-262/6.0/#sec-line-terminators
 const lineTerminatorSeqExp =
   /\u000D\u000A|\u000D(?!\u000A)|\u000A|\u2028|\u2029/;
+
+// Whether the last character is a backslash that is not itself escaped.
+function endsWithBackslashEscape(string: string) {
+  return /\\*$/.exec(string)![0].length % 2 === 1;
+}
 
 // The U+2028 or U+2029 before each line of the given string. Most strings have
 // none, and then the result is empty.

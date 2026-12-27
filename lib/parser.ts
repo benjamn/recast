@@ -171,10 +171,12 @@ function restoreLiteralWhitespace(
     (text: string, lineBreak?: string, spaces?: string, codePoint?: string) => {
       let cookedLength = text.length;
       let whitespace = "";
+      let separator: string | undefined;
       if (lineBreak) {
         // A backslash before the line break removes it from the cooked value.
         cookedLength = lineBreak[0] === "\\" ? 0 : 1;
         whitespace = lines.getLeadingWhitespace(++line);
+        separator = lines.getSeparator(line);
       } else if (text[0] === "\\") {
         cookedLength = parseInt(codePoint!, 16) > 0xffff ? 2 : 1;
       }
@@ -190,7 +192,13 @@ function restoreLiteralWhitespace(
         cookedPos += cookedLength + (spaces ? spaces.length : 0);
       }
 
-      return lineBreak ? lineBreak + whitespace : text;
+      if (!lineBreak) return text;
+      // After a backslash, the parser saw another line terminator in place of a U+2028 or U+2029
+      // (see toParserInput).
+      return (
+        (separator ? lineBreak.replace(/\r?\n/, separator) : lineBreak) +
+        whitespace
+      );
     },
   );
 
