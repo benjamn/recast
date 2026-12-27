@@ -115,7 +115,12 @@ FPp.getValue = function getValue() {
 FPp.valueIsDuplicate = function () {
   const s = this.stack;
   const valueIndex = s.length - 1;
-  return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
+  const value = s[valueIndex];
+  // Every other entry is a property name, which can't be the same as a node.
+  for (let i = valueIndex - 2; i >= 0; i -= 2) {
+    if (s[i] === value) return true;
+  }
+  return false;
 };
 
 function getNodeHelper(path: FastPathInstance, count: number) {
@@ -366,6 +371,11 @@ FPp.needsParens = function (assumeExpressionContext) {
     return false;
   }
 
+  // Identifiers never need parentheses.
+  if (node.type === "Identifier") {
+    return false;
+  }
+
   // This needs to come before `if (!parent) { return false }` because
   // an object destructuring assignment requires parens for
   // correctness even when it's the topmost expression.
@@ -382,11 +392,6 @@ FPp.needsParens = function (assumeExpressionContext) {
 
   // Only statements don't need parentheses.
   if (n.Statement.check(node)) {
-    return false;
-  }
-
-  // Identifiers never need parentheses.
-  if (node.type === "Identifier") {
     return false;
   }
 

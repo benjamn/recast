@@ -5,6 +5,7 @@ const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
 const Comment = types.namedTypes.Comment;
 const Expression = types.namedTypes.Expression;
+const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
@@ -14,7 +15,6 @@ import {
   canOmitFunctionTypeParens,
   comparePos,
   copyPos,
-  getUnionOfKeys,
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
@@ -31,6 +31,7 @@ import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
+const isEnumerable = Object.prototype.propertyIsEnumerable;
 const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
 
 type Comment = types.namedTypes.Comment;
@@ -487,7 +488,6 @@ function findObjectReprints(
   reprints: Reprint[],
 ) {
   const newNode = newPath.getValue();
-  isObject.assert(newNode);
 
   if (newNode.original === null) {
     // If newNode.original node was set to null, reprint the node.
@@ -510,15 +510,11 @@ function findObjectReprints(
       return false;
     }
 
-    const newParentNode = newPath.getParentNode();
     const oldParentNode = oldPath.getParentNode();
-    if (
-      oldParentNode !== null &&
-      oldParentNode.type === "FunctionTypeAnnotation" &&
-      newParentNode !== null &&
-      newParentNode.type === "FunctionTypeAnnotation"
-    ) {
+    if (oldParentNode?.type === "FunctionTypeAnnotation") {
+      const newParentNode = newPath.getParentNode();
       if (
+        newParentNode?.type === "FunctionTypeAnnotation" &&
         canOmitFunctionTypeParens(oldParentNode) &&
         !canOmitFunctionTypeParens(newParentNode)
       ) {
@@ -583,6 +579,45 @@ function lacksArrowParens(path: FastPathInstance) {
   return !!nextToken && nextToken.value === "=>";
 }
 
+// Whether the parent continues this expression with a property, arguments, type
+// arguments, a template literal or `!`.
+function isFollowedByAccess(path: FastPathInstance) {
+  const node = path.getValue();
+  const parent = path.getParentNode();
+  switch (parent && parent.type) {
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return parent.object === node;
+    case "CallExpression":
+    case "OptionalCallExpression":
+    case "NewExpression":
+      return parent.callee === node;
+    case "TaggedTemplateExpression":
+      return parent.tag === node;
+    case "TSNonNullExpression":
+    case "TSInstantiationExpression":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Whether the source of a new expression looks like `new A` instead of
+// `new A()`.
+function lacksArguments(node: any) {
+  if (node.arguments.length > 0 || !node.loc?.tokens) {
+    return false;
+  }
+
+  // The arguments come after the callee, so the `()` in `new new A()` belongs
+  // to the inner expression.
+  const [open, close] = node.loc.tokens
+    .slice(node.callee.loc.end.token, node.loc.end.token)
+    .filter((token: any) => !isCommentToken(token))
+    .slice(-2);
+  return open?.value !== "(" || close?.value !== ")";
+}
+
 function findChildReprints(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
@@ -590,9 +625,6 @@ function findChildReprints(
 ) {
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
-
-  isObject.assert(newNode);
-  isObject.assert(oldNode);
 
   if (newNode.original === null) {
     // If newNode.original node was set to null, reprint the node.
@@ -631,6 +663,18 @@ function findChildReprints(
     return false;
   }
 
+  // Without its own `()`, `new A` would take the arguments or the property
+  // that follows it, as in `new A.b`. That can't happen when the source around
+  // it is kept, as in `new new A`.
+  if (
+    NewExpression.check(newNode) &&
+    !oldPath.getParentNode() &&
+    isFollowedByAccess(newPath) &&
+    lacksArguments(oldNode)
+  ) {
+    return false;
+  }
+
   // Adding or removing an import/export alias changes syntax that belongs
   // to the specifier itself, not to either of its identifiers.
   if (isShorthandSpecifier(newNode) !== isShorthandSpecifier(oldNode)) {
@@ -652,16 +696,18 @@ function findChildReprints(
     return false;
   }
 
-  const keys = getUnionOfKeys(oldNode, newNode);
+  const keys = Object.keys(oldNode);
+  for (const key of Object.keys(newNode)) {
+    if (!isEnumerable.call(oldNode, key)) keys.push(key);
+  }
 
   // Don't bother traversing file.tokens, an often very large array
-  // returned by Babylon, and useless for our purposes. Skipping keys here
-  // instead of deleting them keeps the keys object in fast mode.
+  // returned by Babylon, and useless for our purposes.
   const skipTokens = oldNode.type === "File" || newNode.type === "File";
 
   const originalReprintCount = reprints.length;
 
-  for (let k in keys) {
+  for (const k of keys) {
     if (
       // Don't bother traversing .loc objects looking for reprintable nodes.
       k === "loc" ||
@@ -732,8 +778,8 @@ function findChildReprints(
   // comments inserted deep within the tree, so reprint them if anything
   // changed within them.
   if (
-    ReturnStatement.check(newPath.getNode()) &&
-    reprints.length > originalReprintCount
+    reprints.length > originalReprintCount &&
+    ReturnStatement.check(newPath.getNode())
   ) {
     return false;
   }

@@ -146,6 +146,8 @@ const acornAst = recast.parse(source, {
 
 Why is this so important? When you call `recast.parse`, it makes a shadow copy of the AST before returning it to you, giving every copied AST node a reference back to the original through a special `.original` property. This information is what enables `recast.print` to detect where the AST has been modified, so that it can preserve formatting for parts of the AST that were not modified.
 
+Recast passes `sourceType: "module"` to the parser by default. To parse a script that relies on non-strict syntax, use `recast.parse(code, { sourceType: "script" })`.
+
 Any `parser` object that supports a `parser.parse(source)` method will work here; however, if your parser requires additional options, you can always implement your own `parse` method that invokes your parser with custom options:
 
 ```js

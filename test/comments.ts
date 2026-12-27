@@ -902,6 +902,85 @@ function runTestsForParser(parserId: any) {
     assert.strictEqual(printer.print(ast).code, code);
   });
 
+  pit("keeps the comments around and inside an exported value", function () {
+    [
+      "export default /* a */ b;",
+      "export default b /* a */;",
+      "export default // a" + eol + "b;",
+      "export default /* a */ `b`;",
+      "export default /* a */ [];",
+      "export default /* a */ b(c);",
+      "export default b(c) /* a */;",
+      "export default /* a */ {" + eol + "  // b" + eol + "};",
+      "export default [" + eol + "  // a" + eol + "];",
+      "export /* a */ const b = 1;",
+      "export {" + eol + "  // a" + eol + "};",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
+    });
+  });
+
+  pit("can add specifiers to an export with a comment", function () {
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const [specifierX, specifierY] = [x, y].map((id) =>
+      b.exportSpecifier.from({ local: id, exported: id }),
+    );
+    const code = ["export {", "  // a", "};"].join(eol);
+
+    [
+      [[specifierX], null, ["export {", "  // a", "  x", "};"]],
+      [
+        [specifierX, specifierY],
+        b.literal("b"),
+        ["export {", "  // a", "  x,", "  y", '} from "b";'],
+      ],
+      [
+        [b.exportNamespaceSpecifier(x)],
+        b.literal("b"),
+        ["export // a", '* as x from "b";'],
+      ],
+      [
+        [b.exportBatchSpecifier()],
+        b.literal("b"),
+        ["export // a", '* from "b";'],
+      ],
+    ].forEach(function ([specifiers, source, expected]: any) {
+      const ast = recast.parse(code, { parser });
+      ast.program.body[0].specifiers.push(...specifiers);
+      ast.program.body[0].source = source;
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 2 }).code,
+        expected.join(eol),
+      );
+    });
+  });
+
+  pit("can add a declaration to an export with a comment", function () {
+    const code = ["export {", "  // a", "};"].join(eol);
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].declaration = b.variableDeclaration("const", [
+      b.variableDeclarator(b.identifier("x"), b.literal(1)),
+    ]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["export // a", "const x = 1;"].join(eol),
+    );
+  });
+
+  pit("can add a property to an exported object with a comment", function () {
+    const ast = recast.parse("export default {" + eol + "  // a" + eol + "};", {
+      parser,
+    });
+    ast.program.body[0].declaration.properties.push(
+      b.property("init", b.identifier("b"), b.literal(1)),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["export default {", "  // a", "  b: 1", "};"].join(eol),
+    );
+  });
+
   pit("should be pretty-printable in illegal positions", function () {
     const code = [
       "var sum = function /*anonymous*/(/*...args*/) /*int*/ {",
@@ -1698,5 +1777,44 @@ function runTestsForParser(parserId: any) {
         expected.split("\n").join(eol),
       );
     });
+  });
+
+  pit("keeps comments in the default of a shorthand property", function () {
+    const code = [
+      "function load({",
+      "  onError /* a */ = /* b */ error => {",
+      "    // Never throw from here.",
+      "    log(error);",
+      "  }",
+      "}) {}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+
+    recast.types.visit(ast, {
+      visitArrowFunctionExpression(path) {
+        path
+          .get("body", "body")
+          .push(b.expressionStatement(b.identifier("done")));
+        return false;
+      },
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      code.replace("log(error);", "log(error);" + eol + "    done;"),
+    );
+
+    assert.strictEqual(
+      recast.prettyPrint(recast.parse(code, { parser }), { tabWidth: 2 }).code,
+      [
+        "function load(",
+        "  {",
+        "    onError /* a */ = /* b */ error => {",
+        "      // Never throw from here.",
+        "      log(error);",
+        "    }",
+        "  }",
+        ") {}",
+      ].join(eol),
+    );
   });
 }

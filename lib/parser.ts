@@ -1,6 +1,7 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const b = types.builders;
+const n = types.namedTypes;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
@@ -226,6 +227,16 @@ const originalProperty: PropertyDescriptor = {
   writable: true,
 };
 
+// Whether the node is a method, getter or setter with its function in .value.
+function isMethodWithValue(node: any) {
+  return (
+    n.FunctionExpression.check(node.value) &&
+    (n.MethodDefinition.check(node) ||
+      (n.Property.check(node) &&
+        (node.method || node.kind === "get" || node.kind === "set")))
+  );
+}
+
 TCp.copy = function (node) {
   if (typeof node !== "object") {
     return node;
@@ -234,8 +245,9 @@ TCp.copy = function (node) {
   // Some parsers (e.g. esprima and acorn) reuse one Identifier object for
   // both names of an unaliased specifier or shorthand property. Copy each
   // occurrence separately so renaming one name doesn't rename the other.
-  if (this.seen.has(node) && node.type !== "Identifier") {
-    return this.seen.get(node);
+  const seenCopy = this.seen.get(node);
+  if (seenCopy && node.type !== "Identifier") {
+    return seenCopy;
   }
 
   if (isArray.check(node)) {
@@ -314,14 +326,26 @@ TCp.copy = function (node) {
   for (let i = 0; i < keyCount; ++i) {
     const key = keys[i];
     if (key === "loc") {
-      copy.loc = loc;
+      // The originals of exported declarations have no .loc, so that they are
+      // never reprinted alone, see fixFaultyLocations.
+      copy.loc = loc || util.exportedLocs.get(node) || null;
     } else if (key === "tokens" && type === "File") {
       // Preserve file.tokens (uncopied) in case client code cares about
       // it, even though Recast ignores it when reprinting.
       copy.tokens = node.tokens;
     } else {
-      copy[key] = this.copy(node[key]);
+      const value = node[key];
+      copy[key] =
+        typeof value === "object" && value !== null ? this.copy(value) : value;
     }
+  }
+
+  if (isMethodWithValue(node)) {
+    // `(a) {}` in `foo(a) {}` is the source of a function, but it can't be reused
+    // as a function expression or replaced with one. Without the .loc of the
+    // original, the patcher reprints the whole method instead. This can't be part
+    // of fixFaultyLocations, because comments are attached by the same .loc.
+    node.value.loc = null;
   }
 
   this.indent = oldIndent;

@@ -1,9 +1,9 @@
 import invariant from "tiny-invariant";
 import sourceMap from "source-map-js";
-import type { RawSourceMap, SourceMapGenerator } from "source-map-js";
+import type { RawSourceMap } from "source-map-js";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos } from "./util";
+import { comparePos, getLineTerminator } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -31,7 +31,6 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: SourceMapGenerator | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -62,6 +61,7 @@ export class Lines {
   getSourceMap(
     sourceMapName: string | null | undefined,
     sourceRoot?: string | null,
+    options?: Options,
   ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
@@ -72,28 +72,29 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any): RawSourceMap {
-      json = json || {};
+    const smg = new sourceMap.SourceMapGenerator({
+      file: sourceMapName,
+      sourceRoot: sourceRoot || undefined,
+    });
+    const sourcesToContents: Record<string, string> = {};
+    const targetTextLines = targetLines
+      .toString({ ...options, lineTerminator: "\n" })
+      .split("\n");
 
-      json.file = sourceMapName;
-
-      if (sourceRoot) {
-        json.sourceRoot = sourceRoot;
+    // A column of a Lines object counts a tab in the indentation as tabWidth
+    // columns, but a column in a source map counts it as one character. The
+    // rest of the line is the same, so measure from the end of the line.
+    function getTextPos(lines: Lines, { line, column }: Pos, text: string) {
+      if (line === 1) {
+        // A byte order mark is not part of the code, so column 0 is after it.
+        text = text.replace(/^\uFEFF/, "");
       }
 
-      return json;
+      return {
+        line,
+        column: text.length - (lines.getLineLength(line) - column),
+      };
     }
-
-    if (targetLines.cachedSourceMap) {
-      // Since Lines objects are immutable, we can reuse any source map
-      // that was previously generated. Nevertheless, we return a new
-      // JSON object here to protect the cached source map from outside
-      // modification.
-      return updateJSON(targetLines.cachedSourceMap.toJSON());
-    }
-
-    const smg = new sourceMap.SourceMapGenerator(updateJSON());
-    const sourcesToContents: Record<string, string> = {};
 
     targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
@@ -117,12 +118,24 @@ export class Lines {
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
           source: sourceName,
-          original: { line: sourceCursor.line, column: sourceCursor.column },
-          generated: { line: targetCursor.line, column: targetCursor.column },
+          original: getTextPos(
+            mapping.sourceLines,
+            sourceCursor,
+            mapping.sourceLines.infos[sourceCursor.line - 1].line,
+          ),
+          generated: getTextPos(
+            targetLines,
+            targetCursor,
+            targetTextLines[targetCursor.line - 1],
+          ),
         });
 
         if (!hasOwn.call(sourcesToContents, sourceName)) {
-          const sourceContent = mapping.sourceLines.toString();
+          // toString() would replace the tabs of a source that was parsed with
+          // a tabWidth other than the default.
+          const sourceContent = mapping.sourceLines.infos
+            .map((info) => info.line)
+            .join(getLineTerminator());
           smg.setSourceContent(sourceName, sourceContent);
           sourcesToContents[sourceName] = sourceContent;
         }
@@ -131,8 +144,6 @@ export class Lines {
         mapping.sourceLines.nextPos(sourceCursor, true);
       }
     });
-
-    targetLines.cachedSourceMap = smg;
 
     return smg.toJSON();
   }
@@ -573,8 +584,9 @@ export class Lines {
     end: Pos = this.lastPos(),
     options?: Options,
   ) {
-    const { tabWidth, useTabs, reuseWhitespace, lineTerminator } =
-      normalizeOptions(options);
+    const { tabWidth, useTabs, reuseWhitespace, lineTerminator } = options
+      ? normalizeOptions(options)
+      : defaultOptions;
 
     const parts = [];
 
@@ -647,7 +659,7 @@ export class Lines {
 
       if (prevInfo) {
         const info = linesOrNull.infos[0];
-        const indent = new Array(info.indent + 1).join(" ");
+        const indent = info.indent > 0 ? " ".repeat(info.indent) : "";
         const prevLine = infos.length;
         const prevColumn =
           Math.max(prevInfo.indent, 0) +
@@ -731,6 +743,9 @@ export class Lines {
     return emptyLines.join(list);
   }
 }
+
+// Many small strings are converted and sliced without any options.
+const defaultOptions = normalizeOptions();
 
 const fromStringCache: Record<string, Lines> = {};
 const hasOwn = fromStringCache.hasOwnProperty;
@@ -821,8 +836,9 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable && hasOwn.call(fromStringCache, string))
     return fromStringCache[string];
 
+  const strings = string.split(lineTerminatorSeqExp);
   const lines = new Lines(
-    string.split(lineTerminatorSeqExp).map(function (line) {
+    strings.map(function (line) {
       // TODO: handle null exec result
       const spaces = leadingSpaceExp.exec(line)![0];
       return {
@@ -834,8 +850,8 @@ export function fromString(string: string | Lines, options?: Options): Lines {
         sliceEnd: line.length,
       };
     }),
-    normalizeOptions(options).sourceFileName,
-    guessLineTerminator(string),
+    options?.sourceFileName,
+    strings.length > 1 ? guessLineTerminator(string) : null,
   );
 
   if (cacheable) fromStringCache[string] = lines;

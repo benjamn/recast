@@ -6,7 +6,15 @@ const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
 import type { PrintFunction } from "./printer";
 import { Lines, concat } from "./lines";
-import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
+import {
+  comparePos,
+  fixFaultyLocations,
+  isExportDeclaration,
+  isCommentToken,
+  isShorthandProperty,
+} from "./util";
+
+import type { TokenizedLoc } from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -23,11 +31,19 @@ interface ParsedComment extends Comment {
 
 const childNodesCache = new WeakMap<Node, Node[]>();
 
+// The .loc of exported declarations, which fixFaultyLocations removes.
+const declarationLocs = new WeakMap<Node, Loc>();
+
 // TODO Move a non-caching implementation of this function into ast-types,
 // and implement a caching wrapper function here.
 function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (!node) {
     return resultArray;
+  }
+
+  const declaration = getExportedDeclaration(node);
+  if (declaration?.loc) {
+    declarationLocs.set(declaration, declaration.loc);
   }
 
   // The .loc checks below are sensitive to some of the problems that
@@ -67,6 +83,11 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
     names = Object.keys(node);
   } else if (isObject.check(node)) {
     names = types.getFieldNames(node);
+    if (isShorthandProperty(node)) {
+      // The key repeats the start of the value and is not printed, so comments
+      // attached to it would be lost.
+      names = names.filter((name) => name !== "key");
+    }
   } else {
     return resultArray;
   }
@@ -82,11 +103,31 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   return resultArray;
 }
 
+function getExportedDeclaration(node: any) {
+  return isExportDeclaration(node) ? node.declaration : null;
+}
+
 // As efficiently as possible, decorate the comment object with
 // .precedingNode, .enclosingNode, and/or .followingNode properties, at
 // least one of which is guaranteed to be defined.
 function decorateComment(node: Node, comment: ParsedComment, lines: Lines) {
   const childNodes = getSortedChildNodes(node, lines);
+
+  // An exported declaration is not among the child nodes, because it has no
+  // .loc anymore. Without this, its own child nodes would get the comments
+  // around it, and the comments of an empty object would get lost.
+  const declaration = getExportedDeclaration(node);
+  const declarationLoc = declaration && declarationLocs.get(declaration);
+  if (declarationLoc) {
+    if (comparePos(comment.loc.end, declarationLoc.start) <= 0) {
+      comment.followingNode = declaration;
+    } else if (comparePos(declarationLoc.end, comment.loc.start) <= 0) {
+      comment.precedingNode = declaration;
+    } else {
+      decorateComment((comment.enclosingNode = declaration), comment, lines);
+    }
+    return;
+  }
 
   // Time to dust off the old binary search robes and wizard hat.
   let left = 0;
@@ -174,11 +215,6 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
 // Finds the call or function whose parentheses may hold the given comment.
 function getParensOwner(comment: ParsedComment) {
   const owner = comment.enclosingNode;
-
-  // These functions have no .loc of their own, see fixFaultyLocations.
-  if (owner?.declaration && isExportDeclaration(owner)) {
-    return owner.declaration;
-  }
   return n.Function.check(owner?.value) ? owner.value : owner;
 }
 
@@ -369,9 +405,7 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
 
   // TypeScript allows no line break between type, interface or namespace and
   // the name, so a //-style comment after the name can only lead what follows.
-  // An exported declaration has no .loc of its own, see fixFaultyLocations.
-  const enclosingNode = tiesToBreak[0].enclosingNode;
-  const declaration = enclosingNode?.declaration || enclosingNode;
+  const declaration = tiesToBreak[0].enclosingNode;
   if (
     n.TSTypeAliasDeclaration.check(declaration) ||
     n.TSInterfaceDeclaration.check(declaration) ||
@@ -503,6 +537,12 @@ function isExpressionPosition(path: FastPathInstance) {
     return true;
   }
   const name = path.getName();
+  if (
+    (name === "moduleReference" && n.TSImportEqualsDeclaration.check(parent)) ||
+    (name === "expression" && n.TSExternalModuleReference.check(parent))
+  ) {
+    return false;
+  }
   if (name === "value" && n.ImportAttribute.check(parent)) {
     return false;
   }
@@ -560,6 +600,60 @@ function isExpressionPosition(path: FastPathInstance) {
   );
 }
 
+// Use the operand's source tokens, which remain available when it is moved
+// under a builder-created root without a location.
+function getCastBoundary(path: FastPathInstance) {
+  const value = path.getValue();
+  const loc = value?.loc as (TokenizedLoc & { lines?: Lines }) | undefined;
+  const tokens = loc?.tokens;
+  if (!tokens || !isExpressionPosition(path) || path.needsParens()) {
+    return;
+  }
+
+  let before = loc.start.token - 1;
+  let after = loc.end.token;
+  while (before >= 0 && isCommentToken(tokens[before])) --before;
+  while (after < tokens.length && isCommentToken(tokens[after])) ++after;
+  const open = tokens[before];
+  if (open?.value !== "(" || tokens[after]?.value !== ")") {
+    return;
+  }
+
+  let owner = value;
+  let depth = 0;
+  while (owner) {
+    let commentBeforeParens: ParsedComment | undefined;
+    let hasTypeAnnotation = false;
+    const comments = types.getFieldValue(owner, "comments") || [];
+    comments.forEach(function (comment: ParsedComment) {
+      if (
+        comment.leading &&
+        comment.loc &&
+        comment.loc.lines === loc.lines &&
+        comparePos(comment.loc.end, open.loc.start) <= 0
+      ) {
+        commentBeforeParens = comment;
+        hasTypeAnnotation ||=
+          (comment.type === "Block" || comment.type === "CommentBlock") &&
+          comment.value.startsWith("*") &&
+          /@type\b/.test(comment.value);
+      }
+    });
+    if (hasTypeAnnotation) {
+      return { comment: commentBeforeParens, owner };
+    }
+
+    // For `(value).prop`, parsers attach the cast comment to the member
+    // expression. Only follow ancestors beginning at this same source `(`;
+    // comments on a call or another argument do not belong to this operand.
+    owner = path.getParentNode(depth++);
+    if (owner?.loc?.tokens !== tokens || owner.loc.start.token !== before) {
+      return;
+    }
+  }
+  return;
+}
+
 // ast-types treats the variables of a loop as a statement, but unlike after
 // other statements, a //-style comment after them would hide the rest of the
 // head.
@@ -576,7 +670,11 @@ export function printComments(
   print: PrintFunction,
 ): Lines {
   const value = path.getValue();
-  const innerLines = print(path);
+  let innerLines = print(path);
+  const cast = getCastBoundary(path);
+  if (cast && cast.owner !== value) {
+    innerLines = concat(["(", innerLines, ")"]);
+  }
   const comments =
     n.Node.check(value) && types.getFieldValue(value, "comments");
 
@@ -588,37 +686,7 @@ export function printComments(
   const trailingParts: (string | Lines)[] = [innerLines];
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
-  let commentBeforeParens: ParsedComment | undefined;
-
-  const root = path.getRootValue();
-  if (
-    n.SourceLocation.check(root && root.loc) &&
-    isExpressionPosition(path) &&
-    path.hasParens() &&
-    !path.needsParens()
-  ) {
-    const prevToken = path.getPrevToken();
-    const nextToken = path.getNextToken();
-    if (prevToken && nextToken && nextToken.value === ")") {
-      let hasTypeAnnotation = false;
-      comments.forEach(function (comment: ParsedComment) {
-        if (
-          comment.leading &&
-          comment.loc &&
-          comparePos(comment.loc.end, prevToken.loc.start) <= 0
-        ) {
-          commentBeforeParens = comment;
-          hasTypeAnnotation ||=
-            (comment.type === "Block" || comment.type === "CommentBlock") &&
-            comment.value.startsWith("*") &&
-            /@type\b/.test(comment.value);
-        }
-      });
-      if (!hasTypeAnnotation) {
-        commentBeforeParens = undefined;
-      }
-    }
-  }
+  const commentBeforeParens = cast?.owner === value ? cast.comment : undefined;
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();

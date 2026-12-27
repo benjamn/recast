@@ -83,19 +83,6 @@ export function getOption(options: any, key: string, defaultValue: unknown) {
   return defaultValue;
 }
 
-export function getUnionOfKeys(...args: object[]) {
-  const result: Record<string, true> = {};
-  const argc = args.length;
-  for (let i = 0; i < argc; ++i) {
-    const keys = Object.keys(args[i]);
-    const keyCount = keys.length;
-    for (let j = 0; j < keyCount; ++j) {
-      result[keys[j]] = true;
-    }
-  }
-  return result;
-}
-
 export function comparePos(pos1: Pos, pos2: Pos) {
   return pos1.line - pos2.line || pos1.column - pos2.column;
 }
@@ -233,6 +220,9 @@ function expandLoc(
   }
 }
 
+// The .loc information that fixFaultyLocations took from exported declarations.
+export const exportedLocs = new WeakMap<object, Loc>();
+
 export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
@@ -268,7 +258,10 @@ export function fixFaultyLocations(node: any, lines: Lines) {
 
     // Nullify .loc information for the child declaration so that we never
     // try to reprint it without also reprinting the export declaration.
-    node.declaration.loc = null;
+    if (node.declaration.loc) {
+      exportedLocs.set(node.declaration, node.declaration.loc);
+      node.declaration.loc = null;
+    }
 
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the export declaration) so that it includes node.decorators.
