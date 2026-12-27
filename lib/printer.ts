@@ -3458,22 +3458,32 @@ function printExportDeclaration(
     parts.push("default ");
   }
 
+  // The comments of `export {}`, which can export something else now.
+  const dangling = printDanglingComments(path, print);
+  const comments = dangling.isEmpty() ? [] : [dangling, "\n"];
+
   if (decl.declaration) {
-    parts.push(path.call(print, "declaration"));
+    parts.push(...comments, path.call(print, "declaration"));
   } else if (decl.specifiers) {
     if (
       decl.specifiers.length === 1 &&
       decl.specifiers[0].type === "ExportBatchSpecifier"
     ) {
-      parts.push("*");
+      parts.push(...comments, "*");
     } else if (decl.specifiers.length === 0) {
-      parts.push("{}");
+      if (dangling.isEmpty()) {
+        parts.push("{}");
+      } else {
+        parts.push("{\n", dangling.indent(options.tabWidth), "\n}");
+      }
     } else if (
       decl.specifiers[0].type === "ExportDefaultSpecifier" ||
       decl.specifiers[0].type === "ExportNamespaceSpecifier"
     ) {
       const unbracedSpecifiers: Lines[] = [];
       const bracedSpecifiers: Lines[] = [];
+
+      parts.push(...comments);
 
       path.each(function (specifierPath) {
         const spec = specifierPath.getValue();
@@ -3515,11 +3525,18 @@ function printExportDeclaration(
           parts.push("{", lines, "}");
         }
       }
-    } else {
+    } else if (dangling.isEmpty()) {
       parts.push(
         shouldPrintSpaces ? "{ " : "{",
         fromString(", ").join(path.map(print, "specifiers")),
         shouldPrintSpaces ? " }" : "}",
+      );
+    } else {
+      const lines = fromString(",\n").join(path.map(print, "specifiers"));
+      parts.push(
+        "{\n",
+        concat([...comments, lines]).indent(options.tabWidth),
+        "\n}",
       );
     }
 
