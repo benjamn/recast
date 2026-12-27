@@ -2669,7 +2669,15 @@ function genericPrintNoParens(
 
     case "TSTypeParameterDeclaration":
     case "TSTypeParameterInstantiation": {
-      const params = fromString(", ").join(path.map(print, "params"));
+      let params = fromString(", ").join(path.map(print, "params"));
+      // Without the comma, TSX reads <T> as a JSX opening tag.
+      if (
+        n.params.length === 1 &&
+        n.extra?.trailingComma != null &&
+        namedTypes.ArrowFunctionExpression.check(path.getParentNode())
+      ) {
+        params = params.concat(",");
+      }
       const first = n.params[0];
       // A line comment before the first parameter would swallow the rest of
       // the line, so start the parameters on a fresh line.
