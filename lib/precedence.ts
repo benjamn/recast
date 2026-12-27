@@ -43,6 +43,11 @@ const RELATIONAL = BINARY + PRECEDENCE["<"];
 
 type Level = number | ((node: any) => number);
 
+// An operator that is not in PRECEDENCE counts as the loosest binary one here.
+// Next to any other operator it gets parentheses: see bindsTooLoosely.
+const binaryLevel = (node: any) =>
+  node.operator in PRECEDENCE ? BINARY + PRECEDENCE[node.operator] : BINARY;
+
 const memberLevel = (node: any) => (hasCallHead(node) ? CALL : MEMBER);
 
 // `a?.b!` is still part of the optional chain, however many `!` follow.
@@ -68,8 +73,8 @@ export const EXPRESSION_LEVELS: { [type: string]: Level } = {
 
   ConditionalExpression: CONDITIONAL,
 
-  BinaryExpression: (node) => BINARY + PRECEDENCE[node.operator],
-  LogicalExpression: (node) => BINARY + PRECEDENCE[node.operator],
+  BinaryExpression: binaryLevel,
+  LogicalExpression: binaryLevel,
   TSAsExpression: RELATIONAL,
   TSSatisfiesExpression: RELATIONAL,
 
@@ -242,6 +247,9 @@ function requiredLevel(parent: any, name: any): number | null {
 
     case "BinaryExpression":
     case "LogicalExpression": {
+      // An operator that is not in PRECEDENCE could bind as tightly as any
+      // binary operator, so only what binds tighter than those goes without.
+      if (!(parent.operator in PRECEDENCE)) return UNARY;
       const level = BINARY + PRECEDENCE[parent.operator];
       // `**` is right-associative, and its left operand cannot be unary.
       if (parent.operator === "**") return name === "left" ? UPDATE : level;
@@ -359,6 +367,17 @@ function bindsTooLoosely(node: any, parent: any, name: any): boolean {
     parent.type === "LogicalExpression" &&
     node.type === "LogicalExpression" &&
     (parent.operator === "??") !== (node.operator === "??")
+  ) {
+    return true;
+  }
+
+  // Nor is there any telling how an operator that is not in PRECEDENCE mixes
+  // with another one.
+  if (
+    (parent.type === "BinaryExpression" ||
+      parent.type === "LogicalExpression") &&
+    (node.type === "BinaryExpression" || node.type === "LogicalExpression") &&
+    !(node.operator in PRECEDENCE)
   ) {
     return true;
   }
@@ -951,6 +970,35 @@ function deriveAfterExtends(frame: Frame, up: Frame): boolean {
   }
 }
 
+// In `A extends () => (infer U extends K) ? B : C`, the `?` would otherwise
+// make `K ? B : C` the rest of a conditional type. That goes for the type a
+// function type returns or asserts, and not for the types of its parameters.
+function endsExtendsType(frame: Frame): boolean {
+  for (let up = frame.parent; up; frame = up, up = up.parent) {
+    switch (up.node.type) {
+      case "TSConditionalType":
+        // Directly after `extends`, TypeScript expects `infer U extends K`.
+        return (
+          up.node.extendsType === frame.node &&
+          frame.node.type !== "TSInferType"
+        );
+      case "TSFunctionType":
+      case "TSConstructorType":
+        // The return type is called typeAnnotation in Babel 7.
+        if (frame.hop !== "returnType" && frame.hop !== "typeAnnotation") {
+          return false;
+        }
+        break;
+      case "TSTypeAnnotation":
+      case "TSTypePredicate":
+        break;
+      default:
+        return false;
+    }
+  }
+  return false;
+}
+
 // What firstInStatement answers for the nodes that begin with this one. Like
 // inherit, this works down from the closest frame above that has the answer.
 function getFirst(path: FastPathInstance, frame: Frame): First {
@@ -1133,6 +1181,8 @@ const OPERATORS_AFTER_TYPE_NAMES = ["|", "&", "<", "<<", "<="];
 // The `>` of `x<T>` doesn't end type arguments before these.
 const OPERATORS_NOT_AFTER_TYPE_ARGUMENTS = [
   "<",
+  "<=",
+  "<<",
   ">",
   "+",
   "-",
@@ -1810,6 +1860,9 @@ function grammarRequiresParens(
     return (
       typeLevel(node) < requiredTypeLevel(parent, frame.field) ||
       (node.type === "TSConditionalType" && isAfterExtends(frame)) ||
+      (node.type === "TSInferType" &&
+        !!node.typeParameter.constraint &&
+        endsExtendsType(frame)) ||
       startsAfterAngleBracket(node, frame)
     );
   }

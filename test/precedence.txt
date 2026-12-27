@@ -20,7 +20,7 @@ To check an entry yourself, put it in place of HOLE and paste the result into
 https://astexplorer.net, with and without the parentheses. "await" and "yield"
 need an async generator function around them.
 
-Total: 0 WRONG, 1112 needed, 78 unneeded, 3404 none
+Total: 0 WRONG, 1112 needed, 80 unneeded, 3402 none
 
 
 Expressions
@@ -459,11 +459,12 @@ x=HOLE<<b;
             (k in l)   (k == l)   (k & l)   (k | l)   (k && l)   (k || l)
             (k ?? l)   (k ? l : m)   (k = l)   ({ k } = l)   (k, l)   (k as T)
             (k satisfies T)
+  unneeded  (k<T>)   (k()<T>)
   none      k   1   1n   /r/   `t`   this   [k]   { k: 1 }   function() {}
             class {}   k()   k.m   k().m   k?.m   k?.()   new K()   new K()
             k`t`   import("k")   new.target   -k   +k   !k   typeof k   ++k
             k++   await k   k * l   k ** l   k + l   k << l   { k: 1 }.m()
-            function() {}.m   class {}.m   k!   k?.m!   <T> k   k<T>   k()<T>
+            function() {}.m   class {}.m   k!   k?.m!   <T> k
 
 x=HOLE<b;
   needed    (() => k)   (async () => k)   (yield k)   (yield* k)   (k == l)

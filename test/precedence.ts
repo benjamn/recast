@@ -2,6 +2,7 @@ import assert from "assert";
 import * as babelParser from "@babel/parser";
 import * as recast from "../main";
 import * as recastBabelParser from "../parsers/babel";
+import * as babelTsParser from "../parsers/babel-ts";
 import * as flowParser from "../parsers/flow";
 import { EXPRESSION_LEVELS, kindOf } from "../lib/precedence";
 import {
@@ -210,6 +211,12 @@ describe("operator precedence", function () {
     check("x = (a as () => T) < b;");
     check("x = (a as T) < b;");
     check("x = a + (b<T>) >= c;");
+    // parsers/babel-ts, which reads JSX as well, rejects these without them.
+    check("x = (b<T>) <= c;");
+    check("x = (b<T>) << c;");
+    assert.throws(() => babelTsParser.parse("x = b<T> <= c;"));
+    assert.throws(() => babelTsParser.parse("x = b<T> << c;"));
+    babelTsParser.parse("x = (b<T>) << c;");
     check("x = b<T> === c;");
     check("x = a == (b as T) | c;");
     check("x = (c || a as T) | b;");
@@ -226,6 +233,81 @@ describe("operator precedence", function () {
     check("class C extends B<(<T>(a: T) => T)> {}");
     check("x = <(<T>(a: T) => T)> y;");
     check("x = a?.b<c>;");
+  });
+
+  it("parenthesizes `infer U extends K` before the `?` of a conditional type", function () {
+    const check = (source: string, expected = source) => {
+      const ast = unwrapTypes(parsers.babel.parse(source));
+      const { code } = recast.prettyPrint(ast);
+      assert.strictEqual(code, expected);
+      assert.strictEqual(
+        serialize(unwrapTypes(parsers.babel.parse(code))),
+        serialize(ast),
+      );
+    };
+    const infer = "(infer U extends K)";
+    check(`type A = X extends () => ${infer} ? Y : Z;`);
+    check(`type A = X extends new () => ${infer} ? Y : Z;`);
+    check(`type A = X extends abstract new () => ${infer} ? Y : Z;`);
+    check(`type A = X extends (a: any) => a is ${infer} ? Y : Z;`);
+    check(`type A = X extends (a: any) => asserts a is ${infer} ? Y : Z;`);
+    check(`type A = X extends () => () => ${infer} ? Y : Z;`);
+    // Nothing but the end of the type that follows `extends` is affected.
+    const bare = (position: string) =>
+      check(
+        `type A = ${position.replace("HOLE", infer)};`,
+        `type A = ${position.replace("HOLE", "infer U extends K")};`,
+      );
+    bare("X extends HOLE ? Y : Z");
+    bare("X extends (a: HOLE) => void ? Y : Z");
+    bare("X extends (a: () => HOLE) => void ? Y : Z");
+    bare("X extends <V extends HOLE>() => void ? Y : Z");
+    bare("X extends () => [HOLE] ? Y : Z");
+    bare("X extends () => G<HOLE> ? Y : Z");
+    bare("X extends [() => HOLE] ? Y : Z");
+    bare("X extends infer V extends HOLE ? Y : Z");
+    check(
+      "type A = X extends () => (infer U) ? Y : Z;",
+      "type A = X extends () => infer U ? Y : Z;",
+    );
+  });
+
+  it("parenthesizes around operators it does not know", function () {
+    const k = (name: string) => b.identifier(name);
+    const unknown = (left: any = k("a"), right: any = k("b")): any => ({
+      type: "BinaryExpression",
+      operator: "???",
+      left,
+      right,
+    });
+    const check = (expression: any, expected: string) =>
+      assert.strictEqual(
+        recast.prettyPrint(b.expressionStatement(expression)).code,
+        expected,
+      );
+    check(b.memberExpression(unknown(), k("c")), "(a ??? b).c;");
+    check(b.callExpression(unknown(), []), "(a ??? b)();");
+    check(b.unaryExpression("!", unknown()), "!(a ??? b);");
+    // Where no other operator is involved, nothing changes.
+    check(b.callExpression(k("f"), [unknown()]), "f(a ??? b);");
+    check(b.assignmentExpression("=", k("x"), unknown()), "x = a ??? b;");
+    check(
+      b.conditionalExpression(unknown(), unknown(), unknown()),
+      "a ??? b ? a ??? b : a ??? b;",
+    );
+    check(b.binaryExpression("*", unknown(), k("c")), "(a ??? b) * c;");
+    check(b.logicalExpression("||", k("c"), unknown()), "c || (a ??? b);");
+    check(unknown(unknown(), unknown()), "(a ??? b) ??? (a ??? b);");
+    check(
+      unknown(b.binaryExpression("+", k("a"), k("b")), k("c")),
+      "(a + b) ??? c;",
+    );
+    check(
+      unknown(b.assignmentExpression("=", k("a"), k("b")), k("c")),
+      "(a = b) ??? c;",
+    );
+    check(unknown(b.unaryExpression("!", k("a")), k("b.c")), "!a ??? b.c;");
+    check(Object.assign(unknown(), { type: "LogicalExpression" }), "a ??? b;");
   });
 
   it("treats |> as the loosest binary operator", function () {
