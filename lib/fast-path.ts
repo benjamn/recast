@@ -1,11 +1,14 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import {
-  grammarRequiresParens,
-  kindOf,
-  parentOwnsParens,
+  frameOf,
+  isFirstInStatement,
   isObjectTypeMethod,
+  needsParensAt,
+  neverNeedsParens,
+  parentOwnsParens,
 } from "./precedence";
+import type { Frame } from "./precedence";
 import * as util from "./util";
 
 const n = types.namedTypes;
@@ -15,6 +18,14 @@ type PathName = string | number;
 
 export interface FastPathInstance {
   stack: any[];
+  /**
+   * What is known about the nodes on the stack, by their index in it; see
+   * Frame in ./precedence. Use push to add to the stack by hand.
+   */
+  topFrame: Frame | null;
+  /** The frame of the node that getNode() returns, if there is one. */
+  frame(): Frame | null;
+  push(name: PathName, value: unknown): void;
   copy(): FastPathInstance;
   getName(): PathName | null;
   getValue(): any;
@@ -48,6 +59,7 @@ interface FastPathConstructor {
 const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
+  this.topFrame = null;
 } as unknown as FastPathConstructor;
 
 const FPp: FastPathInstance = FastPath.prototype;
@@ -67,6 +79,7 @@ FastPath.from = function (obj) {
     for (let pp; (pp = obj.parentPath); obj = pp)
       stack.push(obj.name, pp.value);
     copy.stack = stack.reverse();
+    copy.topFrame = null;
     return copy;
   }
 
@@ -77,7 +90,43 @@ FastPath.from = function (obj) {
 FPp.copy = function copy() {
   const copy = Object.create(FastPath.prototype);
   copy.stack = this.stack.slice(0);
+  // Frames are about the nodes below them in the stack, so they can be shared.
+  copy.topFrame = this.topFrame;
   return copy;
+};
+
+// The frame of the closest node at or above the end of the stack, or null if
+// there is none. Frames are made when they are first asked for, each from the
+// one above it, and this.topFrame is the lowest one that has been made. A
+// frame goes with the value at its depth in the stack, so it has to go when
+// that value does: whatever shortens the stack and then lengthens it again
+// must call dropFrames with the shorter length before it adds anything.
+FPp.frame = function frame() {
+  const s = this.stack;
+  const last = s.length - 1;
+  let top = this.topFrame;
+  if (top !== null && top.depth === last) return top;
+  while (top !== null && top.depth > last) top = top.parent;
+  return (this.topFrame = frameOf(s, top));
+};
+
+// Forgets the frames of values at or beyond the given length of the stack.
+function dropFrames(path: FastPathInstance, length: number) {
+  let top = path.topFrame;
+  if (top !== null && top.depth >= length) {
+    do {
+      top = top.parent;
+    } while (top !== null && top.depth >= length);
+    path.topFrame = top;
+  }
+}
+
+// Adds a property and its value to the stack. To take them off again, shorten
+// the stack.
+FPp.push = function push(name, value) {
+  const s = this.stack;
+  dropFrames(this, s.length);
+  s.push(name, value);
 };
 
 // The name of the current property is always the penultimate element of
@@ -153,6 +202,7 @@ FPp.getRootValue = function getRootValue() {
 FPp.call = function call(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
+  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
   for (let i = 1; i < argc; ++i) {
@@ -172,6 +222,7 @@ FPp.call = function call(callback /*, name1, name2, ... */) {
 FPp.each = function each(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
+  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
 
@@ -181,8 +232,10 @@ FPp.each = function each(callback /*, name1, name2, ... */) {
     s.push(name, value);
   }
 
+  const arrayLen = s.length;
   for (let i = 0; i < value.length; ++i) {
     if (i in value) {
+      dropFrames(this, arrayLen);
       s.push(i, value[i]);
       // If the callback needs to know the value of i, call
       // path.getName(), assuming path is the parameter name.
@@ -200,6 +253,7 @@ FPp.each = function each(callback /*, name1, name2, ... */) {
 FPp.map = function map(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
+  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
 
@@ -211,8 +265,10 @@ FPp.map = function map(callback /*, name1, name2, ... */) {
 
   const result = new Array(value.length);
 
+  const arrayLen = s.length;
   for (let i = 0; i < value.length; ++i) {
     if (i in value) {
+      dropFrames(this, arrayLen);
       s.push(i, value[i]);
       result[i] = callback(this, i);
       s.length -= 2;
@@ -360,87 +416,27 @@ FPp.getNextToken = function (node) {
   return null;
 };
 
-// Inspired by require("ast-types").NodePath.prototype.needsParens, but
-// more efficient because we're iterating backwards through a stack.
-// Pass false for mayReuseSource if the node is printed from scratch, not from
-// its original source.
+// Inspired by require("ast-types").NodePath.prototype.needsParens, but it
+// doesn't look up the path: everything about where the node is comes from its
+// frame. Pass false for mayReuseSource if the node is printed from scratch,
+// not from its original source.
 FPp.needsParens = function (assumeExpressionContext, mayReuseSource) {
-  const node = this.getNode();
+  // Most nodes are statements, or identifiers other than `let` and `async`,
+  // which never get parentheses wherever they are.
+  const s = this.stack;
+  if (neverNeedsParens(s[s.length - 1])) return false;
+
+  const frame = this.frame();
 
   // If the value of this path is some child of a Node and not a Node
   // itself, then it doesn't need parentheses. Only Node objects (in fact,
   // only Expression nodes) need parentheses.
-  if (this.getValue() !== node) {
+  if (!frame || this.getValue() !== frame.node) {
     return false;
   }
 
-  const parent = this.getParentNode();
-
-  // These parentheses have a node of their own.
-  if (parent && parent.type === "ParenthesizedExpression") {
-    return false;
-  }
-
-  // Identifiers need parentheses only where they would be read as keywords,
-  // even if they had parentheses originally.
-  if (node.type === "Identifier") {
-    return grammarRequiresParens(this, parent, assumeExpressionContext);
-  }
-
-  // This needs to come before `if (!parent) { return false }` because
-  // an object destructuring assignment requires parens for
-  // correctness even when it's the topmost expression.
-  if (
-    node.type === "AssignmentExpression" &&
-    node.left.type === "ObjectPattern"
-  ) {
-    return true;
-  }
-
-  // Only statements don't need parentheses.
-  if (kindOf(node).isStatement) {
-    return false;
-  }
-
-  // Parentheses around the child of a JSX element or fragment are text, and
-  // around the value of a JSX attribute they are a SyntaxError.
-  if (
-    parent &&
-    (parent.type === "JSXElement" ||
-      parent.type === "JSXFragment" ||
-      parent.type === "JSXAttribute")
-  ) {
-    return false;
-  }
-
-  if (node.extra && node.extra.parenthesized) {
-    return true;
-  }
-
-  if (!parent) return false;
-
-  return grammarRequiresParens(
-    this,
-    parent,
-    assumeExpressionContext,
-    mayReuseSource,
-  );
+  return needsParensAt(this, frame, assumeExpressionContext, mayReuseSource);
 };
-
-function isBinary(node: unknown) {
-  return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);
-}
-
-// @ts-ignore 'isUnaryLike' is declared but its value is never read. [6133]
-function isUnaryLike(node: unknown) {
-  return (
-    n.UnaryExpression.check(node) ||
-    // I considered making SpreadElement and SpreadProperty subtypes of
-    // UnaryExpression, but they're not really Expression nodes.
-    (n.SpreadElement && n.SpreadElement.check(node)) ||
-    (n.SpreadProperty && n.SpreadProperty.check(node))
-  );
-}
 
 FPp.canBeFirstInStatement = function () {
   const node = this.getNode();
@@ -465,143 +461,8 @@ FPp.canBeFirstInStatement = function () {
 };
 
 FPp.firstInStatement = function () {
-  const s = this.stack;
-  let parentName, parent;
-  let childName, child;
-  let childPath;
-  let parentIndex = s.length - 1;
-
-  for (let i = s.length - 1; i >= 0; i -= 2) {
-    if (n.Node.check(s[i])) {
-      childName = parentName;
-      child = parent;
-      parentName = s[i - 1];
-      parent = s[i];
-
-      // The parentheses around an expression come before its first operand, as
-      // in `({} as T).x`.
-      if (child && child !== this.getNode()) {
-        // One copy is enough, because the way up only shortens it.
-        childPath = childPath || this.copy();
-        childPath.stack.length = parentIndex + 1;
-        if (childPath.needsParens()) {
-          return false;
-        }
-      }
-      parentIndex = i;
-    }
-
-    if (!parent || !child) {
-      continue;
-    }
-
-    if (
-      n.BlockStatement.check(parent) &&
-      parentName === "body" &&
-      childName === 0
-    ) {
-      invariant(parent.body[0] === child);
-      return true;
-    }
-
-    if (n.ExpressionStatement.check(parent) && childName === "expression") {
-      invariant(parent.expression === child);
-      return true;
-    }
-
-    if (
-      n.ExportDefaultDeclaration.check(parent) &&
-      childName === "declaration"
-    ) {
-      invariant(parent.declaration === child);
-      // A function or class at the start of an expression would be parsed as a
-      // declaration, unless the expression is already in parentheses. When it
-      // is exported itself, that's fine. An object can come first here.
-      const node = this.getNode();
-      return (
-        child !== node &&
-        !child.extra?.parenthesized &&
-        !n.ObjectExpression.check(node)
-      );
-    }
-
-    if (n.AssignmentExpression.check(parent) && childName === "left") {
-      invariant(parent.left === child);
-      return true;
-    }
-
-    if (n.ArrowFunctionExpression.check(parent) && childName === "body") {
-      invariant(parent.body === child);
-      // A leading brace starts a block here. Function and class expressions
-      // can begin a concise body without parentheses.
-      return n.ObjectExpression.check(this.getNode());
-    }
-
-    // s[i + 1] and s[i + 2] represent the array between the parent
-    // SequenceExpression node and its child nodes
-    if (
-      n.SequenceExpression.check(parent) &&
-      s[i + 1] === "expressions" &&
-      childName === 0
-    ) {
-      invariant(parent.expressions[0] === child);
-      continue;
-    }
-
-    if (n.CallExpression.check(parent) && childName === "callee") {
-      invariant(parent.callee === child);
-      continue;
-    }
-
-    if (n.TaggedTemplateExpression.check(parent) && childName === "tag") {
-      invariant(parent.tag === child);
-      continue;
-    }
-
-    if (n.MemberExpression.check(parent) && childName === "object") {
-      invariant(parent.object === child);
-      continue;
-    }
-
-    if (n.ChainExpression.check(parent) && childName === "expression") {
-      invariant(parent.expression === child);
-      continue;
-    }
-
-    if (n.ConditionalExpression.check(parent) && childName === "test") {
-      invariant(parent.test === child);
-      continue;
-    }
-
-    if (isBinary(parent) && childName === "left") {
-      invariant(parent.left === child);
-      continue;
-    }
-
-    if (isFirstOperand(parent, childName)) {
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
+  const frame = this.frame();
+  return !frame || isFirstInStatement(this, frame);
 };
-
-// Whether the code of an expression starts with the operand that has the given
-// name, as in `x++`, `x!`, `x as T` or `x<T>`.
-function isFirstOperand(node: any, name: any) {
-  switch (node.type) {
-    case "UpdateExpression":
-      return !node.prefix && name === "argument";
-    case "TSNonNullExpression":
-    case "TSAsExpression":
-    case "TSSatisfiesExpression":
-    case "TSInstantiationExpression":
-      return name === "expression";
-    default:
-      return false;
-  }
-}
 
 export default FastPath;

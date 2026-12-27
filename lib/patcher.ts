@@ -170,8 +170,8 @@ function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
   const newPath = FastPath.from(newNode);
   const oldPath = FastPath.from(oldNode);
 
-  newPath.stack.push("comments", getSurroundingComments(newNode));
-  oldPath.stack.push("comments", getSurroundingComments(oldNode));
+  newPath.push("comments", getSurroundingComments(newNode));
+  oldPath.push("comments", getSurroundingComments(oldNode));
 
   // No need to pop anything from newPath.stack or oldPath.stack, since
   // newPath and oldPath are fresh local variables.
@@ -513,8 +513,8 @@ function findArrayReprints(
   if (!(isArray.check(oldNode) && oldNode.length === len)) return false;
 
   for (let i = 0; i < len; ++i) {
-    newPath.stack.push(i, newNode[i]);
-    oldPath.stack.push(i, oldNode[i]);
+    newPath.push(i, newNode[i]);
+    oldPath.push(i, oldNode[i]);
     const canReprint = findAnyReprints(newPath, oldPath, reprints);
     newPath.stack.length -= 2;
     oldPath.stack.length -= 2;
@@ -775,11 +775,11 @@ function findChildReprints(
 
     // types.getFieldValue only differs from a plain property read when the
     // value is undefined (it may then return the field's default).
-    newPath.stack.push(
+    newPath.push(
       k,
       newValue !== undefined ? newValue : types.getFieldValue(newNode, k),
     );
-    oldPath.stack.push(
+    oldPath.push(
       k,
       oldValue !== undefined ? oldValue : types.getFieldValue(oldNode, k),
     );
