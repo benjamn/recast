@@ -356,6 +356,17 @@ describe("token ranges", function () {
   });
 });
 
+describe("sourceType option", function () {
+  it("parses scripts without changing the module default", function () {
+    const code = "with (obj) { fn(); }";
+    assert.throws(() => parse(code, { tolerant: false }), /strict mode/i);
+
+    const ast = parse(code, { sourceType: "script", tolerant: false });
+    assert.strictEqual(ast.program.sourceType, "script");
+    assert.strictEqual(new Printer().print(ast).code, code);
+  });
+});
+
 describe("ecmaVersion option", function () {
   const acorn = "../parsers/acorn";
 

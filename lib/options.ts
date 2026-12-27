@@ -133,6 +133,12 @@ export interface Options extends DeprecatedOptions {
   ecmaVersion?: number | "latest";
 
   /**
+   * Whether the parser should treat the input as a script or a module.
+   * @default "module"
+   */
+  sourceType?: "script" | "module";
+
+  /**
    * If you want to override the quotes used in string literals, specify
    * either "single", "double", or "auto" here ("auto" will select the one
    * which results in the shorter literal) Otherwise, use double quotes.
@@ -223,6 +229,7 @@ const defaults: Options = {
   range: false,
   tolerant: true,
   ecmaVersion: 2020,
+  sourceType: "module",
   quote: null,
   trailingComma: false,
   arrayBracketSpacing: false,
@@ -260,6 +267,7 @@ export function normalize(opts?: Options): NormalizedOptions {
     range: get("range"),
     tolerant: get("tolerant"),
     ecmaVersion: get("ecmaVersion"),
+    sourceType: get("sourceType") ?? defaults.sourceType,
     quote: get("quote"),
     trailingComma: get("trailingComma"),
     arrayBracketSpacing: get("arrayBracketSpacing"),
