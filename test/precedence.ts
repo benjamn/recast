@@ -703,6 +703,8 @@ describe("operator precedence", function () {
 
   // Babel's createParenthesizedExpressions and Acorn's preserveParens options.
   it("does not double parentheses that have their own nodes", function () {
+    // Thousands of sources are parsed three times each.
+    this.timeout(20000);
     const parse = (source: string) =>
       babelParser.parse(source, {
         sourceType: "module",
