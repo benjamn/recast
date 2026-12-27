@@ -6,7 +6,6 @@
 ### Features
 
 * **printer:** add a `blankLinesInObjects` option ([c15c28f](https://github.com/benjamn/recast/commit/c15c28fb95c03841c7d8c6eeae952a09c5580fb6))
-* **printer:** add an option to omit blank lines around multi-line properties ([7fc1508](https://github.com/benjamn/recast/commit/7fc150885573614c893e5730bbf4e8317ee42664))
 
 
 ### Bug Fixes
