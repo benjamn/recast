@@ -374,6 +374,27 @@ describe("printer", function () {
     assert.strictEqual(generic, withoutTrailingSemicolons);
   });
 
+  it("keeps the semicolon at the end of a body", function () {
+    const printer = new Printer({ tabWidth: 2 });
+    [
+      "a:\n;",
+      "with (a) ;",
+      "while (a)\n  ;",
+      "for (; ; )\n  var a = {};",
+    ].forEach(function (code) {
+      assert.strictEqual(printer.printGenerically(parse(code)).code, code);
+    });
+  });
+
+  it("prints a semicolon in place of a removed body", function () {
+    const ast = parse("while (a) b();\nc();");
+    ast.program.body[0].body = null;
+    assert.strictEqual(
+      new Printer({ tabWidth: 2 }).print(ast).code,
+      "while (a)\n  ;\nc();",
+    );
+  });
+
   const importantSemicolons = [
     "var a = {};", // <--- this trailing semi-colon is very important
     "(function() {})();",
@@ -470,6 +491,44 @@ describe("printer", function () {
     assert.strictEqual(
       recast.prettyPrint(ast, { tabWidth: 2 }).code,
       source.join(eol),
+    );
+  });
+
+  it("adds no blank lines around multiline properties when options.blankLinesInObjects is false", function () {
+    const options = { tabWidth: 2, blankLinesInObjects: false };
+    const source = ["set({", "  a: 1,", "  b: {", "    x: 2", "  }", "});"];
+    const ast = parse(source.join(eol));
+    assert.strictEqual(recast.prettyPrint(ast, options).code, source.join(eol));
+
+    const [obj] = ast.program.body[0].expression.arguments;
+    const value = b.objectExpression([
+      b.property("init", b.identifier("y"), b.literal(3)),
+    ]);
+    obj.properties.push(
+      b.property("init", b.identifier("c"), value),
+      b.property("init", b.identifier("d"), b.literal(4)),
+    );
+    source.splice(-2, 2, "  },", "  c: {", "    y: 3", "  },", "  d: 4", "});");
+    assert.strictEqual(recast.print(ast, options).code, source.join(eol));
+  });
+
+  it("keeps existing blank lines when options.blankLinesInObjects is false", function () {
+    const source = [
+      "set({",
+      "  a: 1,",
+      "",
+      "  b: {",
+      "    x: 2",
+      "  },",
+      "  c: 3",
+      "});",
+    ].join(eol);
+    const ast = parse(source);
+    const [obj] = ast.program.body[0].expression.arguments;
+    obj.properties.push(b.property("init", b.identifier("d"), b.literal(4)));
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 2, blankLinesInObjects: false }).code,
+      source.replace("c: 3", "c: 3," + eol + "  d: 4"),
     );
   });
 
@@ -943,6 +1002,75 @@ describe("printer", function () {
     assert.strictEqual(printer.printGenerically(ast).code, code);
   });
 
+  it("export default of an expression that starts with a function or class", function () {
+    const fn = () => b.functionExpression(null, [], b.blockStatement([]));
+    const cls = () => b.classExpression(null, b.classBody([]));
+    const x = b.identifier("x");
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
+
+    [
+      [b.callExpression(fn(), []), "(function() {})()"],
+      [
+        b.callExpression(b.memberExpression(fn(), x), [b.thisExpression()]),
+        "(function() {}).x(this)",
+      ],
+      [b.memberExpression(cls(), x), "(class {}).x"],
+      [b.logicalExpression("||", fn(), x), "(function() {}) || x"],
+      [b.conditionalExpression(cls(), x, x), "(class {}) ? x : x"],
+      [b.taggedTemplateExpression(fn(), quasi), "(function() {})`x`"],
+      [
+        b.taggedTemplateExpression(b.memberExpression(cls(), x), quasi),
+        "(class {}).x`x`",
+      ],
+      // These can't be mistaken for a declaration.
+      [b.logicalExpression("||", x, fn()), "x || function() {}"],
+      [b.callExpression(x, [cls()]), "x(class {})"],
+      [b.arrowFunctionExpression([], fn()), "() => function() {}"],
+      [b.memberExpression(b.objectExpression([]), x), "{}.x"],
+    ].forEach(function ([declaration, expected]: any) {
+      const ast = b.program([b.exportDefaultDeclaration(declaration)]);
+      const { code } = recast.prettyPrint(ast);
+      assert.strictEqual(code, "export default " + expected + ";");
+      assert.strictEqual(
+        parse(code, { parser: tsParser }).program.body[0].declaration.type,
+        declaration.type,
+      );
+    });
+  });
+
+  it("export default of an optional chain that starts with a function or class", function () {
+    // ESTree parsers wrap optional chains in a ChainExpression.
+    const parser = require("../parsers/acorn");
+
+    [
+      "export default (function() {})?.x;",
+      "export default (class {})?.x.y();",
+      "export default (function() {})?.() || x;",
+      "(function() {})?.x;",
+      "({})?.x;",
+    ].forEach(function (code) {
+      const ast = parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+      parse(code, { parser });
+    });
+  });
+
+  it("export default of an unchanged function call", function () {
+    [
+      "export default (function () { a  +  b })();",
+      "export default (function () { a  +  b }());",
+      "export default (function () { a  +  b }).call(this);",
+      "export default (class { a  () {} }).name;",
+    ].forEach(function (code) {
+      const ast = parse(code + eol + "foo;");
+      ast.program.body[1].expression = b.identifier("bar");
+      assert.strictEqual(recast.print(ast).code, code + eol + "bar;");
+    });
+  });
+
   const stmtListSpaces = [
     "",
     "var x = 1;",
@@ -1327,6 +1455,32 @@ describe("printer", function () {
       }).code,
       code,
     );
+  });
+
+  it("prints no trailing comma after a rest element in array patterns", function () {
+    const parser = require("../parsers/babel");
+
+    [
+      ["[", "  a,", "  ...b", "] = c;"],
+      ["const [", "  a,", "  ...b", "] = c;"],
+      ["const [", "  a,", "  ...[", "    b,", "    c,", "  ]", "] = d;"],
+      ["function f(", "  [", "    a,", "    ...b", "  ],", ") {}"],
+      // Spread elements can be followed by a comma.
+      ["a = [", "  b,", "  ...c,", "];"],
+    ].forEach((lines) => {
+      const code = lines.join(eol);
+
+      [true, { arrays: true, parameters: true }].forEach((trailingComma) => {
+        const printer = new Printer({
+          tabWidth: 2,
+          wrapColumn: 1,
+          trailingComma,
+        });
+        const ast = parse(code, { parser });
+        assert.strictEqual(printer.printGenerically(ast).code, code);
+        parse(code, { parser });
+      });
+    });
   });
 
   it("prints trailing commas in function definitions", function () {

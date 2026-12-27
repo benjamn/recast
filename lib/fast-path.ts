@@ -115,7 +115,12 @@ FPp.getValue = function getValue() {
 FPp.valueIsDuplicate = function () {
   const s = this.stack;
   const valueIndex = s.length - 1;
-  return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
+  const value = s[valueIndex];
+  // Every other entry is a property name, which can't be the same as a node.
+  for (let i = valueIndex - 2; i >= 0; i -= 2) {
+    if (s[i] === value) return true;
+  }
+  return false;
 };
 
 function getNodeHelper(path: FastPathInstance, count: number) {
@@ -263,7 +268,7 @@ FPp.hasParens = function () {
 
     // If this is one of the few Expression types that can't come first in
     // the enclosing statement because of parsing ambiguities (namely,
-    // FunctionExpression, ObjectExpression, and ClassExpression) and
+    // FunctionExpression, ObjectExpression, ClassExpression, and DoExpression) and
     // this.firstInStatement() returns true, and the node would not need
     // parentheses in an expression context because this.needsParens(true)
     // returns false, then it just needs an opening parenthesis to resolve
@@ -366,6 +371,11 @@ FPp.needsParens = function (assumeExpressionContext) {
     return false;
   }
 
+  // Identifiers never need parentheses.
+  if (node.type === "Identifier") {
+    return false;
+  }
+
   // This needs to come before `if (!parent) { return false }` because
   // an object destructuring assignment requires parens for
   // correctness even when it's the topmost expression.
@@ -382,11 +392,6 @@ FPp.needsParens = function (assumeExpressionContext) {
 
   // Only statements don't need parentheses.
   if (n.Statement.check(node)) {
-    return false;
-  }
-
-  // Identifiers never need parentheses.
-  if (node.type === "Identifier") {
     return false;
   }
 
@@ -717,12 +722,15 @@ FPp.needsParens = function (assumeExpressionContext) {
           return true;
       }
 
+    // Flow types. TypeScript has TSParenthesizedType nodes instead.
     case "OptionalIndexedAccessType":
-      return node.optional && parent.type === "IndexedAccessType";
-
+    case "NullableTypeAnnotation":
     case "IntersectionTypeAnnotation":
     case "UnionTypeAnnotation":
-      return parent.type === "NullableTypeAnnotation";
+      return flowTypeNeedsParens(this, parent);
+
+    case "FunctionTypeAnnotation":
+      return functionTypeNeedsParens(this);
 
     // The TypeScript types that can need parentheses, ordered from the loosest
     // to the tightest: wherever a type needs them, so do the types above it.
@@ -872,15 +880,6 @@ FPp.needsParens = function (assumeExpressionContext) {
         return true;
       }
       break;
-
-    case "CallExpression":
-      if (
-        name === "declaration" &&
-        n.ExportDefaultDeclaration.check(parent) &&
-        n.FunctionExpression.check(node.callee)
-      ) {
-        return true;
-      }
   }
 
   if (isNewCallee) {
@@ -931,6 +930,115 @@ function containsCallExpression(node: unknown): boolean {
   return false;
 }
 
+function flowTypeNeedsParens(path: FastPathInstance, parent: any) {
+  const isIndexed =
+    (parent.type === "IndexedAccessType" ||
+      parent.type === "OptionalIndexedAccessType") &&
+    path.getName() === "objectType";
+
+  switch (path.getValue().type) {
+    case "OptionalIndexedAccessType":
+      // `(O?.['x'])['y']` is distinct from `O?.['x']['y']`.
+      return isIndexed && parent.type === "IndexedAccessType";
+    case "NullableTypeAnnotation":
+      return isIndexed || parent.type === "ArrayTypeAnnotation";
+    case "IntersectionTypeAnnotation":
+      return (
+        isIndexed ||
+        parent.type === "ArrayTypeAnnotation" ||
+        parent.type === "NullableTypeAnnotation"
+      );
+    case "UnionTypeAnnotation":
+      return (
+        isIndexed ||
+        parent.type === "ArrayTypeAnnotation" ||
+        parent.type === "NullableTypeAnnotation" ||
+        parent.type === "IntersectionTypeAnnotation"
+      );
+    default:
+      return false;
+  }
+}
+
+/** Returns the path of the closest node above the end of `path`, if any. */
+function getParentPath(path: FastPathInstance) {
+  const parentPath = path.copy();
+  const { stack } = parentPath;
+  do {
+    if (stack.length <= 2) return null;
+    stack.length -= 2;
+  } while (!n.Node.check(parentPath.getValue()));
+  return parentPath;
+}
+
+// The return type of a function type extends as far as possible, so it needs
+// parentheses if something follows that would become part of it. That can come
+// from further up, as in `?(() => void) | A`. If `oldPath` is given, types
+// around it that have parentheses in the source keep them.
+export function functionTypeNeedsParens(
+  path: FastPathInstance,
+  oldPath: FastPathInstance | null = null,
+) {
+  for (;;) {
+    const parentPath = getParentPath(path);
+    if (
+      !parentPath ||
+      oldPath?.hasParens() ||
+      flowTypeNeedsParens(path, parentPath.getValue())
+    ) {
+      return false;
+    }
+
+    const name = path.getName();
+    const parent = parentPath.getValue();
+    switch (parent.type) {
+      case "ArrayTypeAnnotation":
+        return true;
+      case "IndexedAccessType":
+      case "OptionalIndexedAccessType":
+        return name === "objectType";
+      case "IntersectionTypeAnnotation":
+      case "UnionTypeAnnotation":
+        if (name !== parent.types.length - 1) return true;
+        break;
+      case "NullableTypeAnnotation":
+        break;
+      case "TypeAnnotation":
+        // In `(a): (() => void) => b`, the arrow of the function follows.
+        return (
+          parentPath.getName() === "returnType" &&
+          parentPath.getParentNode()?.type === "ArrowFunctionExpression"
+        );
+      default:
+        return false;
+    }
+    path = parentPath;
+    oldPath = oldPath && getParentPath(oldPath);
+  }
+}
+
+/**
+ * Whether a member of a Flow object type or declared class is printed like
+ * `f(): T` and not like `f: () => T`.
+ */
+export function isObjectTypeMethod(node: any) {
+  return (
+    (node?.type === "ObjectTypeProperty" ||
+      node?.type === "ObjectTypeInternalSlot") &&
+    (node.method || node.kind === "get" || node.kind === "set")
+  );
+}
+
+/** Whether a Flow function type is printed like `() => T` and not like `(): T`. */
+export function isArrowFunctionType(path: FastPathInstance) {
+  const parent = path.getParentNode();
+  return !(
+    n.ObjectTypeCallProperty.check(parent) ||
+    isObjectTypeMethod(parent) ||
+    n.DeclareFunction.check(path.getParentNode(2))
+  );
+}
+
 FPp.canBeFirstInStatement = function () {
   const node = this.getNode();
 
@@ -943,6 +1051,10 @@ FPp.canBeFirstInStatement = function () {
   }
 
   if (n.ClassExpression.check(node)) {
+    return false;
+  }
+
+  if (n.DoExpression.check(node)) {
     return false;
   }
 
@@ -992,6 +1104,22 @@ FPp.firstInStatement = function () {
     if (n.ExpressionStatement.check(parent) && childName === "expression") {
       invariant(parent.expression === child);
       return true;
+    }
+
+    if (
+      n.ExportDefaultDeclaration.check(parent) &&
+      childName === "declaration"
+    ) {
+      invariant(parent.declaration === child);
+      // A function or class at the start of an expression would be parsed as a
+      // declaration, unless the expression is already in parentheses. When it
+      // is exported itself, that's fine. An object can come first here.
+      const node = this.getNode();
+      return (
+        child !== node &&
+        !child.extra?.parenthesized &&
+        !n.ObjectExpression.check(node)
+      );
     }
 
     if (n.AssignmentExpression.check(parent) && childName === "left") {

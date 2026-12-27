@@ -8,22 +8,29 @@ const Expression = types.namedTypes.Expression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
+const YieldExpression = types.namedTypes.YieldExpression;
 import {
   canOmitArrowParens,
+  canOmitFunctionTypeParens,
   comparePos,
   copyPos,
-  getUnionOfKeys,
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
+  isCommentToken,
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  functionTypeNeedsParens,
+  isArrowFunctionType,
+} from "./fast-path";
 import type { ReprintFunction } from "./printer";
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
+const isEnumerable = Object.prototype.propertyIsEnumerable;
 const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
 
 type Comment = types.namedTypes.Comment;
@@ -215,6 +222,26 @@ function isCommentOutside(node: unknown, { start, end }: Loc) {
   );
 }
 
+// The source of a Flow function type fits only where it needs an arrow too,
+// unlike the `(): T` of a method or declared function. After `?` it also needs
+// parentheses, because Babel parses `?A => B` as `(?A) => B`.
+function canReuseFunctionType(path: FastPathInstance, orig: any) {
+  const { loc, returnType } = orig;
+  if (!isArrowFunctionType(path) || !returnType?.loc) return false;
+
+  const tokens = loc.tokens
+    .slice(loc.start.token, returnType.loc.start.token)
+    .filter((token: any) => !isCommentToken(token))
+    .map((token: any) => token.value);
+  const arrow = tokens.lastIndexOf("=>");
+  if (arrow < 0 || tokens.lastIndexOf(":") > arrow) return false;
+
+  return (
+    path.getParentNode()?.type !== "NullableTypeAnnotation" ||
+    (/^[(<]$/.test(tokens[0]) && tokens[arrow - 1] === ")")
+  );
+}
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -228,7 +255,16 @@ export function getReprinter(path: FastPathInstance) {
   const lines = origLoc && origLoc.lines;
   const reprints: Reprint[] = [];
 
-  if (!lines || !findReprints(path, reprints)) return;
+  if (!lines) return;
+
+  if (
+    types.namedTypes.FunctionTypeAnnotation.check(node) &&
+    !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (!findReprints(path, reprints)) return;
 
   // The comments before and after this node are outside origLoc, so they
   // can't be patched here. They are printed together with the node instead,
@@ -451,7 +487,6 @@ function findObjectReprints(
   reprints: Reprint[],
 ) {
   const newNode = newPath.getValue();
-  isObject.assert(newNode);
 
   if (newNode.original === null) {
     // If newNode.original node was set to null, reprint the node.
@@ -474,19 +509,14 @@ function findObjectReprints(
       return false;
     }
 
-    const newParentNode = newPath.getParentNode();
     const oldParentNode = oldPath.getParentNode();
-    if (
-      oldParentNode !== null &&
-      oldParentNode.type === "FunctionTypeAnnotation" &&
-      newParentNode !== null &&
-      newParentNode.type === "FunctionTypeAnnotation"
-    ) {
-      const oldNeedsParens =
-        oldParentNode.params.length !== 1 || !!oldParentNode.params[0].name;
-      const newNeedParens =
-        newParentNode.params.length !== 1 || !!newParentNode.params[0].name;
-      if (!oldNeedsParens && newNeedParens) {
+    if (oldParentNode?.type === "FunctionTypeAnnotation") {
+      const newParentNode = newPath.getParentNode();
+      if (
+        newParentNode?.type === "FunctionTypeAnnotation" &&
+        canOmitFunctionTypeParens(oldParentNode) &&
+        !canOmitFunctionTypeParens(newParentNode)
+      ) {
         return false;
       }
     }
@@ -556,9 +586,6 @@ function findChildReprints(
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
 
-  isObject.assert(newNode);
-  isObject.assert(oldNode);
-
   if (newNode.original === null) {
     // If newNode.original node was set to null, reprint the node.
     return false;
@@ -575,7 +602,12 @@ function findChildReprints(
   // If this node needs parentheses and will not be wrapped with
   // parentheses when reprinted, then return false to skip reprinting and
   // let it be printed generically.
-  if (newPath.needsParens() && !oldPath.hasParens()) {
+  if (
+    newPath.needsParens() &&
+    !oldPath.hasParens() &&
+    (newNode.type !== "FunctionTypeAnnotation" ||
+      functionTypeNeedsParens(newPath, oldPath))
+  ) {
     return false;
   }
 
@@ -612,16 +644,18 @@ function findChildReprints(
     return false;
   }
 
-  const keys = getUnionOfKeys(oldNode, newNode);
+  const keys = Object.keys(oldNode);
+  for (const key of Object.keys(newNode)) {
+    if (!isEnumerable.call(oldNode, key)) keys.push(key);
+  }
 
   // Don't bother traversing file.tokens, an often very large array
-  // returned by Babylon, and useless for our purposes. Skipping keys here
-  // instead of deleting them keeps the keys object in fast mode.
+  // returned by Babylon, and useless for our purposes.
   const skipTokens = oldNode.type === "File" || newNode.type === "File";
 
   const originalReprintCount = reprints.length;
 
-  for (let k in keys) {
+  for (const k of keys) {
     if (
       // Don't bother traversing .loc objects looking for reprintable nodes.
       k === "loc" ||
@@ -692,13 +726,39 @@ function findChildReprints(
   // comments inserted deep within the tree, so reprint them if anything
   // changed within them.
   if (
-    ReturnStatement.check(newPath.getNode()) &&
-    reprints.length > originalReprintCount
+    reprints.length > originalReprintCount &&
+    ReturnStatement.check(newPath.getNode())
+  ) {
+    return false;
+  }
+
+  // A yield expression has the same problem, but only with a comment directly
+  // after yield. After `yield*` or `yield (`, a line break is fine.
+  if (
+    YieldExpression.check(newNode) &&
+    oldNode.argument &&
+    reprints.slice(originalReprintCount).some(({ oldPath }) => {
+      const { start } = oldPath.getValue().loc;
+      return (
+        comparePos(start, oldNode.loc.start) > 0 &&
+        comparePos(start, getTokenAfterYield(oldNode).loc.start) <= 0
+      );
+    })
   ) {
     return false;
   }
 
   return true;
+}
+
+// Returns the first token between yield and the code of its argument, or the
+// first token of the argument.
+function getTokenAfterYield({ loc }: any) {
+  let index = loc.start.token + 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index++;
+  }
+  return loc.tokens[index];
 }
 
 // Returns true if any two direct child nodes of node have overlapping

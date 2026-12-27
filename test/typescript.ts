@@ -379,7 +379,7 @@ describe("TypeScript", function () {
       "readonly #size?: number;",
       "static #size!: number;",
       "abstract override getSize(): number;",
-      "static readonly [name: string]: number",
+      "static readonly [name: string]: number;",
     ].forEach((member) => {
       it(`prints ${member}`, function () {
         const code = ["abstract class A extends B {", `  ${member}`, "}"].join(
@@ -389,6 +389,16 @@ describe("TypeScript", function () {
         assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
       });
     });
+  });
+
+  it("keeps the semicolon after a changed index signature of a class", function () {
+    const code = "class A { static [name: string]: number; size = 5; }";
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].body.body[0].static = false;
+    assert.strictEqual(
+      recast.print(ast).code,
+      "class A { [name: string]: number; size = 5; }",
+    );
   });
 
   it("InterfaceBody: duplicate semicolon", function () {

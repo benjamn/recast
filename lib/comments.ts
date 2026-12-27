@@ -494,7 +494,7 @@ function printTrailingComment(
 // ast-types treats the variables of a loop as a statement, but unlike after
 // other statements, a //-style comment after them would hide the rest of the
 // head.
-function isInLoopHead(path: FastPathInstance) {
+export function isInLoopHead(path: FastPathInstance) {
   const name = path.getName();
   return (
     n.VariableDeclaration.check(path.getValue()) &&

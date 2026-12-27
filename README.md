@@ -134,7 +134,7 @@ Note that the weird formatting was discarded, yet the behavior and abstract stru
 
 ## Using a different parser
 
-By default, Recast uses the [Esprima JavaScript parser](https://www.npmjs.com/package/esprima) when you call `recast.parse(code)`. While Esprima supports almost all modern ECMAScript syntax, you may want to use a different parser to enable TypeScript or Flow syntax, or just because you want to match other compilation tools you might be using.
+By default, Recast uses the [Esprima JavaScript parser](https://www.npmjs.com/package/esprima) when you call `recast.parse(code)`. Esprima supports ECMAScript 2017 and JSX, and throws an error for newer syntax such as object spread or optional chaining. Use a different parser for newer syntax, TypeScript or Flow, or to match other compilation tools you might be using.
 
 In order to get any benefits from Recast's conservative pretty-printing, **it is very important that you continue to call `recast.parse`** (rather than parsing the AST yourself using a different parser), and simply instruct `recast.parse` to use a different parser:
 

@@ -1122,6 +1122,133 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps the argument of yield after a comment", function () {
+    [
+      ["// a\nb()", "yield (\n    // a\n    b()\n  );"],
+      ["/* a\n */ b()", "yield (\n    /* a\n"],
+      ["// a\nb().c", "yield (\n    // a\n    b().c\n  );"],
+      ["/* a */ b()", "yield /* a */ b();"],
+      ["/* a */ [\n// b\nb]", "yield /* a */ ["],
+    ].forEach(function ([argument, expected]) {
+      // Unlike yield, await can be followed by a line break.
+      const ast = recast.parse(
+        `async function f() {\n  await ${argument};\n}`,
+        { parser },
+      );
+      const fn = ast.program.body[0];
+      fn.async = false;
+      fn.generator = true;
+      const statement = fn.body.body[0];
+      statement.expression = b.yieldExpression(statement.expression.argument);
+
+      const { code } = recast.print(ast, { tabWidth: 2 });
+      assert.ok(code.includes(expected.split("\n").join(eol)), code);
+      const [printed] = recast.parse(code, { parser }).program.body[0].body
+        .body;
+      recast.types.astNodesAreEquivalent.assert(
+        printed.expression.argument,
+        statement.expression.argument,
+      );
+    });
+  });
+
+  pit("keeps the argument of yield before a // comment", function () {
+    [
+      ["  yield a // c", "    .b();"],
+      ["  yield a // c", "    .b;"],
+      ["  yield a // c", "    + b;"],
+      ["  yield a.b // c", "    .d(e);"],
+      ["  yield* a // c", "    .b();"],
+    ].forEach(function (lines) {
+      const source = ["function* f() {", ...lines, "}"].join(eol);
+      const ast = recast.parse(source, { parser });
+      const { code } = recast.prettyPrint(ast, { tabWidth: 2 });
+      assert.ok(code.includes("// c"), code);
+      recast.types.astNodesAreEquivalent.assert(
+        recast.parse(code, { parser }).program.body[0].body,
+        ast.program.body[0].body,
+      );
+    });
+  });
+
+  pit("keeps the argument of yield when a comment is added", function () {
+    const parse = () =>
+      recast.parse("function* f() {\n  yield a.b;\n  yield* a.b;\n}", {
+        parser,
+      });
+    const parenthesized = ["  yield (", "    // c", "    a.b", "  );"];
+
+    [(argument: any) => argument, (argument: any) => argument.object].forEach(
+      function (getNode) {
+        const ast = parse();
+        const [first, second] = ast.program.body[0].body.body;
+        [first, second].forEach(({ expression }) => {
+          getNode(expression.argument).comments = [
+            b.commentLine(" c", true, false),
+          ];
+        });
+        assert.strictEqual(
+          recast.print(ast).code,
+          [
+            "function* f() {",
+            ...parenthesized,
+            "  yield* // c",
+            "  a.b;",
+            "}",
+          ].join(eol),
+        );
+      },
+    );
+  });
+
+  pit("keeps the argument of yield when a comment is edited", function () {
+    const parenthesized = (argument: string) =>
+      ["yield (", "    /* c", "     */ " + argument, "  );"].join(eol);
+
+    [
+      ["yield /* */ a.b;", parenthesized("a.b")],
+      ["yield /* */ (a, b);", parenthesized("(a, b)")],
+      // A line break is not allowed between yield and * either.
+      ["yield /* */ * a.b;", ["yield* /* c", "   */ a.b;"].join(eol)],
+      // These can be patched.
+      [
+        "yield  (/* */ a.b);",
+        ["yield  (/* c", "           */ a.b);"].join(eol),
+      ],
+      ["yield*  /* */ a.b;", ["yield*  /* c", "           */ a.b;"].join(eol)],
+      ["/* */ yield  a.b;", ["/* c", "   */ yield  a.b;"].join(eol)],
+    ].forEach(function ([statement, expected]) {
+      const ast = recast.parse(
+        ["function* f() {", "  " + statement, "}"].join(eol),
+        { parser },
+      );
+      recast.visit(ast, {
+        visitComment(path) {
+          path.value.value = " c\n ";
+          return false;
+        },
+      });
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 2 }).code,
+        ["function* f() {", "  " + expected, "}"].join(eol),
+      );
+    });
+  });
+
+  pit("doesn't change parentheses that yield already has", function () {
+    const code = [
+      "function* f() {",
+      "  yield (",
+      "    // a",
+      "    b(c)",
+      "  );",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].body.body[0].expression.argument.callee.name = "d";
+    assert.strictEqual(recast.print(ast).code, code.replace("b(c)", "d(c)"));
+  });
+
   pit("can edit a trailing comment and add a statement", function () {
     const ast = recast.parse("a(); // old\nb();", { parser });
     ast.program.body[0].comments[0].value = " new";
@@ -1389,6 +1516,107 @@ function runTestsForParser(parserId: any) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
       assert.strictEqual(output, expected);
+    });
+  });
+
+  pit("doesn't add a semicolon after the comment of a clause", function () {
+    [
+      ["if (a) b(); // one\nelse c();", "if (a)\n  b(); // one\nelse\n  c();"],
+      ["if (a) b(); /* one */ else {}", "if (a)\n  b(); /* one */\nelse {}"],
+      // The tab is printed as spaces.
+      ["if (a) b(); /*\tone */ else {}", "if (a)\n  b(); /*  one */\nelse {}"],
+      ["if (a) ; // one\nelse {}", "if (a)\n  ; // one\nelse {}"],
+      [
+        "if (a) /* one */ ; // two\nelse {}",
+        "if (a)\n  /* one */ ; // two\nelse {}",
+      ],
+      ["if (a)\n  // one\n  ;\nelse {}", "if (a) // one\n;\nelse {}"],
+      ["do b(); /* one */ while (a);", "do\n  b(); /* one */\nwhile (a);"],
+      [
+        "do b(); /* one */ // two\nwhile (a);",
+        "do\n  b(); /* one */ // two\nwhile (a);",
+      ],
+    ].forEach(function ([code, expected]) {
+      const ast = recast.parse(code, { parser });
+      const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
+      assert.strictEqual(output, expected);
+      recast.parse(output, { parser });
+    });
+  });
+
+  pit("adds the semicolon of a reused clause before its comments", function () {
+    [
+      ["b()", "b();"],
+      ["b() // one", "b(); // one"],
+      ['b("; // c") // one', 'b("; // c"); // one'],
+      ["b() /* one */ // two", "b(); /* one */ // two"],
+      ["b() /* one\n two */", "b(); /* one\n two */"],
+      ["x = {} /* one */", "x = {}; /* one */"],
+      ["x = {\n  y: 1\n}", "x = {\n  y: 1\n};"],
+      ["while (c) x = {} // one", "while (c) x = {}; // one"],
+      ["while (c) {} // one", "while (c) {} // one"],
+    ].forEach(function ([clause, expected]) {
+      const code = `if (a) ${clause}\nelse {}\n(d);`;
+      const ast = recast.parse(code, { parser });
+      const { consequent } = ast.program.body[0];
+      // Without its semicolon, a clause can run into the else or into (d).
+      ast.program.body[0] = b.ifStatement(
+        b.identifier("z"),
+        consequent,
+        consequent,
+      );
+      const output = recast.print(ast).code;
+      assert.strictEqual(
+        output.replace(/\s+/g, " "),
+        `if (z) ${expected} else ${expected} (d);`.replace(/\s+/g, " "),
+      );
+      recast.types.astNodesAreEquivalent.assert(
+        recast.parse(output, { parser }).program,
+        ast.program,
+      );
+    });
+  });
+
+  pit("adds the semicolon of a clause before nested comments", function () {
+    const ast = recast.parse("while (a) b()", { parser });
+    const [loop] = ast.program.body;
+    loop.body.comments = [b.commentBlock(" one ", false, true)];
+    ast.program.body[0] = b.ifStatement(
+      b.identifier("z"),
+      loop,
+      b.blockStatement([]),
+    );
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 2 }).code,
+      "if (z)\n  while (a) b();/* one */\nelse {}",
+    );
+  });
+
+  pit("adds no semicolon to a clause that ends with a block", function () {
+    [
+      "try {} finally {}",
+      "try {} catch (e) {}",
+      "function f() {}",
+      "while (a) {}",
+    ].forEach(function (code) {
+      const block = b.commentBlock(" one ", false, true);
+      const line = b.commentLine(" one", false, true);
+      [block, line].forEach(function (comment) {
+        const ast = recast.parse(code, { parser });
+        const [clause] = ast.program.body;
+        const lastBlock = clause.finalizer || (clause.handler ?? clause).body;
+        lastBlock.comments = [comment];
+        ast.program.body[0] = b.ifStatement(
+          b.identifier("z"),
+          clause,
+          b.blockStatement([]),
+        );
+        const printedComment = comment === block ? "/* one */" : "// one";
+        assert.strictEqual(
+          recast.print(ast, { tabWidth: 2 }).code,
+          `if (z)\n  ${code}${printedComment}\nelse {}`,
+        );
+      });
     });
   });
 

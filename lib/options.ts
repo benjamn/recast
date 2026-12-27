@@ -175,6 +175,14 @@ export interface Options extends DeprecatedOptions {
   objectCurlySpacing?: boolean;
 
   /**
+   * Controls the printing of blank lines before and after object properties
+   * that span multiple lines. Existing blank lines between properties are
+   * kept by recast.print either way.
+   * @default true
+   */
+  blankLinesInObjects?: boolean;
+
+  /**
    * If you want parenthesis to wrap single-argument arrow function
    * parameter lists, pass true for this option.
    * @default false
@@ -219,6 +227,7 @@ const defaults: Options = {
   trailingComma: false,
   arrayBracketSpacing: false,
   objectCurlySpacing: true,
+  blankLinesInObjects: true,
   arrowParensAlways: false,
   flowObjectCommas: true,
   tokens: true,
@@ -255,6 +264,7 @@ export function normalize(opts?: Options): NormalizedOptions {
     trailingComma: get("trailingComma"),
     arrayBracketSpacing: get("arrayBracketSpacing"),
     objectCurlySpacing: get("objectCurlySpacing"),
+    blankLinesInObjects: !!get("blankLinesInObjects"),
     arrowParensAlways: get("arrowParensAlways"),
     flowObjectCommas: get("flowObjectCommas"),
     tokens: !!get("tokens"),

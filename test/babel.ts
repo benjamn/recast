@@ -552,4 +552,47 @@ describe("Babel", function () {
 
     assert.strictEqual(recast.prettyPrint(ast).code, code.join(eol));
   });
+
+  it("prints the body of do expressions", function () {
+    function check(lines: string[]) {
+      const code = lines.join(eol);
+      const ast = recast.parse(code, parseOptions);
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    }
+
+    check([
+      "let x = do {",
+      "    let y = f();",
+      "    y * y;",
+      "};",
+      "",
+      "let z = do {};",
+    ]);
+    check(["(do {", "    f();", "});"]);
+    check(["(do {", "    f();", "}).a = 1;"]);
+
+    const doExpression = b.doExpression([b.expressionStatement(b.literal(1))]);
+    const lines = ["do {", "    1;", "}"];
+    assert.strictEqual(recast.print(doExpression).code, lines.join(eol));
+    (doExpression as any).async = true;
+    assert.strictEqual(
+      recast.print(doExpression).code,
+      "async " + lines.join(eol),
+    );
+
+    // Built without extra.parenthesized, so the printer has to add them.
+    const tagged = b.expressionStatement(
+      b.taggedTemplateExpression(
+        b.doExpression([b.expressionStatement(b.identifier("f"))]),
+        b.templateLiteral(
+          [b.templateElement({ cooked: "x", raw: "x" }, true)],
+          [],
+        ),
+      ),
+    );
+    assert.strictEqual(
+      recast.print(tagged).code,
+      ["(do {", "    f;", "})`x`;"].join(eol),
+    );
+  });
 });

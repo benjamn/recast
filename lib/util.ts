@@ -47,6 +47,25 @@ export function hasDanglingElse(
   }
 }
 
+// The name of the child statement that the end of a statement belongs to, such
+// as the body of a loop.
+export function getLastChildStatement(node: any): string | null {
+  switch (node?.type) {
+    case "IfStatement":
+      return node.alternate ? "alternate" : "consequent";
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return "body";
+    default:
+      return null;
+  }
+}
+
 export function getLineTerminator(): string {
   return isBrowser() ? "\n" : require("os").EOL || "\n";
 }
@@ -62,19 +81,6 @@ export function getOption(options: any, key: string, defaultValue: unknown) {
     return options[key];
   }
   return defaultValue;
-}
-
-export function getUnionOfKeys(...args: object[]) {
-  const result: Record<string, true> = {};
-  const argc = args.length;
-  for (let i = 0; i < argc; ++i) {
-    const keys = Object.keys(args[i]);
-    const keyCount = keys.length;
-    for (let j = 0; j < keyCount; ++j) {
-      result[keys[j]] = true;
-    }
-  }
-  return result;
 }
 
 export function comparePos(pos1: Pos, pos2: Pos) {
@@ -322,6 +328,14 @@ export function fixFaultyLocations(node: any, lines: Lines) {
         }
       }
     }
+  } else if (node.type === "FunctionTypeParam" && !node.name) {
+    // Babel includes the token after a parameter without a name in its .loc,
+    // such as the arrow in `A => B`.
+    const typeLoc = node.typeAnnotation?.loc;
+    if (loc && typeLoc) {
+      loc.start = copyPos(typeLoc.start);
+      loc.end = copyPos(typeLoc.end);
+    }
   }
 }
 
@@ -535,6 +549,31 @@ export function isShorthandProperty(node: any) {
   const { key, value } = node;
   const target = value.type === "AssignmentPattern" ? value.left : value;
   return key.name === target.name;
+}
+
+// Whether a Flow function type can be printed as `A => B` instead of
+// `(A) => B`.
+export function canOmitFunctionTypeParens(node: any) {
+  const [param] = node.params;
+  if (
+    node.params.length !== 1 ||
+    param.name ||
+    node.rest ||
+    node.typeParameters
+  ) {
+    return false;
+  }
+
+  switch (param.typeAnnotation.type) {
+    // For example, `A | B => C` means `A | (B => C)`.
+    case "FunctionTypeAnnotation":
+    case "IntersectionTypeAnnotation":
+    case "NullableTypeAnnotation":
+    case "UnionTypeAnnotation":
+      return false;
+    default:
+      return true;
+  }
 }
 
 // Whether an arrow function can be printed as `a => a` instead of

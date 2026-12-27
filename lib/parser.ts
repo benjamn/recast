@@ -234,8 +234,9 @@ TCp.copy = function (node) {
   // Some parsers (e.g. esprima and acorn) reuse one Identifier object for
   // both names of an unaliased specifier or shorthand property. Copy each
   // occurrence separately so renaming one name doesn't rename the other.
-  if (this.seen.has(node) && node.type !== "Identifier") {
-    return this.seen.get(node);
+  const seenCopy = this.seen.get(node);
+  if (seenCopy && node.type !== "Identifier") {
+    return seenCopy;
   }
 
   if (isArray.check(node)) {
@@ -320,7 +321,9 @@ TCp.copy = function (node) {
       // it, even though Recast ignores it when reprinting.
       copy.tokens = node.tokens;
     } else {
-      copy[key] = this.copy(node[key]);
+      const value = node[key];
+      copy[key] =
+        typeof value === "object" && value !== null ? this.copy(value) : value;
     }
   }
 

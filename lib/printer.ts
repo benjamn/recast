@@ -1,7 +1,11 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
-import { printComments } from "./comments";
-import FastPath, { FastPathInstance } from "./fast-path";
+import { isInLoopHead, printComments } from "./comments";
+import FastPath, {
+  FastPathInstance,
+  isArrowFunctionType,
+  isObjectTypeMethod,
+} from "./fast-path";
 import {
   concat,
   fromJSXText,
@@ -24,6 +28,9 @@ const isObject = types.builtInTypes.object;
 export interface PrintOptions {
   includeComments?: boolean;
   avoidRootParens?: boolean;
+  // Whether to add the semicolon that a clause may be missing if its original
+  // source is reused.
+  addClauseSemicolon?: boolean;
 }
 
 export type PrintFunction = (path: FastPathInstance) => Lines;
@@ -173,7 +180,9 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
         // moved from elsewhere in the AST. The print function is the
         // right choice because it gives us the opportunity to reprint
         // such nodes using their original source.
-        reprinter(print)
+        options.addClauseSemicolon && isClause(path)
+        ? reprintClause(path, reprinter, print)
+        : reprinter(print)
       : genericPrint(
           path,
           config,
@@ -181,6 +190,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           makePrintFunctionWith(options, {
             includeComments: true,
             avoidRootParens: false,
+            addClauseSemicolon: true,
           }),
         );
 
@@ -360,7 +370,7 @@ function genericPrintNoParens(
 
     case "Noop": // Babel extension.
     case "EmptyStatement":
-      return fromString("");
+      return fromString(isClause(path) ? ";" : "");
 
     case "ExpressionStatement":
       return concat([path.call(print, "expression"), ";"]);
@@ -527,7 +537,19 @@ function genericPrintNoParens(
 
       if (n.delegate) parts.push("*");
 
-      if (n.argument) parts.push(" ", path.call(print, "argument"));
+      if (n.argument) {
+        const argLines = path.call(print, "argument");
+        // A line break directly after yield would end the expression.
+        if (!n.delegate && hasLineBreakBeforeCode(argLines)) {
+          parts.push(
+            " ",
+            concat(["(\n", argLines]).indentTail(options.tabWidth),
+            "\n)",
+          );
+        } else {
+          parts.push(" ", argLines);
+        }
+      }
 
       return concat(parts);
 
@@ -884,7 +906,10 @@ function genericPrintNoParens(
             lines = lines.indent(options.tabWidth);
           }
 
-          const multiLine = !isTypeAnnotation && lines.length > 1;
+          const multiLine =
+            options.blankLinesInObjects &&
+            !isTypeAnnotation &&
+            lines.length > 1;
           if (i > 0) {
             const gap =
               options.reuseWhitespace &&
@@ -1034,7 +1059,9 @@ function genericPrintNoParens(
           parts.push(lines);
           if (
             i < len - 1 ||
-            (!oneLine && util.isTrailingCommaEnabled(options, "arrays"))
+            (!oneLine &&
+              util.isTrailingCommaEnabled(options, "arrays") &&
+              elem.type !== "RestElement")
           )
             parts.push(",");
           if (!oneLine) parts.push("\n");
@@ -1200,20 +1227,8 @@ function genericPrintNoParens(
       }
 
       // We generally want to terminate all variable declarations with a
-      // semicolon, except when they are children of for loops.
-      const parentNode = path.getParentNode();
-      if (
-        !namedTypes.ForStatement.check(parentNode) &&
-        !namedTypes.ForInStatement.check(parentNode) &&
-        !(
-          namedTypes.ForOfStatement &&
-          namedTypes.ForOfStatement.check(parentNode)
-        ) &&
-        !(
-          namedTypes.ForAwaitStatement &&
-          namedTypes.ForAwaitStatement.check(parentNode)
-        )
-      ) {
+      // semicolon, except when they are in the head of a for loop.
+      if (!isInLoopHead(path)) {
         parts.push(";");
       }
 
@@ -1331,12 +1346,21 @@ function genericPrintNoParens(
     }
 
     case "DoExpression": {
+      if (n.async) parts.push("async ");
+
+      // Babel stores a BlockStatement, but b.doExpression takes an array.
+      if (!Array.isArray(n.body)) {
+        parts.push("do ", path.call(print, "body"));
+        return concat(parts);
+      }
+
       const statements = path.call(
         (bodyPath) => printStatementSequence(bodyPath, options, print),
         "body",
       );
 
-      return concat(["do {\n", statements.indent(options.tabWidth), "\n}"]);
+      parts.push("do {\n", statements.indent(options.tabWidth), "\n}");
+      return concat(parts);
     }
 
     case "BreakStatement":
@@ -1770,7 +1794,8 @@ function genericPrintNoParens(
     // transformed away before printing.
     case "TypeAnnotation":
       if (n.typeAnnotation) {
-        if (n.typeAnnotation.type !== "FunctionTypeAnnotation") {
+        // In `declare function f(): void`, the type follows the name directly.
+        if (!namedTypes.DeclareFunction.check(path.getParentNode(1))) {
           parts.push(": ");
         }
         parts.push(path.call(print, "typeAnnotation"));
@@ -1893,8 +1918,14 @@ function genericPrintNoParens(
       return printFlowDeclaration(path, ["var ", path.call(print, "id"), ";"]);
 
     case "DeclareExportDeclaration":
-    case "DeclareExportAllDeclaration":
       return concat(["declare ", printExportDeclaration(path, options, print)]);
+
+    case "DeclareExportAllDeclaration":
+      return concat([
+        "declare export * from ",
+        path.call(print, "source"),
+        ";",
+      ]);
 
     case "EnumDeclaration":
       return concat([
@@ -1950,32 +1981,21 @@ function genericPrintNoParens(
       // declare function(a: B): void; OR
       // const A: (a: B) => void;
       const parent = path.getParentNode(0);
-      const isArrowFunctionTypeAnnotation = !(
-        namedTypes.ObjectTypeCallProperty.check(parent) ||
-        (namedTypes.ObjectTypeInternalSlot.check(parent) && parent.method) ||
-        namedTypes.DeclareFunction.check(path.getParentNode(2))
-      );
+      const isArrowFunctionTypeAnnotation = isArrowFunctionType(path);
 
-      const needsColon =
-        isArrowFunctionTypeAnnotation &&
-        !namedTypes.FunctionTypeParam.check(parent) &&
-        !namedTypes.TypeAlias.check(parent);
-
-      if (needsColon) {
-        parts.push(": ");
-      }
-
-      const hasTypeParameters = !!n.typeParameters;
+      const params = printFunctionParams(path, options, print);
       const needsParens =
-        hasTypeParameters ||
-        n.params.length !== 1 ||
-        n.params[0].name ||
+        !isArrowFunctionTypeAnnotation ||
+        !util.canOmitFunctionTypeParens(n) ||
+        // Babel parses `?A => B` as `(?A) => B`.
+        parent?.type === "NullableTypeAnnotation" ||
+        params.length > 1 ||
         !printDanglingComments(path, print).isEmpty();
 
       parts.push(
-        hasTypeParameters ? path.call(print, "typeParameters") : "",
+        path.call(print, "typeParameters"),
         needsParens ? "(" : "",
-        printFunctionParams(path, options, print),
+        params,
         needsParens ? ")" : "",
       );
 
@@ -2086,10 +2106,12 @@ function genericPrintNoParens(
 
     case "ObjectTypeProperty":
       return concat([
+        n.static ? "static " : "",
+        n.kind === "get" || n.kind === "set" ? n.kind + " " : "",
         printVariance(path, print),
         path.call(print, "key"),
         n.optional ? "?" : "",
-        ": ",
+        isObjectTypeMethod(n) ? "" : ": ",
         path.call(print, "value"),
       ]);
 
@@ -2100,7 +2122,7 @@ function genericPrintNoParens(
         path.call(print, "id"),
         "]]",
         n.optional ? "?" : "",
-        n.value.type !== "FunctionTypeAnnotation" ? ": " : "",
+        isObjectTypeMethod(n) ? "" : ": ",
         path.call(print, "value"),
       ]);
 
@@ -2130,17 +2152,22 @@ function genericPrintNoParens(
     // Fall through to TypeAlias...
 
     case "TypeAlias":
-      return concat([
+      parts.push(
         "type ",
         path.call(print, "id"),
         path.call(print, "typeParameters"),
         " = ",
         path.call(print, "right"),
         ";",
-      ]);
+      );
+
+      return concat(parts);
 
     case "DeclareOpaqueType":
-      parts.push("declare ");
+      // In `declare export opaque type`, the parent prints "declare".
+      if (path.getParentNode()?.type !== "DeclareExportDeclaration") {
+        parts.push("declare ");
+      }
     // Fall through to OpaqueType...
 
     case "OpaqueType":
@@ -2197,7 +2224,11 @@ function genericPrintNoParens(
       parts.push(path.call(print, "name"));
 
       if (n.bound) {
-        parts.push(path.call(print, "bound"));
+        // flow-parser doesn't wrap the bound in a TypeAnnotation.
+        parts.push(
+          namedTypes.TypeAnnotation.check(n.bound) ? "" : ": ",
+          path.call(print, "bound"),
+        );
       }
 
       if (n["default"]) {
@@ -2508,6 +2539,8 @@ function genericPrintNoParens(
         fromString(", ").join(path.map(print, "parameters")),
         "]",
         path.call(print, "typeAnnotation"),
+        // Interfaces and type literals add the separators of their members.
+        namedTypes.ClassBody.check(path.getParentNode()) ? ";" : "",
       ]);
 
     case "TSPropertySignature":
@@ -3570,7 +3603,81 @@ function adjustClause(clause: Lines, options: NormalizedOptions) {
     return concat([" ", clause]);
   }
 
-  return concat(["\n", maybeAddSemicolon(clause).indent(options.tabWidth)]);
+  // The body of a loop may have been removed.
+  const statement = clause.isEmpty() ? fromString(";") : clause;
+  return concat(["\n", statement.indent(options.tabWidth)]);
+}
+
+// Checks whether a statement is a branch of an if statement or the body of a
+// loop or label. It needs its semicolon there, unlike in a list of statements.
+function isClause(path: FastPathInstance) {
+  return ["consequent", "alternate", "body"].includes(path.getName() as string);
+}
+
+// Reuses the original source of a clause, which may have no semicolon.
+function reprintClause(
+  path: FastPathInstance,
+  reprinter: (print: ReprintFunction) => Lines,
+  print: ReprintFunction,
+): Lines {
+  const node = path.getValue();
+  let isEndReused = true;
+
+  const lines = reprinter((newPath, options) => {
+    if (!endsWithStatement(node, newPath)) {
+      return print(newPath, options);
+    }
+
+    // The new end may have comments, which its semicolon has to go before.
+    isEndReused = false;
+    return print(newPath, { ...options, addClauseSemicolon: true });
+  });
+
+  return isEndReused &&
+    endsWithSemicolon(node) &&
+    lastNonSpaceCharacter(lines) !== ";"
+    ? concat([lines, ";"])
+    : lines;
+}
+
+// Checks whether a statement ends with another one that is nested in it, such as
+// the body of a loop.
+function endsWithStatement(node: any, nestedPath: FastPathInstance) {
+  const { stack } = nestedPath;
+  for (let i = stack.length - 1; i > 0; i -= 2) {
+    if (stack[i] === node) return true;
+    if (stack[i - 1] !== util.getLastChildStatement(stack[i - 2])) return false;
+  }
+  return false;
+}
+
+function endsWithSemicolon(node: any): boolean {
+  const lastChild = util.getLastChildStatement(node);
+  if (lastChild) return endsWithSemicolon(node[lastChild]);
+
+  switch (node?.type) {
+    case "BreakStatement":
+    case "ContinueStatement":
+    case "DebuggerStatement":
+    case "DoWhileStatement":
+    case "ExpressionStatement":
+    case "ReturnStatement":
+    case "ThrowStatement":
+    case "VariableDeclaration":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Whether the comments at the start of the code contain a line break or are
+// followed by one.
+function hasLineBreakBeforeCode(lines: Lines) {
+  if (lines.length === 1 || !lines.startsWithComment()) {
+    return false;
+  }
+  const comments = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString());
+  return !!comments && comments[0].includes("\n");
 }
 
 function lastNonSpaceCharacter(lines: Lines): string | void {
