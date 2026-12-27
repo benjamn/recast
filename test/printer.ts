@@ -2285,12 +2285,34 @@ describe("printer", function () {
       });
     });
 
+    it("keeps tabs in the value of a multi-line string literal", function () {
+      ["acorn", "babel", "flow", "typescript"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        [
+          ["'a\u2028\tb\u2029 \t\\'c'", "a\u2028\tb\u2029 \t'c"],
+          ["'\\x41\\u{1F600}\\\n\t\\\\b'", "A\u{1F600}\t\\b"],
+        ].forEach(([raw, value]) => {
+          const source = `f(${raw});`;
+          const ast = parse(source, { parser, tabWidth: 4 });
+          const literal = ast.program.body[0].expression.arguments[0];
+          assert.strictEqual(literal.value, value, name);
+          assert.strictEqual(literal.extra?.raw ?? literal.raw, raw, name);
+          assert.strictEqual(new Printer().print(ast).code, source, name);
+        });
+      });
+    });
+
     it("keeps U+2028 in directives that are printed again", function () {
       const parser = require("../parsers/babel");
       const source = 'function f() {\n  "a\u2028  b";\n}';
       const ast = parse(source, { parser });
       const printed = new Printer({ tabWidth: 2 }).printGenerically(ast).code;
       assert.strictEqual(printed, source);
+
+      const withTab = '"a\u2028\tb";';
+      const { value } = parse(withTab, { parser }).program.directives[0];
+      assert.strictEqual(value.value, "a\u2028\tb");
+      assert.strictEqual(value.extra.raw, '"a\u2028\tb"');
     });
 
     it("prefers the source of the root node", function () {

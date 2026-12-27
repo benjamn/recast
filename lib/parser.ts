@@ -149,22 +149,25 @@ function isMultilineString(node: any) {
 }
 
 // A line break with the spaces after it, an escape sequence, or other text.
-const templateTextExp =
-  /(\\?(?:\r?\n|[\u2028\u2029]))( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[^])|[^\\\r\n\u2028\u2029]+/g;
+const literalTextExp =
+  /(\\?(?:\r?\n|[\u2028\u2029]))( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[0-3][0-7]{0,2}|[4-7][0-7]?|[^])|[^\\\r\n\u2028\u2029]+/g;
 
 // The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
-// at the start of a line in a template literal is part of its value, so put
-// back what the real source has there.
-function restoreTemplateWhitespace(node: any, lines: Lines) {
-  const { raw, cooked } = node.value;
-  // The cooked value is null if a tagged template has an invalid escape.
-  const hasCooked = typeof cooked === "string";
-  let line = node.loc.start.line;
+// at the start of a line in a string or template literal is part of its value,
+// so put back what the real source has there. The new cooked value is null if
+// there was none, or if it does not follow from the raw one, as for a JSX
+// attribute with an HTML entity.
+function restoreLiteralWhitespace(
+  raw: string,
+  cooked: unknown,
+  line: number,
+  lines: Lines,
+) {
   let cookedPos = 0;
-  let newCooked = "";
+  let newCooked = typeof cooked === "string" ? "" : null;
 
-  node.value.raw = raw.replace(
-    templateTextExp,
+  const newRaw = raw.replace(
+    literalTextExp,
     (text: string, lineBreak?: string, spaces?: string, codePoint?: string) => {
       let cookedLength = text.length;
       let whitespace = "";
@@ -176,9 +179,14 @@ function restoreTemplateWhitespace(node: any, lines: Lines) {
         cookedLength = parseInt(codePoint!, 16) > 0xffff ? 2 : 1;
       }
 
-      if (hasCooked) {
-        newCooked += cooked.slice(cookedPos, cookedPos + cookedLength);
-        newCooked += whitespace;
+      if (newCooked !== null) {
+        const part = (cooked as string).slice(
+          cookedPos,
+          cookedPos + cookedLength,
+        );
+        const isPlainText = !lineBreak && text[0] !== "\\";
+        newCooked =
+          isPlainText && part !== text ? null : newCooked + part + whitespace;
         cookedPos += cookedLength + (spaces ? spaces.length : 0);
       }
 
@@ -186,8 +194,54 @@ function restoreTemplateWhitespace(node: any, lines: Lines) {
     },
   );
 
-  if (hasCooked) {
-    node.value.cooked = newCooked;
+  if (newCooked !== null && cookedPos !== (cooked as string).length) {
+    newCooked = null;
+  }
+  return { raw: newRaw, cooked: newCooked };
+}
+
+function restoreTemplateWhitespace(node: any, lines: Lines) {
+  // The cooked value is null if a tagged template has an invalid escape.
+  const { raw, cooked } = node.value;
+  const restored = restoreLiteralWhitespace(
+    raw,
+    cooked,
+    node.loc.start.line,
+    lines,
+  );
+  node.value.raw = restored.raw;
+  if (restored.cooked !== null) {
+    node.value.cooked = restored.cooked;
+  }
+}
+
+function restoreStringWhitespace(node: any, lines: Lines) {
+  const { extra } = node;
+  const raw = extra?.raw ?? node.raw;
+  // The value of a DirectiveLiteral is its raw text without the quotes.
+  const isDirective = node.type === "DirectiveLiteral";
+  const restored = restoreLiteralWhitespace(
+    raw.slice(1, -1),
+    isDirective ? extra?.expressionValue : node.value,
+    node.loc.start.line,
+    lines,
+  );
+
+  const newRaw = raw[0] + restored.raw + raw[raw.length - 1];
+  const value = isDirective ? restored.raw : restored.cooked;
+  if (value !== null) {
+    node.value = value;
+  }
+  if (extra) {
+    extra.raw = newRaw;
+    if (value !== null && "rawValue" in extra) {
+      extra.rawValue = value;
+    }
+    if (isDirective && restored.cooked !== null) {
+      extra.expressionValue = restored.cooked;
+    }
+  } else {
+    node.raw = newRaw;
   }
 }
 
@@ -305,6 +359,8 @@ TCp.copy = function (node) {
       this.lines.lockIndentation(loc.start.line + 1, loc.end.line);
       if (type === "TemplateElement") {
         restoreTemplateWhitespace(node, this.lines);
+      } else {
+        restoreStringWhitespace(node, this.lines);
       }
     }
   }
