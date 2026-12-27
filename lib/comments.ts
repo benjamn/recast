@@ -63,14 +63,24 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
       return;
   }
   if (after) {
-    const open = tokens.find(
-      (token) =>
+    let low = 0;
+    let high = tokens.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (comparePos(tokens[mid].loc.start, after) < 0) low = mid + 1;
+      else high = mid;
+    }
+    for (let index = low; index < tokens.length; ++index) {
+      const token = tokens[index];
+      if (comparePos(token.loc.end, owner.loc.end) > 0) break;
+      if (
         token.value === "(" &&
-        comparePos(after, token.loc.start) <= 0 &&
-        comparePos(token.loc.end, owner.loc.end) <= 0 &&
-        comment.loc.lines?.sliceString(token.loc.start, token.loc.end) === "(",
-    );
-    if (open) nonExpressionParens.add(open);
+        comment.loc.lines?.sliceString(token.loc.start, token.loc.end) === "("
+      ) {
+        nonExpressionParens.add(token);
+        break;
+      }
+    }
   }
 }
 
