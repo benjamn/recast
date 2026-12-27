@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.25.2](https://github.com/benjamn/recast/compare/v0.25.1...v0.25.2) (2026-12-27)
+
+
+### Features
+
+* **printer:** add a `blankLinesInObjects` option ([c15c28f](https://github.com/benjamn/recast/commit/c15c28fb95c03841c7d8c6eeae952a09c5580fb6))
+* **printer:** add an option to omit blank lines around multi-line properties ([7fc1508](https://github.com/benjamn/recast/commit/7fc150885573614c893e5730bbf4e8317ee42664))
+
+
+### Bug Fixes
+
+* **comments:** keep the comments of exported declarations ([#1558](https://github.com/benjamn/recast/issues/1558)) ([8f784e9](https://github.com/benjamn/recast/commit/8f784e922f604feec5f607f4354394304fdfada6))
+* **parser:** correct Babel's locations of unnamed Flow parameters ([#1574](https://github.com/benjamn/recast/issues/1574)) ([467775a](https://github.com/benjamn/recast/commit/467775af0bb6ff247e50dd4cd0d570035fc2ef85))
+* **parser:** keep the .loc of exported declarations ([#1580](https://github.com/benjamn/recast/issues/1580)) ([4f7238d](https://github.com/benjamn/recast/commit/4f7238d3090eb5ea4e946a5d07b70806ea61d803))
+* **parser:** pass the sourceType option through to the parser ([#1581](https://github.com/benjamn/recast/issues/1581)) ([fd92c9c](https://github.com/benjamn/recast/commit/fd92c9c37fbe85d08becacc93a6df4f69ec3e2a7))
+* **patcher:** add missing arguments to new expressions ([#1517](https://github.com/benjamn/recast/issues/1517)) ([8dd4423](https://github.com/benjamn/recast/commit/8dd442399407522ed8a23119a1c03b84cde150be))
+* **printer:** count a tab as one character in source map columns ([#1545](https://github.com/benjamn/recast/issues/1545)) ([88b84a0](https://github.com/benjamn/recast/commit/88b84a04dd9c93672deb50f9ca49d398fd1b5525))
+* **printer:** print Flow function types, methods and parentheses correctly ([#1573](https://github.com/benjamn/recast/issues/1573)) ([5a5643e](https://github.com/benjamn/recast/commit/5a5643e060df682b52bffdfc5ea28695e619266c))
+
+
+### Performance Improvements
+
+* speed up printing and parsing ([#1577](https://github.com/benjamn/recast/issues/1577)) ([ef32e77](https://github.com/benjamn/recast/commit/ef32e77850cbdc7452032afa6edd2d293d58a979))
+
 ## [0.25.1](https://github.com/benjamn/recast/compare/v0.25.0...v0.25.1) (2026-12-26)
 
 
