@@ -1699,4 +1699,43 @@ function runTestsForParser(parserId: any) {
       );
     });
   });
+
+  pit("keeps comments in the default of a shorthand property", function () {
+    const code = [
+      "function load({",
+      "  onError /* a */ = /* b */ error => {",
+      "    // Never throw from here.",
+      "    log(error);",
+      "  }",
+      "}) {}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+
+    recast.types.visit(ast, {
+      visitArrowFunctionExpression(path) {
+        path
+          .get("body", "body")
+          .push(b.expressionStatement(b.identifier("done")));
+        return false;
+      },
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      code.replace("log(error);", "log(error);" + eol + "    done;"),
+    );
+
+    assert.strictEqual(
+      recast.prettyPrint(recast.parse(code, { parser }), { tabWidth: 2 }).code,
+      [
+        "function load(",
+        "  {",
+        "    onError /* a */ = /* b */ error => {",
+        "      // Never throw from here.",
+        "      log(error);",
+        "    }",
+        "  }",
+        ") {}",
+      ].join(eol),
+    );
+  });
 }

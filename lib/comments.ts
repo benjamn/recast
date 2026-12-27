@@ -6,7 +6,12 @@ const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
 import type { PrintFunction } from "./printer";
 import { Lines, concat } from "./lines";
-import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
+import {
+  comparePos,
+  fixFaultyLocations,
+  isExportDeclaration,
+  isShorthandProperty,
+} from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -67,6 +72,11 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
     names = Object.keys(node);
   } else if (isObject.check(node)) {
     names = types.getFieldNames(node);
+    if (isShorthandProperty(node)) {
+      // The key repeats the start of the value and is not printed, so comments
+      // attached to it would be lost.
+      names = names.filter((name) => name !== "key");
+    }
   } else {
     return resultArray;
   }
