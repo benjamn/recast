@@ -1375,6 +1375,8 @@ function getParentPath(path: FastPathInstance) {
     if (stack.length <= 2) return null;
     stack.length -= 2;
   } while (!n.Node.check(parentPath.getValue()));
+  // Nothing else has this copy: see FastPath#hold.
+  parentPath.held = stack.length;
   return parentPath;
 }
 
@@ -1383,6 +1385,8 @@ function pathAt(path: FastPathInstance, frame: Frame) {
   if (frame.depth === path.stack.length - 1) return path;
   const copy = path.copy();
   copy.stack.length = frame.depth + 1;
+  // Nothing else has this copy: see FastPath#hold.
+  copy.held = frame.depth + 1;
   return copy;
 }
 
@@ -1518,24 +1522,24 @@ function findStartOfFlowType(path: FastPathInstance): string {
 }
 
 function startOfChild(path: FastPathInstance, ...names: any[]): string {
-  // The frames below this node are from another child: see FastPath#frame.
-  path.dropFramesFrom(path.stack.length);
-  return path.call(
-    (childPath: FastPathInstance) => {
-      // Whether a function type is bare in a return type can depend on the
-      // parentheses that are being decided here, so leave that out.
-      const outermost = !findingStartOfFlowType;
-      findingStartOfFlowType = true;
-      try {
-        return childPath.needsParens()
+  // Whether a function type is bare in a return type can depend on the
+  // parentheses that are being decided here, so leave that out.
+  const outermost = !findingStartOfFlowType;
+  findingStartOfFlowType = true;
+  // The child is asked about more than once: see FastPath#hold.
+  const held = path.hold();
+  try {
+    return path.call(
+      (childPath: FastPathInstance) =>
+        childPath.needsParens()
           ? "(" + startOfFlowType(childPath)[0]
-          : startOfFlowType(childPath);
-      } finally {
-        if (outermost) findingStartOfFlowType = false;
-      }
-    },
-    ...names,
-  );
+          : startOfFlowType(childPath),
+      ...names,
+    );
+  } finally {
+    path.held = held;
+    if (outermost) findingStartOfFlowType = false;
+  }
 }
 
 // A function type with an arrow can begin with any type in parentheses.

@@ -1,6 +1,7 @@
 import assert from "assert";
 import * as babelParser from "@babel/parser";
 import * as recast from "../main";
+import FastPath from "../lib/fast-path";
 import * as recastBabelParser from "../parsers/babel";
 import * as babelTsParser from "../parsers/babel-ts";
 import * as flowParser from "../parsers/flow";
@@ -270,6 +271,72 @@ describe("operator precedence", function () {
       "type A = X extends () => (infer U) ? Y : Z;",
       "type A = X extends () => infer U ? Y : Z;",
     );
+  });
+
+  it("answers for where the path is, wherever it was before", function () {
+    const k = (name: string) => b.identifier(name);
+    const sum = () => b.binaryExpression("+", k("a"), k("b"));
+    const needsParens = (path: any) => path.needsParens();
+    const isFirst = (path: any) => path.firstInStatement();
+
+    // `a + b + (a + b)`, with different nodes and with the same one twice.
+    const shared = sum();
+    [
+      b.binaryExpression("+", sum(), sum()),
+      b.binaryExpression("+", shared, shared),
+    ].forEach((expression) => {
+      const path = new FastPath(b.expressionStatement(expression));
+      const ask = (callback: any, name: string) =>
+        path.call(callback, "expression", name);
+      assert.strictEqual(ask(needsParens, "left"), false);
+      assert.strictEqual(ask(needsParens, "right"), true);
+      assert.strictEqual(ask(needsParens, "left"), false);
+      assert.strictEqual(ask(isFirst, "left"), true);
+      assert.strictEqual(ask(isFirst, "right"), false);
+      const copy = path.copy();
+      copy.stack.push("expression", expression, "right", expression.right);
+      assert.strictEqual(copy.needsParens(), true);
+      copy.stack.length -= 2;
+      copy.stack.push("left", expression.left);
+      assert.strictEqual(copy.needsParens(), false);
+    });
+
+    const sequence = () => b.sequenceExpression([k("a"), k("b")]);
+    const path = new FastPath(
+      b.callExpression(sequence(), [sequence(), k("c"), sequence()]),
+    );
+    assert.deepStrictEqual(path.map(needsParens, "arguments"), [
+      true,
+      false,
+      true,
+    ]);
+    const seen: boolean[] = [];
+    path.each(
+      (argument: any) => seen.push(argument.needsParens()),
+      "arguments",
+    );
+    assert.deepStrictEqual(seen, [true, false, true]);
+    assert.strictEqual(path.call(needsParens, "callee"), true);
+    assert.strictEqual(path.call(needsParens, "arguments", 1), false);
+  });
+
+  it("answers for the tree as it is, whatever it was before", function () {
+    const inner = b.binaryExpression("+", b.identifier("a"), b.identifier("b"));
+    const outer = b.binaryExpression("+", inner, b.identifier("c"));
+    const statement = b.expressionStatement(outer);
+    const path = new FastPath(statement);
+    path.stack.push("expression", outer, "left", inner);
+    assert.strictEqual(path.needsParens(), false);
+    outer.operator = "*";
+    assert.strictEqual(path.needsParens(), true);
+    inner.operator = "*";
+    assert.strictEqual(path.needsParens(), false);
+    assert.strictEqual(path.firstInStatement(), true);
+    outer.left = outer.right;
+    outer.right = inner;
+    path.stack.splice(-2, 2, "right", inner);
+    assert.strictEqual(path.firstInStatement(), false);
+    assert.strictEqual(path.needsParens(), true);
   });
 
   it("parenthesizes around operators it does not know", function () {

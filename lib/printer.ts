@@ -265,12 +265,13 @@ function genericPrint(
 
   const node = path.getValue();
   const parts = [];
-  // See FastPath#startPrinting.
-  const outer = path.startPrinting();
+  // The node keeps one frame while its children are printed and its own
+  // parentheses are decided: see FastPath#hold.
+  const outer = path.hold();
   const linesWithoutParens = genericPrintNoParens(path, config, printPath);
-  path.printing = outer;
 
   if (!node || linesWithoutParens.isEmpty()) {
+    path.held = outer;
     return linesWithoutParens;
   }
 
@@ -288,6 +289,7 @@ function genericPrint(
   }
 
   const pairs = shouldAddParens && needsTwoPairsOfParens(path) ? 2 : 1;
+  path.held = outer;
 
   if (shouldAddParens) {
     parts.unshift("(".repeat(pairs));

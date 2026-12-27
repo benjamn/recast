@@ -23,13 +23,11 @@ export interface FastPathInstance {
    * Frame in ./precedence. Use push to add to the stack by hand.
    */
   topFrame: Frame | null;
-  staleFrom: number;
-  printing: number;
+  held: number;
+  sure: number;
   /** The frame of the node that getNode() returns, if there is one. */
   frame(): Frame | null;
-  dropFramesFrom(length: number): void;
-  startPrinting(): number;
-  push(name: PathName, value: unknown): void;
+  hold(): number;
   copy(): FastPathInstance;
   getName(): PathName | null;
   getValue(): any;
@@ -60,15 +58,12 @@ interface FastPathConstructor {
   from(obj: any): FastPathInstance;
 }
 
-// No frame is this deep.
-const NOWHERE = 0x3fffffff;
-
 const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
   this.topFrame = null;
-  this.staleFrom = NOWHERE;
-  this.printing = 0;
+  this.held = 0;
+  this.sure = 0;
 } as unknown as FastPathConstructor;
 
 const FPp: FastPathInstance = FastPath.prototype;
@@ -89,8 +84,8 @@ FastPath.from = function (obj) {
       stack.push(obj.name, pp.value);
     copy.stack = stack.reverse();
     copy.topFrame = null;
-    copy.staleFrom = NOWHERE;
-    copy.printing = 0;
+    copy.held = 0;
+    copy.sure = 0;
     return copy;
   }
 
@@ -102,64 +97,46 @@ FPp.copy = function copy() {
   const copy = Object.create(FastPath.prototype);
   copy.stack = this.stack.slice(0);
   // Frames are about the nodes below them in the stack, so they can be shared.
+  // Whoever has the copy may shorten its stack, so nothing is promised.
   copy.topFrame = this.topFrame;
-  copy.staleFrom = this.staleFrom;
-  copy.printing = this.printing;
+  copy.held = 0;
+  copy.sure = this.held < this.sure ? this.held : this.sure;
   return copy;
 };
 
 // The frame of the closest node at or above the end of the stack, or null if
-// there is none. Frames are made when they are first asked for, each from the
-// one above it, and this.topFrame is the lowest one that has been made.
+// there is none. Each frame is made from the one above it.
 //
-// A frame goes with the value at its depth in the stack, so it has to go when
-// that value does. Shortening the stack takes care of itself, since a frame
-// below the end of the stack is plainly out of date. Lengthening it again
-// does not: the frames left over from the last time the stack was this long
-// are about other nodes, or about the same node somewhere else if the tree
-// has it twice. Whatever lengthens the stack therefore says how short it has
-// been, by calling dropFramesFrom, before a frame can be asked for. call,
-// each and map do not, to stay as small as they are: they are where printing
-// recurses, and V8 fits a whole level of that into one stack frame only as
-// long as they are. Printing says it for them, in startPrinting.
+// A frame, and what it remembers, is only good while the stack up to its node
+// and the tree around that node stay as they were. Nothing here can tell
+// whether they have: call, each and map say nothing when they change the
+// stack, to stay as small as they are. They are where the printer recurses,
+// and V8 fits a whole level of that into one stack frame only as long as they
+// are. So frames are made again each time they are asked for, unless hold
+// vouches for them: this.topFrame is kept only as far as this.held.
 FPp.frame = function frame() {
   const s = this.stack;
   const last = s.length - 1;
-  const { staleFrom } = this;
+  const { held } = this;
+  const sure = held < this.sure ? held : this.sure;
   let top = this.topFrame;
-  if (top !== null && top.depth === last && last < staleFrom) return top;
-  while (top !== null && (top.depth > last || top.depth >= staleFrom)) {
-    top = top.parent;
-  }
-  this.staleFrom = NOWHERE;
+  if (top !== null && top.depth === last && last < sure) return top;
+  while (top !== null && top.depth >= sure) top = top.parent;
+  this.sure = held <= last ? held : last + 1;
   return (this.topFrame = frameOf(s, top));
 };
 
-// Says that the stack has been as short as this since the frames at and
-// beyond that length were made.
-FPp.dropFramesFrom = function dropFramesFrom(length) {
-  if (length < this.staleFrom) this.staleFrom = length;
-};
-
-// For the printer, when it begins the children of the node at the end of the
-// stack. this.printing is the length the stack has at the innermost node whose
-// children are being printed, which it cannot get shorter than until they
-// are done. The value that this returns goes back into this.printing then.
-// Frames at or beyond that length are left over from children that were
-// printed before, since each child is reached through call, each or map.
-FPp.startPrinting = function startPrinting() {
-  const outer = this.printing;
-  if (outer < this.staleFrom) this.staleFrom = outer;
-  this.printing = this.stack.length;
+// Promises that until the value this returns is put back in this.held, the
+// stack will not get shorter than it is now, and nothing will change about
+// the nodes in it that would change their frames. The printer and the patcher
+// promise that for the node whose children they are working on, so that its
+// frame and those above it are made once for all of the children.
+FPp.hold = function hold() {
+  const outer = this.held;
+  // The stack may have been as short as that since the frames were made.
+  if (outer < this.sure) this.sure = outer;
+  this.held = this.stack.length;
   return outer;
-};
-
-// Adds a property and its value to the stack. To take them off again, shorten
-// the stack.
-FPp.push = function push(name, value) {
-  const s = this.stack;
-  this.dropFramesFrom(s.length);
-  s.push(name, value);
 };
 
 // The name of the current property is always the penultimate element of

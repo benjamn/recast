@@ -170,8 +170,8 @@ function findCommentReprints(newNode: any, oldNode: any, reprints: Reprint[]) {
   const newPath = FastPath.from(newNode);
   const oldPath = FastPath.from(oldNode);
 
-  newPath.push("comments", getSurroundingComments(newNode));
-  oldPath.push("comments", getSurroundingComments(oldNode));
+  newPath.stack.push("comments", getSurroundingComments(newNode));
+  oldPath.stack.push("comments", getSurroundingComments(oldNode));
 
   // No need to pop anything from newPath.stack or oldPath.stack, since
   // newPath and oldPath are fresh local variables.
@@ -250,10 +250,6 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
-  // The printer got here through path.call, and asks about this node before
-  // it prints any children. See FastPath#startPrinting.
-  path.dropFramesFrom(path.printing);
-
   // Make sure that this path refers specifically to a Node, rather than
   // some non-Node subproperty of a Node.
   const node = path.getValue();
@@ -306,8 +302,9 @@ export function getReprinter(path: FastPathInstance) {
       }
 
       const hasGroupingParens = reprint.oldPath.hasGroupingParens();
-      // Nothing else uses this copy of the path, so all its frames hold.
-      reprint.newPath.printing = reprint.newPath.stack.length;
+      // Nothing else has these copies, and their stacks only get longer.
+      reprint.newPath.held = reprint.newPath.stack.length;
+      reprint.oldPath.held = reprint.oldPath.stack.length;
       let newLines = print(reprint.newPath, {
         includeComments: needToPrintNewPathWithComments,
         // If the oldNode we're replacing already had parentheses, we may
@@ -328,7 +325,7 @@ export function getReprinter(path: FastPathInstance) {
       if (
         newNode.type === "FunctionTypeParam"
           ? reprint.oldPath.hasParens() &&
-            needsTwoPairsOfParensAround(reprint.newPath)
+            reprint.newPath.call(needsTwoPairsOfParens, "typeAnnotation")
           : hasGroupingParens && needsTwoPairsOfParens(reprint.newPath)
       ) {
         newLines = linesModule.concat(["(", newLines, ")"]);
@@ -519,8 +516,8 @@ function findArrayReprints(
   if (!(isArray.check(oldNode) && oldNode.length === len)) return false;
 
   for (let i = 0; i < len; ++i) {
-    newPath.push(i, newNode[i]);
-    oldPath.push(i, oldNode[i]);
+    newPath.stack.push(i, newNode[i]);
+    oldPath.stack.push(i, oldNode[i]);
     const canReprint = findAnyReprints(newPath, oldPath, reprints);
     newPath.stack.length -= 2;
     oldPath.stack.length -= 2;
@@ -638,6 +635,7 @@ function isUnchangedInPlace(
   const depth = newStack.length - ancestor.stack.length;
   while (ancestor.stack.length > 2) {
     ancestor.stack.length -= 2;
+    ancestor.held = ancestor.stack.length;
     const oldNode = ancestor.getValue();
     if (isArray.check(oldNode)) continue;
     const newNode = newStack[depth + ancestor.stack.length - 1];
@@ -658,16 +656,12 @@ function isUnchangedInPlace(
   return false;
 }
 
-function needsTwoPairsOfParensAround(paramPath: FastPathInstance) {
-  paramPath.dropFramesFrom(paramPath.stack.length);
-  return paramPath.call(needsTwoPairsOfParens, "typeAnnotation");
-}
-
 // Whether an expression around this one has parentheses in its source.
 function isInsideParens(path: FastPathInstance) {
   const ancestor = path.copy();
   while (ancestor.stack.length > 2) {
     ancestor.stack.length -= 2;
+    ancestor.held = ancestor.stack.length;
     const node = ancestor.getValue();
     if (isArray.check(node)) continue;
     if (!Expression.check(node)) return false;
@@ -685,6 +679,21 @@ function lacksArrowParens(path: FastPathInstance) {
 }
 
 function findChildReprints(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
+  // Neither stack gets shorter than it is now, nor do the trees change, while
+  // these two nodes and what is under them are compared: see FastPath#hold.
+  const newHeld = newPath.hold();
+  const oldHeld = oldPath.hold();
+  const canReprint = findReprintsWithin(newPath, oldPath, reprints);
+  newPath.held = newHeld;
+  oldPath.held = oldHeld;
+  return canReprint;
+}
+
+function findReprintsWithin(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
   reprints: Reprint[],
@@ -786,11 +795,11 @@ function findChildReprints(
 
     // types.getFieldValue only differs from a plain property read when the
     // value is undefined (it may then return the field's default).
-    newPath.push(
+    newPath.stack.push(
       k,
       newValue !== undefined ? newValue : types.getFieldValue(newNode, k),
     );
-    oldPath.push(
+    oldPath.stack.push(
       k,
       oldValue !== undefined ? oldValue : types.getFieldValue(oldNode, k),
     );
