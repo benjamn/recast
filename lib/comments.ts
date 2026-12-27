@@ -643,11 +643,20 @@ function getCastBoundary(path: FastPathInstance) {
       return { comment: commentBeforeParens, owner };
     }
 
-    // For `(value).prop`, parsers attach the cast comment to the member
-    // expression. Only follow ancestors beginning at this same source `(`;
-    // comments on a call or another argument do not belong to this operand.
+    // Parsers can attach the comment on `((value)).prop` to the member
+    // expression. Follow only ancestors beginning at the same run of opening
+    // parentheses; a callee or another token starts a different expression.
     owner = path.getParentNode(depth++);
-    if (owner?.loc?.tokens !== tokens || owner.loc.start.token !== before) {
+    const start = owner?.loc?.start?.token;
+    if (
+      owner?.loc?.tokens !== tokens ||
+      !Number.isInteger(start) ||
+      start < 0 ||
+      start > before ||
+      tokens
+        .slice(start, before + 1)
+        .some((token) => token.value !== "(" && !isCommentToken(token))
+    ) {
       return;
     }
   }

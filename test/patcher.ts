@@ -1466,3 +1466,39 @@ describe("cast-source-boundaries", function () {
     }
   }
 });
+
+describe("nested-cast-receivers", function () {
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    it(
+      parserName + " keeps a cast before a receiver with extra grouping",
+      function () {
+        for (const depth of [2, 3]) {
+          for (const suffix of [".field", "[key]", "()", "`template`"]) {
+            const source =
+              "const result = /** @type {Object} */ " +
+              "(".repeat(depth) +
+              "value" +
+              ")".repeat(depth) +
+              suffix +
+              ";";
+            const ast = recast.parse(source, { parser });
+            const init = ast.program.body[0].declarations[0].init;
+            (init.object || init.callee || init.tag).name = "renamed";
+            const output = recast.prettyPrint(ast).code;
+            assert.match(output, /@type \{Object\} \*\/\s*\(renamed\)/);
+            assert.strictEqual((output.match(/@type/g) || []).length, 1);
+            recast.parse(output, { parser });
+          }
+        }
+      },
+    );
+  }
+});
