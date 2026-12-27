@@ -1607,7 +1607,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(getUnchangedRaw(n) ?? n.value, options);
+      return fromJSXText(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);

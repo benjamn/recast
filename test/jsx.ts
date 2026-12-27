@@ -421,6 +421,14 @@ for (const { title, parser } of [
       });
     });
 
+    it("keeps zero-width and control characters at the start of changed text", function () {
+      ["\ufeff", "\v", "\f"].forEach((char) => {
+        const { ast, element } = parseElement("<b>{x}kg</b>");
+        element.children[1].value = `${char}kg`;
+        assert.strictEqual(printer.print(ast).code, `<b>{x}${char}kg</b>`);
+      });
+    });
+
     it("keeps non-breaking spaces at the start of a line", function () {
       const { ast } = parseElement("<b>one\n\u00a0two\n\u00a0\n</b>");
       const printer = new Printer({ tabWidth: 2, lineTerminator: "\n" });
