@@ -85,6 +85,10 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
       // attached to it would be lost.
       names = names.filter((name) => name !== "key");
     }
+    if ((node as any).decorators && !names.includes("decorators")) {
+      // The definitions of parameters don't include their decorators.
+      names = [...names, "decorators"];
+    }
   } else {
     return resultArray;
   }

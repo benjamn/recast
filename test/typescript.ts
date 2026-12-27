@@ -1000,6 +1000,41 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps comments next to the decorators of a parameter", function () {
+    const ast = recast.parse(
+      [
+        "class A {",
+        "  constructor(",
+        "    @Inject(B) // b",
+        "    private readonly b: B,",
+        "    @Inject(/* c */ C) private readonly c: C,",
+        "    @Inject(/* d */ D) d: D,",
+        "  ) {}",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const [b, c, d] = ast.program.body[0].body.body[0].params;
+    b.accessibility = c.accessibility = "public";
+    d.optional = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class A {",
+        "  constructor(",
+        "    // b",
+        "    @Inject(B)",
+        "    public readonly b: B,",
+        "    @Inject(/* c */ C)",
+        "    public readonly c: C,",
+        "    @Inject(/* d */ D)",
+        "    d?: D,",
+        "  ) {}",
+        "}",
+      ].join(eol),
+    );
+  });
+
   it("keeps a line comment before the type of a changed alias", function () {
     const ast = recast.parse('type A = // one\n  | "a"\n  | "b";', { parser });
     ast.program.body[0].declare = true;
