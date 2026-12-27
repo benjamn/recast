@@ -315,7 +315,9 @@ TCp.copy = function (node) {
   for (let i = 0; i < keyCount; ++i) {
     const key = keys[i];
     if (key === "loc") {
-      copy.loc = loc;
+      // The originals of exported declarations have no .loc, so that they are
+      // never reprinted alone, see fixFaultyLocations.
+      copy.loc = loc || util.exportedLocs.get(node) || null;
     } else if (key === "tokens" && type === "File") {
       // Preserve file.tokens (uncopied) in case client code cares about
       // it, even though Recast ignores it when reprinting.

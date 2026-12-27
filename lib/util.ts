@@ -220,6 +220,9 @@ function expandLoc(
   }
 }
 
+// The .loc information that fixFaultyLocations took from exported declarations.
+export const exportedLocs = new WeakMap<object, Loc>();
+
 export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
@@ -255,7 +258,10 @@ export function fixFaultyLocations(node: any, lines: Lines) {
 
     // Nullify .loc information for the child declaration so that we never
     // try to reprint it without also reprinting the export declaration.
-    node.declaration.loc = null;
+    if (node.declaration.loc) {
+      exportedLocs.set(node.declaration, node.declaration.loc);
+      node.declaration.loc = null;
+    }
 
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the export declaration) so that it includes node.decorators.
