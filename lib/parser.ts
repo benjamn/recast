@@ -195,7 +195,7 @@ interface TreeCopierType {
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
-  wrapEnds: Map<number, number>;
+  continuations: Map<number, number>;
   bodyLine: number;
   seen: Map<object, any>;
   copy(node: any): any;
@@ -217,54 +217,62 @@ const TreeCopier = function TreeCopier(
   this.startTokenIndex = 0;
   this.endTokenIndex = tokens.length;
   this.indent = 0;
-  this.wrapEnds = findWrapEnds(lines, tokens);
+  this.continuations = findContinuations(lines, tokens);
   this.bodyLine = 0;
   this.seen = new Map();
 } as unknown as TreeCopierConstructor;
 
 const TCp: TreeCopierType = TreeCopier.prototype;
 
-// Finds the lines that end a wrapped list or condition, such as the second
-// line of
+// Finds the lines that start with punctuation, and so continue an expression:
 //
-//   function foo(a,
-//       b) {}
+//   object
+//     .method({}, {})
 //
-// and maps them to the column of the bracket that closes it. The indentation
-// of such a line says nothing about the code after the bracket, unless the
-// line starts with the bracket.
-function findWrapEnds(lines: Lines, tokens: util.Token[]) {
-  const wrapEnds = new Map<number, number>();
+// Nodes later on such a line are indented like the line, up to the column this
+// maps it to. That is where a bracket from an earlier line is closed, as in
+//
+//   if (object
+//     .property) {}
+//
+// unless the line starts with that bracket.
+function findContinuations(lines: Lines, tokens: util.Token[]) {
+  const continuations = new Map<number, number>();
   const openLines: number[] = [];
   let leading: util.Token["loc"]["end"] | null = null;
 
   for (const { type, value, loc } of tokens) {
-    // The value of a string or template token can be a bracket as well.
-    if (type !== "Punctuator" && (type as any)?.label !== value) {
+    // The value of a string or template token can be punctuation as well.
+    if (
+      (type !== "Punctuator" && (type as any)?.label !== value) ||
+      /^\w/.test(value)
+    ) {
       continue;
     }
 
+    const { line, column } = loc.start;
+    const isFirst = column === lines.getIndentAt(line);
+    if (isFirst) {
+      continuations.set(line, Infinity);
+    }
+
     if (value === "(" || value === "[" || value === "{" || value === "${") {
-      openLines.push(loc.start.line);
+      openLines.push(line);
     } else if (value === ")" || value === "]" || value === "}") {
-      const { line, column } = loc.start;
       const openLine = openLines.pop();
-      if (
-        column === lines.getIndentAt(line) ||
-        (leading?.line === line && leading.column === column)
-      ) {
+      if (isFirst || (leading?.line === line && leading.column === column)) {
         leading = loc.end;
       } else if (
         openLine !== undefined &&
         openLine < line &&
-        !wrapEnds.has(line)
+        continuations.get(line) === Infinity
       ) {
-        wrapEnds.set(line, column);
+        continuations.set(line, column);
       }
     }
   }
 
-  return wrapEnds;
+  return continuations;
 }
 
 const originalProperty: PropertyDescriptor = {
@@ -338,21 +346,16 @@ TCp.copy = function (node) {
       //     });
       //
       // Only trust the indentation of this line if the last line of the node
-      // agrees with it, and if the line does not end a wrapped header or list
-      // before the node. A body is indented like the node it belongs to.
+      // agrees with it. A body or nested statement is indented like the node
+      // it belongs to.
       const { line, column } = loc.start;
-      if (
-        type === "BlockStatement" ||
-        type === "ClassBody" ||
-        type === "TSInterfaceBody"
-      ) {
+      if (type.endsWith("Statement")) {
         this.bodyLine = line;
       }
-      const wrapEnd = this.wrapEnds.get(line);
       const lineIndent = this.lines.getIndentAt(line);
       if (
         line !== this.bodyLine &&
-        (wrapEnd === undefined || column < wrapEnd) &&
+        column < (this.continuations.get(line) ?? 0) &&
         lineIndent === this.lines.getIndentAt(loc.end.line)
       ) {
         newIndent = this.indent = lineIndent;
@@ -399,6 +402,9 @@ TCp.copy = function (node) {
       copy.tokens = node.tokens;
     } else {
       const value = node[key];
+      if (key === "body" && value?.loc) {
+        this.bodyLine = value.loc.start.line;
+      }
       copy[key] =
         typeof value === "object" && value !== null ? this.copy(value) : value;
     }

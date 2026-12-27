@@ -163,8 +163,8 @@ describe("patcher", function () {
   });
 
   it("does not indent bodies like the end of a wrapped header", function () {
-    const check = (lines: string[], expected: string[]) => {
-      const ast = parse(lines.join(eol));
+    const check = (lines: string[], expected: string[], parser?: any) => {
+      const ast = parse(lines.join(eol), parser && { parser });
       recast.visit(ast, {
         visitBlockStatement(path) {
           path.node.body.push(b.returnStatement(null));
@@ -173,6 +173,20 @@ describe("patcher", function () {
         visitObjectExpression(path) {
           path.node.properties.push(
             b.property("init", b.identifier("a"), b.literal(1)),
+          );
+          return false;
+        },
+        visitTSModuleBlock(path) {
+          path.node.body.push(b.returnStatement(null));
+          return false;
+        },
+        visitObjectTypeAnnotation(path) {
+          path.node.properties.push(
+            b.objectTypeProperty(
+              b.identifier("a"),
+              b.numberTypeAnnotation(),
+              false,
+            ),
           );
           return false;
         },
@@ -198,6 +212,38 @@ describe("patcher", function () {
     check(
       ["class A extends", "    B { foo() {} }"],
       ["class A extends", "    B { foo() {", "    return;", "} }"],
+    );
+
+    check(
+      ["if (a &&", "    b", "    ) {}"],
+      ["if (a &&", "    b", "    ) {", "    return;", "}"],
+    );
+    check(
+      ["if (a", "    .b) foo({});"],
+      ["if (a", "    .b) foo({", "    a: 1", "});"],
+    );
+
+    const typescript = require("../parsers/typescript");
+    check(
+      ["const f = <T extends", "    object>() => ({});"],
+      ["const f = <T extends", "    object>() => ({", "    a: 1", "});"],
+      typescript,
+    );
+    check(
+      ["namespace A", "    .B {}"],
+      ["namespace A", "    .B {", "    return;", "}"],
+      typescript,
+    );
+    check(
+      ["interface A extends", "    B { b: number }"],
+      [
+        "interface A extends",
+        "    B {",
+        "    b: number,",
+        "    a: number,",
+        "}",
+      ],
+      require("../parsers/flow"),
     );
 
     // The brackets in a string or template do not count.
