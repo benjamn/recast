@@ -164,14 +164,16 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       }
     }
 
-    // A JS string moved into a JSX attribute needs JSX quoting.
+    // A JS string moved into a JSX attribute needs JSX quoting, and JSX text
+    // moved out of an element needs quotes.
     const parent = path.getParentNode();
     const value = path.getValue();
     const movedString =
-      namedTypes.JSXAttribute.check(parent) &&
-      parent.value === value &&
-      typeof value.value === "string" &&
-      (parent as any).original?.value !== value.original;
+      (namedTypes.JSXAttribute.check(parent) &&
+        parent.value === value &&
+        typeof value.value === "string" &&
+        (parent as any).original?.value !== value.original) ||
+      isJsxTextOutsideElement(path);
     const reprinter = movedString
       ? undefined
       : getReprinter(path, options.avoidRootParens);
@@ -1619,6 +1621,11 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
+      if (isJsxTextOutsideElement(path)) {
+        return namedTypes.JSXAttribute.check(path.getParentNode())
+          ? jsxAttributeStr(path, options)
+          : fromString(nodeStr(n.value, options), options);
+      }
       return fromJSXText(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
@@ -3876,6 +3883,19 @@ function jsxAttributeStr(path: any, options: any) {
   else if (quote === "'" && singles > 1 && doubles === 1) quote = '"';
   const escaped = str.split(quote).join(quote === '"' ? "&quot;" : "&apos;");
   return fromString(quote + escaped + quote, options).lockIndentTail();
+}
+
+// JSX text is only text as a child of an element or fragment. A codemod can
+// move it anywhere else, such as into a call or an attribute, and there it
+// has to be printed as a string.
+function isJsxTextOutsideElement(path: any) {
+  if (!namedTypes.JSXText.check(path.getValue())) return false;
+  const parent = path.getParentNode();
+  return (
+    !!parent &&
+    !namedTypes.JSXElement.check(parent) &&
+    !namedTypes.JSXFragment.check(parent)
+  );
 }
 
 function maybeAddSemicolon(lines: Lines) {
