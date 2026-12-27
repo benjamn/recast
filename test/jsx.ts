@@ -409,6 +409,29 @@ for (const { title, parser } of [
       assert.strictEqual(printer.print(ast).code, "<b>new</b>");
     });
 
+    it("escapes changed and built text that JSX cannot hold literally", function () {
+      const { ast, element } = parseElement("<b>old</b>");
+      const text = "<tag> & {x} &lt;";
+      element.children[0].value = text;
+
+      function check(code: string, semicolon = "") {
+        assert.strictEqual(
+          code,
+          "<b>&lt;tag> &amp; &#123;x} &amp;lt;</b>" + semicolon,
+        );
+        // Esprima leaves entities encoded in the value of JSX text.
+        if (title !== "Esprima") {
+          const { element } = parseElement(code);
+          assert.strictEqual(element.children[0].value, text);
+        }
+      }
+
+      check(printer.print(ast).code);
+      element.children = [types.builders.jsxText(text)];
+      check(printer.print(ast).code);
+      check(printer.printGenerically(ast).code, ";");
+    });
+
     it("keeps entities in attributes", function () {
       checkPretty('<b title="&quot;a&quot; &amp;lt; b" />');
     });

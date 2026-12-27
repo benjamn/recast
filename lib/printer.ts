@@ -1519,7 +1519,7 @@ function genericPrintNoParens(
           ) {
             const text =
               (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
-              child.value;
+              escapeJsxText(child.value);
             if (/\S/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
@@ -1596,7 +1596,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(getUnchangedRaw(n) ?? n.value, options);
+      return fromString(getUnchangedRaw(n) ?? escapeJsxText(n.value), options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);
@@ -3750,6 +3750,16 @@ function getUnchangedRaw(node: any): string | undefined {
     return node.raw;
   }
   return undefined;
+}
+
+// JSX text cannot hold a literal `<` or `{`, and a literal `&` would start
+// an entity, so changed or newly built text has to escape all three. The
+// parser decodes the entities back to the original value.
+function escapeJsxText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/\{/g, "&#123;");
 }
 
 // JSX attribute strings have no backslash escapes, and may contain newlines.
