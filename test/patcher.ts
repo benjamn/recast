@@ -1627,22 +1627,29 @@ describe("cast-delimiters-and-comments", function () {
           "/* inside */ value",
           "value /* inside */",
           "// inside\nvalue",
+          "/* inside */ (value)",
+          "(value) /* inside */",
         ]) {
-          const ast = recast.parse(
-            "const result = /* outside */ /** @type {Object} */ (" +
-              inside +
-              ").prop;",
-            { parser },
-          );
-          ast.program.body[0].declarations[0].init.object.name = "other";
-          const output = recast.prettyPrint(ast).code;
-          assert.match(
-            output,
-            /\/\* outside \*\/[\s\S]*@type \{Object\} \*\/\s*\(/,
-          );
-          assert.match(output, /\([^)]*inside[^)]*\)/);
-          assert.strictEqual((output.match(/inside/g) || []).length, 1);
-          recast.parse(output, { parser });
+          for (const suffix of [".prop", ""]) {
+            const ast = recast.parse(
+              "const result = /* outside */ /** @type {Object} */ (" +
+                inside +
+                ")" +
+                suffix +
+                ";",
+              { parser },
+            );
+            const init = ast.program.body[0].declarations[0].init;
+            (init.object || init).name = "other";
+            const output = recast.prettyPrint(ast).code;
+            assert.match(
+              output,
+              /\/\* outside \*\/[\s\S]*@type \{Object\} \*\/\s*\(/,
+            );
+            assert.match(output, /\([^)]*inside[^)]*\)/);
+            assert.strictEqual((output.match(/inside/g) || []).length, 1);
+            recast.parse(output, { parser });
+          }
         }
       },
     );

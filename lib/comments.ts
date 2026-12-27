@@ -695,7 +695,10 @@ function getCastBoundary(path: FastPathInstance) {
   while (before >= 0 && isCommentToken(tokens[before])) --before;
   while (after < tokens.length && isCommentToken(tokens[after])) ++after;
   const open = tokens[before];
-  if (open?.value !== "(" || tokens[after]?.value !== ")") {
+  const isParen = (token: Token | undefined, paren: string) =>
+    token?.value === paren &&
+    loc.lines?.sliceString(token.loc.start, token.loc.end) === paren;
+  if (!isParen(open, "(") || !isParen(tokens[after], ")")) {
     return;
   }
 
@@ -703,7 +706,7 @@ function getCastBoundary(path: FastPathInstance) {
   let depth = 0;
   while (owner) {
     let commentBeforeParens: ParsedComment | undefined;
-    let hasTypeAnnotation = false;
+    let annotation: ParsedComment | undefined;
     const comments = types.getFieldValue(owner, "comments") || [];
     comments.forEach(function (comment: ParsedComment) {
       if (
@@ -713,21 +716,58 @@ function getCastBoundary(path: FastPathInstance) {
         comparePos(comment.loc.end, open.loc.start) <= 0
       ) {
         commentBeforeParens = comment;
-        hasTypeAnnotation ||=
+        if (
           (comment.type === "Block" || comment.type === "CommentBlock") &&
           comment.value.startsWith("*") &&
           /@type\b/.test(comment.value) &&
           !tokens
             .slice((comment.loc as TokenizedLoc).end.token, before + 1)
-            .some((token) => nonExpressionParens.has(token));
+            .some((token) => nonExpressionParens.has(token))
+        ) {
+          annotation = comment;
+        }
       }
     });
-    if (hasTypeAnnotation) {
+    if (annotation) {
+      let first = before;
+      let last = after;
+      // Emit one pair, but classify comments against the whole redundant
+      // grouping envelope owned by this annotation.
+      while (first > 0 && last + 1 < tokens.length) {
+        let previous = first - 1;
+        let next = last + 1;
+        while (previous >= 0 && isCommentToken(tokens[previous])) --previous;
+        while (next < tokens.length && isCommentToken(tokens[next])) ++next;
+        const outerOpen = tokens[previous];
+        const outerClose = tokens[next];
+        if (
+          !isParen(outerOpen, "(") ||
+          !isParen(outerClose, ")") ||
+          nonExpressionParens.has(outerOpen) ||
+          comparePos(annotation.loc.end, outerOpen.loc.start) > 0
+        ) {
+          break;
+        }
+        first = previous;
+        last = next;
+      }
+      if (first !== before) {
+        commentBeforeParens = undefined;
+        comments.forEach(function (comment: ParsedComment) {
+          if (
+            comment.leading &&
+            comment.loc?.lines === loc.lines &&
+            comparePos(comment.loc.end, tokens[first].loc.start) <= 0
+          ) {
+            commentBeforeParens = comment;
+          }
+        });
+      }
       return {
         comment: commentBeforeParens,
         owner,
-        open,
-        close: tokens[after],
+        open: tokens[first],
+        close: tokens[last],
         lines: loc.lines,
       };
     }
@@ -744,7 +784,7 @@ function getCastBoundary(path: FastPathInstance) {
       start > before ||
       tokens
         .slice(start, before + 1)
-        .some((token) => token.value !== "(" && !isCommentToken(token))
+        .some((token) => !isParen(token, "(") && !isCommentToken(token))
     ) {
       return;
     }
