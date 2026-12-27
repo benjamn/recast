@@ -705,7 +705,6 @@ function getCastBoundary(path: FastPathInstance) {
   let owner = value;
   let depth = 0;
   while (owner) {
-    let commentBeforeParens: ParsedComment | undefined;
     let annotation: ParsedComment | undefined;
     const comments = types.getFieldValue(owner, "comments") || [];
     comments.forEach(function (comment: ParsedComment) {
@@ -715,7 +714,6 @@ function getCastBoundary(path: FastPathInstance) {
         comment.loc.lines === loc.lines &&
         comparePos(comment.loc.end, open.loc.start) <= 0
       ) {
-        commentBeforeParens = comment;
         if (
           (comment.type === "Block" || comment.type === "CommentBlock") &&
           comment.value.startsWith("*") &&
@@ -751,20 +749,7 @@ function getCastBoundary(path: FastPathInstance) {
         first = previous;
         last = next;
       }
-      if (first !== before) {
-        commentBeforeParens = undefined;
-        comments.forEach(function (comment: ParsedComment) {
-          if (
-            comment.leading &&
-            comment.loc?.lines === loc.lines &&
-            comparePos(comment.loc.end, tokens[first].loc.start) <= 0
-          ) {
-            commentBeforeParens = comment;
-          }
-        });
-      }
       return {
-        comment: commentBeforeParens,
         owner,
         open: tokens[first],
         close: tokens[last],
@@ -810,12 +795,11 @@ export function printComments(
   const value = path.getValue();
   let innerLines = print(path);
   const cast = getCastBoundary(path);
-  const ancestorCast = cast && cast.owner !== value;
   const comments =
     n.Node.check(value) && types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
-    return ancestorCast ? concat(["(", innerLines, ")"]) : innerLines;
+    return cast ? concat(["(", innerLines, ")"]) : innerLines;
   }
 
   const leadingParts: Lines[] = [];
@@ -825,7 +809,6 @@ export function printComments(
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
   let insideEndsWithLineComment = false;
-  const commentBeforeParens = cast?.owner === value ? cast.comment : undefined;
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
@@ -834,7 +817,7 @@ export function printComments(
     const isBlockComment =
       comment.type === "Block" || comment.type === "CommentBlock";
     const insideCast =
-      ancestorCast &&
+      cast &&
       comment.loc?.lines === cast.lines &&
       comparePos(cast.open.loc.end, comment.loc.start) <= 0 &&
       comparePos(comment.loc.end, cast.close.loc.start) <= 0;
@@ -851,18 +834,13 @@ export function printComments(
 
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
-      if (comment === commentBeforeParens) {
-        // A JSDoc cast needs its original boundary; ordinary comments do not.
-        leadingParts.push(concat(["("]));
-        trailingParts[0] = concat([innerLines, ")"]);
-      }
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");
 
-  if (ancestorCast) {
+  if (cast) {
     trailingParts[0] = concat([
       "(",
       ...insideLeadingParts,
