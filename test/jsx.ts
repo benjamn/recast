@@ -429,6 +429,26 @@ for (const { title, parser } of [
       });
     });
 
+    it("keeps line and paragraph separators in new and changed text", function () {
+      [
+        ["\u2028", "&#8232;"],
+        ["\u2029", "&#8233;"],
+      ].forEach(([char, entity]) => {
+        const { ast, element } = parseElement("<b>{x}kg</b>");
+        element.children[1].value = `one${char}two`;
+        assert.strictEqual(
+          printer.print(ast).code,
+          `<b>{x}one${entity}two</b>`,
+        );
+
+        element.children = [b.jsxText(`one${char}two`)];
+        assert.strictEqual(
+          printer.printGenerically(ast).code,
+          `<b>one${entity}two</b>;`,
+        );
+      });
+    });
+
     it("keeps non-breaking spaces at the start of a line", function () {
       const { ast } = parseElement("<b>one\n\u00a0two\n\u00a0\n</b>");
       const printer = new Printer({ tabWidth: 2, lineTerminator: "\n" });

@@ -853,8 +853,13 @@ export function fromString(string: string | Lines, options?: Options): Lines {
 // Like fromString, but for the text of a JSX element, where only spaces and
 // tabs can be indentation. Any other whitespace is part of the text.
 export function fromJSXText(string: string, options: Options): Lines {
+  // U+2028 and U+2029 are part of the text in JSX, not the end of a line.
+  const text = string.replace(
+    /[\u2028\u2029]/g,
+    (char) => `&#${char.charCodeAt(0)};`,
+  );
   return new Lines(
-    string.split(lineTerminatorSeqExp).map((line) => {
+    text.split(lineTerminatorSeqExp).map((line) => {
       const spaces = /^[ \t]*/.exec(line)![0];
       return {
         line: line,
