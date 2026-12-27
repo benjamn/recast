@@ -1502,3 +1502,133 @@ describe("nested-cast-receivers", function () {
     );
   }
 });
+
+describe("cast-delimiters-and-comments", function () {
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    for (const method of ["print", "prettyPrint"] as const) {
+      it(
+        parserName +
+          " " +
+          method +
+          " does not turn call or condition delimiters into casts",
+        function () {
+          for (const source of [
+            "fn /** @type {number} */ (value);",
+            "fn /** @type {number} */ ((value));",
+            "if /** @type {number} */ (value) {}",
+          ]) {
+            const ast = recast.parse(source, { parser, tokens: false });
+            const statement = ast.program.body[0];
+            const operand = statement.test || statement.expression.arguments[0];
+            operand.name = "other";
+            const output = recast[method](ast).code;
+            if (method === "prettyPrint") {
+              assert.doesNotMatch(output, /@type \{number\} \*\/\s*\(other\)/);
+            } else {
+              assert.strictEqual(output, source.replace("value", "other"));
+            }
+            recast.parse(output, { parser });
+            const root = b.program([b.expressionStatement(operand)]);
+            assert.doesNotMatch(
+              recast.prettyPrint(root).code,
+              /@type \{number\} \*\/\s*\(other\)/,
+            );
+          }
+          const ast = recast.parse("fn(/** @type {number} */ (value));", {
+            parser,
+          });
+          ast.program.body[0].expression.arguments[0].name = "other";
+          assert.match(
+            recast[method](ast).code,
+            /@type \{number\} \*\/\s*\(other\)/,
+          );
+        },
+      );
+    }
+  }
+  for (const parserName of ["esprima", "acorn"]) {
+    const parser = require("../parsers/" + parserName);
+    for (const method of ["print", "prettyPrint"] as const) {
+      for (const container of ["class", "object"]) {
+        it(
+          parserName +
+            " " +
+            method +
+            " keeps " +
+            container +
+            " method signatures valid",
+          function () {
+            for (const kind of ["method", "get", "set"] as const) {
+              const ast = recast.parse(
+                "function source(){ return /** @type {Function} */ (function(" +
+                  (kind === "get" ? "" : "value") +
+                  ") { return 1; }); }",
+                { parser },
+              );
+              const fn = ast.program.body[0].body.body[0].argument;
+              let statement;
+              if (container === "class") {
+                statement = b.classDeclaration(
+                  b.identifier("C"),
+                  b.classBody([
+                    b.methodDefinition(kind, b.identifier("member"), fn, false),
+                  ]),
+                );
+              } else {
+                const property = b.property(
+                  kind === "method" ? "init" : kind,
+                  b.identifier("member"),
+                  fn,
+                );
+                property.method = kind === "method";
+                statement = b.variableDeclaration("const", [
+                  b.variableDeclarator(
+                    b.identifier("object"),
+                    b.objectExpression([property]),
+                  ),
+                ]);
+              }
+              recast.parse(recast[method](b.program([statement])).code, {
+                parser,
+              });
+            }
+          },
+        );
+      }
+    }
+    it(
+      parserName + " keeps operand comments within an ancestor-owned cast",
+      function () {
+        for (const inside of [
+          "/* inside */ value",
+          "value /* inside */",
+          "// inside\nvalue",
+        ]) {
+          const ast = recast.parse(
+            "const result = /* outside */ /** @type {Object} */ (" +
+              inside +
+              ").prop;",
+            { parser },
+          );
+          ast.program.body[0].declarations[0].init.object.name = "other";
+          const output = recast.prettyPrint(ast).code;
+          assert.match(
+            output,
+            /\/\* outside \*\/[\s\S]*@type \{Object\} \*\/\s*\(/,
+          );
+          assert.match(output, /\([^)]*inside[^)]*\)/);
+          assert.strictEqual((output.match(/inside/g) || []).length, 1);
+          recast.parse(output, { parser });
+        }
+      },
+    );
+  }
+});
