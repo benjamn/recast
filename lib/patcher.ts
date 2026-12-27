@@ -32,7 +32,9 @@ const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
 const isEnumerable = Object.prototype.propertyIsEnumerable;
-const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
+// Lines.charAt returns one UTF-16 code unit, so either half of an astral
+// identifier can appear at the edge of a replacement.
+const riskyAdjoiningCharExp = /[$\p{ID_Continue}\p{Surrogate}]/u;
 
 type Comment = types.namedTypes.Comment;
 type Lines = linesModule.Lines;

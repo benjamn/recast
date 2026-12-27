@@ -245,6 +245,14 @@ export function fixFaultyLocations(node: any, lines: Lines) {
   fixForLoopHead(node, lines);
   fixTemplateLiteral(node, lines);
 
+  if (node.type === "AssignmentPattern" && node.left.decorators) {
+    // Babel gives the decorators of a parameter with both a type and a default
+    // value to the left side, and starts the AssignmentPattern after them.
+    node.left.decorators.forEach(function (decorator: Printable) {
+      expandLoc(loc, decorator.loc);
+    });
+  }
+
   if (loc && node.decorators) {
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the decorated node) so that it includes node.decorators.

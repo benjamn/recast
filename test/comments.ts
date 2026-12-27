@@ -1743,6 +1743,65 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  const templateComments = [
+    ["x = `${// a\na}`;", "x = `${// a\na}`;"],
+    ["x = `b${ // a\n  a\n}c`;", "x = `b${// a\na}c`;"],
+    ["x = `b${\n  a // a\n}c`;", "x = `b${// a\na}c`;"],
+    ["x = `b${/* a */ a}c`;", "x = `b${/* a */ a}c`;"],
+    ["x = `b${a /* a */}c`;", "x = `b${a /* a */}c`;"],
+    ["x = `${a /* a */}${/* b */ b}`;", "x = `${a /* a */}${/* b */ b}`;"],
+    ["x = `${a}${ // b\n  b}`;", "x = `${a}${// b\nb}`;"],
+    ["x = f`b${ // a\n  a}`;", "x = f`b${// a\na}`;"],
+  ];
+  if (parserName === "typescript") {
+    templateComments.push([
+      "type A = `b${ // a\n  string}c`;",
+      "type A = `b${// a\nstring}c`;",
+    ]);
+  }
+
+  templateComments.forEach(function ([code, expected]) {
+    pit("keeps comments out of the text in " + code, function () {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(
+        recast.prettyPrint(ast).code,
+        expected.split("\n").join(eol),
+      );
+    });
+  });
+
+  // Esprima's positions of the text next to a comment are wrong, so printing an
+  // edited template with it still duplicates the ${ here.
+  if (parserName !== "esprima") {
+    pit("keeps comments out of the text of an edited template", function () {
+      const code = [
+        "x = css`",
+        "  color: ${ // the brand color",
+        "    brand",
+        "  };",
+        "`;",
+      ].join(eol);
+      const ast = recast.parse(code, { parser });
+      const { quasi } = ast.program.body[0].expression.right;
+      quasi.expressions.push(b.identifier("extra"));
+      quasi.quasis.push(b.templateElement({ cooked: "", raw: "" }, true));
+
+      const printed = recast.print(ast).code;
+      assert.ok(printed.includes("${// the brand color" + eol), printed);
+
+      const reparsed = recast.parse(printed, { parser }).program.body[0]
+        .expression.right.quasi;
+      assert.deepEqual(
+        reparsed.quasis.map((element: any) => element.value.raw),
+        ["\n  color: ", ";\n", ""],
+      );
+      assert.deepEqual(
+        reparsed.expressions.map((expression: any) => expression.name),
+        ["brand", "extra"],
+      );
+    });
+  }
+
   // These parentheses belong to the enclosing node and don't wrap the next one.
   const casesBeforeOtherParens = [
     ["function f /* f */ (a) {}", "function f /* f */(a) {}"],

@@ -864,6 +864,35 @@ describe("TypeScript", function () {
     });
   });
 
+  it("keeps the decorators of parameters with a type and a default", function () {
+    const parse = () =>
+      recast.parse("class A { list(@Query('page') page: number = 1) {} }", {
+        parser,
+      });
+    const getMethod = (ast: any) => ast.program.body[0].body.body[0];
+
+    const added = parse();
+    getMethod(added).params.push(types.builders.identifier("limit"));
+    assert.strictEqual(
+      recast.print(added).code,
+      "class A { list(@Query('page') page: number = 1, limit) {} }",
+    );
+
+    const removed = parse();
+    getMethod(removed).params[0].left.decorators = null;
+    assert.strictEqual(
+      recast.print(removed).code,
+      "class A { list(page: number = 1) {} }",
+    );
+
+    const replaced = parse();
+    getMethod(replaced).params[0] = types.builders.identifier("page");
+    assert.strictEqual(
+      recast.print(replaced).code,
+      "class A { list(page) {} }",
+    );
+  });
+
   it("reprints a replaced operand of an as expression with parentheses", function () {
     const ast = recast.parse("const v = foo as unknown;", { parser });
     const asExpr = ast.program.body[0].declarations[0].init;
@@ -995,6 +1024,41 @@ describe("TypeScript", function () {
         "    // e",
         "    f: string",
         "  ): void;",
+        "}",
+      ].join(eol),
+    );
+  });
+
+  it("keeps comments next to the decorators of a parameter", function () {
+    const ast = recast.parse(
+      [
+        "class A {",
+        "  constructor(",
+        "    @Inject(B) // b",
+        "    private readonly b: B,",
+        "    @Inject(/* c */ C) private readonly c: C,",
+        "    @Inject(/* d */ D) d: D,",
+        "  ) {}",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const [b, c, d] = ast.program.body[0].body.body[0].params;
+    b.accessibility = c.accessibility = "public";
+    d.optional = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class A {",
+        "  constructor(",
+        "    // b",
+        "    @Inject(B)",
+        "    public readonly b: B,",
+        "    @Inject(/* c */ C)",
+        "    public readonly c: C,",
+        "    @Inject(/* d */ D)",
+        "    d?: D,",
+        "  ) {}",
         "}",
       ].join(eol),
     );

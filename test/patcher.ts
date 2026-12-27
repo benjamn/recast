@@ -147,6 +147,22 @@ describe("patcher", function () {
     );
   });
 
+  it("should separate Unicode identifiers from adjacent keywords", function () {
+    for (const name of ["π", "𝑥", "e\u0301"]) {
+      const typeAST = parse('typeof"x"');
+      const unary = typeAST.program.body[0].expression;
+      n.UnaryExpression.assert(unary);
+      unary.argument = b.identifier(name);
+      assert.strictEqual(recast.print(typeAST).code, "typeof " + name);
+
+      const inAST = parse('"x"in obj');
+      const binary = inAST.program.body[0].expression;
+      n.BinaryExpression.assert(binary);
+      binary.left = b.identifier(name);
+      assert.strictEqual(recast.print(inAST).code, name + " in obj");
+    }
+  });
+
   it("should not fuse a reprinted node with an adjacent + or -", function () {
     const cases: [string, (expr: any) => void, string][] = [
       [
