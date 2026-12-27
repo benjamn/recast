@@ -195,6 +195,8 @@ interface TreeCopierType {
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
+  wrapEnds: Map<number, number>;
+  bodyLine: number;
   seen: Map<object, any>;
   copy(node: any): any;
   findTokenRange(loc: util.TokenizedLoc): void;
@@ -215,10 +217,55 @@ const TreeCopier = function TreeCopier(
   this.startTokenIndex = 0;
   this.endTokenIndex = tokens.length;
   this.indent = 0;
+  this.wrapEnds = findWrapEnds(lines, tokens);
+  this.bodyLine = 0;
   this.seen = new Map();
 } as unknown as TreeCopierConstructor;
 
 const TCp: TreeCopierType = TreeCopier.prototype;
+
+// Finds the lines that end a wrapped list or condition, such as the second
+// line of
+//
+//   function foo(a,
+//       b) {}
+//
+// and maps them to the column of the bracket that closes it. The indentation
+// of such a line says nothing about the code after the bracket, unless the
+// line starts with the bracket.
+function findWrapEnds(lines: Lines, tokens: util.Token[]) {
+  const wrapEnds = new Map<number, number>();
+  const openLines: number[] = [];
+  let leading: util.Token["loc"]["end"] | null = null;
+
+  for (const { type, value, loc } of tokens) {
+    // The value of a string or template token can be a bracket as well.
+    if (type !== "Punctuator" && (type as any)?.label !== value) {
+      continue;
+    }
+
+    if (value === "(" || value === "[" || value === "{" || value === "${") {
+      openLines.push(loc.start.line);
+    } else if (value === ")" || value === "]" || value === "}") {
+      const { line, column } = loc.start;
+      const openLine = openLines.pop();
+      if (
+        column === lines.getIndentAt(line) ||
+        (leading?.line === line && leading.column === column)
+      ) {
+        leading = loc.end;
+      } else if (
+        openLine !== undefined &&
+        openLine < line &&
+        !wrapEnds.has(line)
+      ) {
+        wrapEnds.set(line, column);
+      }
+    }
+  }
+
+  return wrapEnds;
+}
 
 const originalProperty: PropertyDescriptor = {
   configurable: false,
@@ -263,6 +310,7 @@ TCp.copy = function (node) {
 
   const loc = node.loc;
   const oldIndent = this.indent;
+  const oldBodyLine = this.bodyLine;
   let newIndent = oldIndent;
 
   const type = node.type;
@@ -290,10 +338,23 @@ TCp.copy = function (node) {
       //     });
       //
       // Only trust the indentation of this line if the last line of the node
-      // agrees with it, because the line could also be the end of a wrapped
-      // parameter list, whose indentation says nothing about what follows.
-      const lineIndent = this.lines.getIndentAt(loc.start.line);
-      if (lineIndent === this.lines.getIndentAt(loc.end.line)) {
+      // agrees with it, and if the line does not end a wrapped header or list
+      // before the node. A body is indented like the node it belongs to.
+      const { line, column } = loc.start;
+      if (
+        type === "BlockStatement" ||
+        type === "ClassBody" ||
+        type === "TSInterfaceBody"
+      ) {
+        this.bodyLine = line;
+      }
+      const wrapEnd = this.wrapEnds.get(line);
+      const lineIndent = this.lines.getIndentAt(line);
+      if (
+        line !== this.bodyLine &&
+        (wrapEnd === undefined || column < wrapEnd) &&
+        lineIndent === this.lines.getIndentAt(loc.end.line)
+      ) {
         newIndent = this.indent = lineIndent;
       }
     }
@@ -344,6 +405,7 @@ TCp.copy = function (node) {
   }
 
   this.indent = oldIndent;
+  this.bodyLine = oldBodyLine;
   this.startTokenIndex = oldStartTokenIndex;
   this.endTokenIndex = oldEndTokenIndex;
 

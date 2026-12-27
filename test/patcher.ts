@@ -162,6 +162,65 @@ describe("patcher", function () {
     );
   });
 
+  it("does not indent bodies like the end of a wrapped header", function () {
+    const check = (lines: string[], expected: string[]) => {
+      const ast = parse(lines.join(eol));
+      recast.visit(ast, {
+        visitBlockStatement(path) {
+          path.node.body.push(b.returnStatement(null));
+          return false;
+        },
+        visitObjectExpression(path) {
+          path.node.properties.push(
+            b.property("init", b.identifier("a"), b.literal(1)),
+          );
+          return false;
+        },
+      });
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 4 }).code,
+        expected.join(eol),
+      );
+    };
+
+    check(
+      ["function foo(", "    bar) {}"],
+      ["function foo(", "    bar) {", "    return;", "}"],
+    );
+    check(
+      ["if (a &&", "    b) foo({});"],
+      ["if (a &&", "    b) foo({", "    a: 1", "});"],
+    );
+    check(
+      ["foo = (a,", "    b) => ({});"],
+      ["foo = (a,", "    b) => ({", "    a: 1", "});"],
+    );
+    check(
+      ["class A extends", "    B { foo() {} }"],
+      ["class A extends", "    B { foo() {", "    return;", "} }"],
+    );
+
+    // The brackets in a string or template do not count.
+    check(
+      ["foo", "    .bar(')', `)${a})`, {});"],
+      ["foo", "    .bar(')', `)${a})`, {", "        a: 1", "    });"],
+    );
+
+    // This line starts with the bracket, so its indentation is the right one.
+    check(
+      ["foo", "    .bar({", "        b: 2", "    }, function() {});"],
+      [
+        "foo",
+        "    .bar({",
+        "        b: 2,",
+        "        a: 1",
+        "    }, function() {",
+        "        return;",
+        "    });",
+      ],
+    );
+  });
+
   it("should patch return/throw/etc. arguments correctly", function () {
     const strAST = parse('return"foo"');
     const returnStmt = strAST.program.body[0];
