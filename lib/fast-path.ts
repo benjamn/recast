@@ -23,8 +23,12 @@ export interface FastPathInstance {
    * Frame in ./precedence. Use push to add to the stack by hand.
    */
   topFrame: Frame | null;
+  staleFrom: number;
+  printing: number;
   /** The frame of the node that getNode() returns, if there is one. */
   frame(): Frame | null;
+  dropFramesFrom(length: number): void;
+  startPrinting(): number;
   push(name: PathName, value: unknown): void;
   copy(): FastPathInstance;
   getName(): PathName | null;
@@ -56,10 +60,15 @@ interface FastPathConstructor {
   from(obj: any): FastPathInstance;
 }
 
+// No frame is this deep.
+const NOWHERE = 0x3fffffff;
+
 const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
   this.topFrame = null;
+  this.staleFrom = NOWHERE;
+  this.printing = 0;
 } as unknown as FastPathConstructor;
 
 const FPp: FastPathInstance = FastPath.prototype;
@@ -80,6 +89,8 @@ FastPath.from = function (obj) {
       stack.push(obj.name, pp.value);
     copy.stack = stack.reverse();
     copy.topFrame = null;
+    copy.staleFrom = NOWHERE;
+    copy.printing = 0;
     return copy;
   }
 
@@ -92,40 +103,62 @@ FPp.copy = function copy() {
   copy.stack = this.stack.slice(0);
   // Frames are about the nodes below them in the stack, so they can be shared.
   copy.topFrame = this.topFrame;
+  copy.staleFrom = this.staleFrom;
+  copy.printing = this.printing;
   return copy;
 };
 
 // The frame of the closest node at or above the end of the stack, or null if
 // there is none. Frames are made when they are first asked for, each from the
-// one above it, and this.topFrame is the lowest one that has been made. A
-// frame goes with the value at its depth in the stack, so it has to go when
-// that value does: whatever shortens the stack and then lengthens it again
-// must call dropFrames with the shorter length before it adds anything.
+// one above it, and this.topFrame is the lowest one that has been made.
+//
+// A frame goes with the value at its depth in the stack, so it has to go when
+// that value does. Shortening the stack takes care of itself, since a frame
+// below the end of the stack is plainly out of date. Lengthening it again
+// does not: the frames left over from the last time the stack was this long
+// are about other nodes, or about the same node somewhere else if the tree
+// has it twice. Whatever lengthens the stack therefore says how short it has
+// been, by calling dropFramesFrom, before a frame can be asked for. call,
+// each and map do not, to stay as small as they are: they are where printing
+// recurses, and V8 fits a whole level of that into one stack frame only as
+// long as they are. Printing says it for them, in startPrinting.
 FPp.frame = function frame() {
   const s = this.stack;
   const last = s.length - 1;
+  const { staleFrom } = this;
   let top = this.topFrame;
-  if (top !== null && top.depth === last) return top;
-  while (top !== null && top.depth > last) top = top.parent;
+  if (top !== null && top.depth === last && last < staleFrom) return top;
+  while (top !== null && (top.depth > last || top.depth >= staleFrom)) {
+    top = top.parent;
+  }
+  this.staleFrom = NOWHERE;
   return (this.topFrame = frameOf(s, top));
 };
 
-// Forgets the frames of values at or beyond the given length of the stack.
-function dropFrames(path: FastPathInstance, length: number) {
-  let top = path.topFrame;
-  if (top !== null && top.depth >= length) {
-    do {
-      top = top.parent;
-    } while (top !== null && top.depth >= length);
-    path.topFrame = top;
-  }
-}
+// Says that the stack has been as short as this since the frames at and
+// beyond that length were made.
+FPp.dropFramesFrom = function dropFramesFrom(length) {
+  if (length < this.staleFrom) this.staleFrom = length;
+};
+
+// For the printer, when it begins the children of the node at the end of the
+// stack. this.printing is the length the stack has at the innermost node whose
+// children are being printed, which it cannot get shorter than until they
+// are done. The value that this returns goes back into this.printing then.
+// Frames at or beyond that length are left over from children that were
+// printed before, since each child is reached through call, each or map.
+FPp.startPrinting = function startPrinting() {
+  const outer = this.printing;
+  if (outer < this.staleFrom) this.staleFrom = outer;
+  this.printing = this.stack.length;
+  return outer;
+};
 
 // Adds a property and its value to the stack. To take them off again, shorten
 // the stack.
 FPp.push = function push(name, value) {
   const s = this.stack;
-  dropFrames(this, s.length);
+  this.dropFramesFrom(s.length);
   s.push(name, value);
 };
 
@@ -202,7 +235,6 @@ FPp.getRootValue = function getRootValue() {
 FPp.call = function call(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
-  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
   for (let i = 1; i < argc; ++i) {
@@ -222,7 +254,6 @@ FPp.call = function call(callback /*, name1, name2, ... */) {
 FPp.each = function each(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
-  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
 
@@ -232,10 +263,8 @@ FPp.each = function each(callback /*, name1, name2, ... */) {
     s.push(name, value);
   }
 
-  const arrayLen = s.length;
   for (let i = 0; i < value.length; ++i) {
     if (i in value) {
-      dropFrames(this, arrayLen);
       s.push(i, value[i]);
       // If the callback needs to know the value of i, call
       // path.getName(), assuming path is the parameter name.
@@ -253,7 +282,6 @@ FPp.each = function each(callback /*, name1, name2, ... */) {
 FPp.map = function map(callback /*, name1, name2, ... */) {
   const s = this.stack;
   const origLen = s.length;
-  dropFrames(this, origLen);
   let value = s[origLen - 1];
   const argc = arguments.length;
 
@@ -265,10 +293,8 @@ FPp.map = function map(callback /*, name1, name2, ... */) {
 
   const result = new Array(value.length);
 
-  const arrayLen = s.length;
   for (let i = 0; i < value.length; ++i) {
     if (i in value) {
-      dropFrames(this, arrayLen);
       s.push(i, value[i]);
       result[i] = callback(this, i);
       s.length -= 2;

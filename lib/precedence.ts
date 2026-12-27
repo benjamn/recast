@@ -1468,6 +1468,8 @@ function findStartOfFlowType(path: FastPathInstance): string {
 }
 
 function startOfChild(path: FastPathInstance, ...names: any[]): string {
+  // The frames below this node are from another child: see FastPath#frame.
+  path.dropFramesFrom(path.stack.length);
   return path.call(
     (childPath: FastPathInstance) => {
       // Whether a function type is bare in a return type can depend on the

@@ -411,6 +411,22 @@ describe("operator precedence", function () {
       check("x = (a: { p: K => L }) => b;");
     });
 
+    it("take no longer per level however deeply they nest", function () {
+      // Each level of these used to double or triple the time.
+      const depth = 40;
+      [
+        `type A = ${"(".repeat(depth)}K${" => L)".repeat(depth)} => L;`,
+        `x = (a): (${"K => ".repeat(depth)}L) => b;`,
+      ].forEach((source) =>
+        assert.strictEqual(
+          recast.prettyPrint(forgetParens(flowParser.parse(source)), {
+            wrapColumn: Infinity,
+          }).code,
+          source,
+        ),
+      );
+    });
+
     it("keep an assignment in a type cast within parentheses", function () {
       check("x = ((k = l): U);");
       check("x = ((k += l): U);");

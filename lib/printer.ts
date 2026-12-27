@@ -265,7 +265,10 @@ function genericPrint(
 
   const node = path.getValue();
   const parts = [];
+  // See FastPath#startPrinting.
+  const outer = path.startPrinting();
   const linesWithoutParens = genericPrintNoParens(path, config, printPath);
+  path.printing = outer;
 
   if (!node || linesWithoutParens.isEmpty()) {
     return linesWithoutParens;

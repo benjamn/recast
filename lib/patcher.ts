@@ -250,6 +250,10 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
+  // The printer got here through path.call, and asks about this node before
+  // it prints any children. See FastPath#startPrinting.
+  path.dropFramesFrom(path.printing);
+
   // Make sure that this path refers specifically to a Node, rather than
   // some non-Node subproperty of a Node.
   const node = path.getValue();
@@ -302,6 +306,8 @@ export function getReprinter(path: FastPathInstance) {
       }
 
       const hasGroupingParens = reprint.oldPath.hasGroupingParens();
+      // Nothing else uses this copy of the path, so all its frames hold.
+      reprint.newPath.printing = reprint.newPath.stack.length;
       let newLines = print(reprint.newPath, {
         includeComments: needToPrintNewPathWithComments,
         // If the oldNode we're replacing already had parentheses, we may
@@ -322,7 +328,7 @@ export function getReprinter(path: FastPathInstance) {
       if (
         newNode.type === "FunctionTypeParam"
           ? reprint.oldPath.hasParens() &&
-            reprint.newPath.call(needsTwoPairsOfParens, "typeAnnotation")
+            needsTwoPairsOfParensAround(reprint.newPath)
           : hasGroupingParens && needsTwoPairsOfParens(reprint.newPath)
       ) {
         newLines = linesModule.concat(["(", newLines, ")"]);
@@ -650,6 +656,11 @@ function isUnchangedInPlace(
     if (ancestor.stack.length > 1 && ancestor.hasGroupingParens()) return true;
   }
   return false;
+}
+
+function needsTwoPairsOfParensAround(paramPath: FastPathInstance) {
+  paramPath.dropFramesFrom(paramPath.stack.length);
+  return paramPath.call(needsTwoPairsOfParens, "typeAnnotation");
 }
 
 // Whether an expression around this one has parentheses in its source.
