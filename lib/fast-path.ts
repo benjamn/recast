@@ -50,10 +50,7 @@ export interface FastPathInstance {
   hasGroupingParens(): boolean;
   getPrevToken(node?: Node | null): util.Token | null;
   getNextToken(node?: Node | null): util.Token | null;
-  needsParens(
-    assumeExpressionContext?: boolean,
-    mayReuseSource?: boolean,
-  ): boolean;
+  needsParens(assumeExpressionContext?: boolean): boolean;
   canBeFirstInStatement(): boolean;
   firstInStatement(): boolean;
 }
@@ -476,9 +473,8 @@ FPp.getNextToken = function (node) {
 
 // Inspired by require("ast-types").NodePath.prototype.needsParens, but it
 // doesn't look up the path: everything about where the node is comes from its
-// frame. Pass false for mayReuseSource if the node is printed from scratch,
-// not from its original source.
-FPp.needsParens = function (assumeExpressionContext, mayReuseSource) {
+// frame.
+FPp.needsParens = function (assumeExpressionContext) {
   // Most nodes are statements, or identifiers other than `let` and `async`,
   // which never get parentheses wherever they are.
   const s = this.stack;
@@ -493,7 +489,7 @@ FPp.needsParens = function (assumeExpressionContext, mayReuseSource) {
     return false;
   }
 
-  return needsParensAt(this, frame, assumeExpressionContext, mayReuseSource);
+  return needsParensAt(this, frame, assumeExpressionContext);
 };
 
 FPp.canBeFirstInStatement = function () {

@@ -30,11 +30,13 @@ import FastPath, {
 } from "./fast-path";
 import {
   endsWithInstantiation,
+  endsWithUnsafeBareNew,
   functionTypeNeedsParens,
   inherit,
   isArrowFunctionType,
   isRestrictedOnlyByForInit,
   kindOf,
+  lacksArguments,
   needsTwoPairsOfParens,
   wasParsedWithoutParensAtStart,
 } from "./precedence";
@@ -293,7 +295,7 @@ function removeDecorators(
   });
 }
 
-export function getReprinter(path: FastPathInstance) {
+export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   invariant(path instanceof FastPath);
 
   // Make sure that this path refers specifically to a Node, rather than
@@ -311,6 +313,15 @@ export function getReprinter(path: FastPathInstance) {
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
     !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  // Without its own `()`, `new A<T>` can't be moved to just anywhere.
+  if (
+    !avoidRootParens &&
+    kindOf(node).isExpression &&
+    endsWithUnsafeBareNew(path)
   ) {
     return;
   }
@@ -431,7 +442,7 @@ export function getReprinter(path: FastPathInstance) {
     // guaranteed to contain all the reprinted nodes and comments.
     const patchedLines = patcher.get(origLoc).indentTail(-orig.loc.indent);
 
-    if (path.needsParens()) {
+    if (!avoidRootParens && path.needsParens()) {
       const pairs = needsTwoPairsOfParens(path) ? 2 : 1;
       return linesModule.concat([
         "(".repeat(pairs),
@@ -679,8 +690,8 @@ function findObjectReprints(
 // that could matter has changed about the nodes around it, up to the statement
 // or parentheses that they are in.
 //
-// Sources like `new new new K` ask this of every level, so what is found out
-// about one is kept in the frames of oldPath, for the levels below.
+// Such sources can be nested, as in `a ? ::b[a ? ::c.d : e] : f`, so what is
+// found out about one is kept in the frames of oldPath, for the levels below.
 function isUnchangedInPlace(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
@@ -758,6 +769,17 @@ function isInsideParens(path: FastPathInstance): boolean {
   );
 }
 
+// Any expression can come after `@` in parentheses. Those are added around its
+// source if they aren't there yet, so nothing else about it has to change.
+function isMovedIntoDecorator(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+) {
+  return (
+    !oldPath.getParentNode() && newPath.getParentNode()?.type === "Decorator"
+  );
+}
+
 // Whether the source of an arrow function looks like `a => a` instead of
 // `(a) => a`.
 function lacksArrowParens(path: FastPathInstance) {
@@ -787,22 +809,6 @@ function isFollowedByAccess(path: FastPathInstance) {
     default:
       return false;
   }
-}
-
-// Whether the source of a new expression looks like `new A` instead of
-// `new A()`.
-function lacksArguments(node: any) {
-  if (node.arguments.length > 0 || !node.loc?.tokens) {
-    return false;
-  }
-
-  // The arguments come after the callee, so the `()` in `new new A()` belongs
-  // to the inner expression.
-  const [open, close] = node.loc.tokens
-    .slice(node.callee.loc.end.token, node.loc.end.token)
-    .filter((token: any) => !isCommentToken(token))
-    .slice(-2);
-  return open?.value !== "(" || close?.value !== ")";
 }
 
 function findChildReprints(
@@ -851,6 +857,7 @@ function findReprintsWithin(
       functionTypeNeedsParens(newPath, oldPath)) &&
     !(isRestrictedOnlyByForInit(newPath) && isInsideParens(oldPath)) &&
     !wasParsedWithoutParensAtStart(newPath, oldPath) &&
+    !isMovedIntoDecorator(newPath, oldPath) &&
     !isUnchangedInPlace(newPath, oldPath)
   ) {
     return false;

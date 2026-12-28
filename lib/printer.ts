@@ -171,7 +171,9 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       parent.value === value &&
       typeof value.value === "string" &&
       (parent as any).original?.value !== value.original;
-    const reprinter = movedString ? undefined : getReprinter(path);
+    const reprinter = movedString
+      ? undefined
+      : getReprinter(path, options.avoidRootParens);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -288,7 +290,7 @@ function genericPrint(
     // Nodes with decorators can't have parentheses, so we can avoid
     // computing path.needsParens() except in this case.
     if (!options.avoidRootParens) {
-      shouldAddParens = path.needsParens(false, false);
+      shouldAddParens = path.needsParens();
     }
   } else {
     parts.push(decoratorsLines);

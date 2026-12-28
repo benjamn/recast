@@ -1,6 +1,6 @@
 import * as types from "ast-types";
 import type { FastPathInstance } from "./fast-path";
-import { canOmitFunctionTypeParens } from "./util";
+import { canOmitFunctionTypeParens, isCommentToken } from "./util";
 
 const n = types.namedTypes;
 
@@ -96,7 +96,7 @@ export const EXPRESSION_LEVELS: { [type: string]: Level } = {
   ImportExpression: CALL,
 
   MemberExpression: memberLevel,
-  NewExpression: MEMBER, // See needsParensAsBareNew.
+  NewExpression: MEMBER, // Printed with `()`; see lacksArguments.
   TaggedTemplateExpression: memberLevel,
   // `(a::b).c` and `(a<T>).b` mean something else without parentheses. See
   // isCompleteOperand for where they need none.
@@ -478,22 +478,6 @@ function hasCallHead(node: any): boolean {
   }
 }
 
-// `new K` and `new K()` have the same AST, but if the original source text is
-// reused, `new K` binds more loosely: `(new K).p` is not `new K.p`.
-function reusesBareNew(node: any): boolean {
-  const loc = node.original && node.original.loc;
-  const calleeLoc = node.original && node.original.callee.loc;
-  if (!loc || !loc.tokens || !calleeLoc || node.arguments.length > 0) {
-    return false;
-  }
-  const rest = loc.tokens
-    .slice(calleeLoc.end.token, loc.end.token)
-    .filter((token: any) => !/^Comment/.test(token.type))
-    .map((token: any) => token.value);
-  // The `(` rules out `new (K)`, the final `)` rules out `new K<(a) => b>`.
-  return !(rest.includes("(") && rest[rest.length - 1] === ")");
-}
-
 // The child that supplies the first token of each kind of expression.
 const LEFTMOST_CHILD: { [type: string]: string } = {
   AssignmentExpression: "left",
@@ -543,12 +527,6 @@ function isTypeBeforeTighterOperator(node: any, parent: any, name: any) {
     name === "left" &&
     PRECEDENCE[parent.operator] > PRECEDENCE["<"]
   );
-}
-
-// `new K` in reused source binds more loosely than the `new K()` we print.
-function needsParensAsBareNew(node: any, parent: any, name: any) {
-  const required = requiredLevel(parent, name);
-  return required !== null && required > BARE_NEW && reusesBareNew(node);
 }
 
 // Does child get parentheses just from being where it is in parent?
@@ -616,7 +594,7 @@ export interface Frame {
 
   /** getLocal: parentheses just from being where it is in its parent? */
   local: boolean | undefined;
-  /** getNextOperator: the binary operator directly after the node's code. */
+  /** getNextOperator: the operator or bracket directly after the node. */
   nextOperator: string | null | undefined;
   /** isReadTooSoon: does something before it bind more tightly than `as`? */
   readTooSoon: boolean | undefined;
@@ -795,7 +773,8 @@ function getLocal(frame: Frame): boolean {
 }
 
 // The binary operator that comes directly after the code of the node, as `|`
-// does after `x as T` in `a == (x as T) | b`.
+// does after `x as T` in `a == (x as T) | b`, or else the `(` of a call or the
+// `{` of a class.
 function getNextOperator(frame: Frame): string | null {
   return inherit(frame, "nextOperator", deriveNextOperator);
 }
@@ -805,6 +784,13 @@ function deriveNextOperator(frame: Frame, up: Frame): string | null {
   let operator: string | null = null;
   if (parent.type === "BinaryExpression" && frame.hop === "left") {
     operator = parent.operator ?? null;
+  } else if (
+    frame.hop === "callee" &&
+    /^(Optional)?CallExpression$/.test(parent.type)
+  ) {
+    operator = "(";
+  } else if (frame.hop === "superClass") {
+    operator = "{";
   } else if (RIGHTMOST_CHILD[parent.type] === frame.hop) {
     operator = up.nextOperator!;
   }
@@ -1315,6 +1301,87 @@ export function endsWithInstantiation(node: any): boolean {
     node = node[RIGHTMOST_CHILD[node.type]];
   }
   return !!node;
+}
+
+// Whether the source of an expression ends with a `new` without `()`. This is
+// remembered for all that end together, as they may all be printed separately.
+const endsWithBareNew = new WeakMap<object, boolean>();
+
+function getEndsWithBareNew(original: any): boolean {
+  const { end } = original.loc;
+  if (end.token === undefined) return false;
+  const pending = [];
+  let answer: boolean | undefined;
+  for (let node = original; answer === undefined;) {
+    if (node?.loc?.end.token !== end.token) {
+      answer = false;
+    } else if (node.type === "NewExpression") {
+      answer = lacksArguments(node);
+    } else {
+      answer = endsWithBareNew.get(node);
+      pending.push(node);
+      node = node[RIGHTMOST_CHILD[node.type]];
+    }
+  }
+  for (const node of pending) endsWithBareNew.set(node, answer);
+  return answer;
+}
+
+// Returns the `new A` or `new A<T>` without `()` that the source of an
+// expression ends with, unless it has been replaced since.
+function getBareNewAtEnd(node: any): any {
+  while (node?.original && node.type !== "NewExpression") {
+    node = node[RIGHTMOST_CHILD[node.type]];
+  }
+  if (!node?.original) return null;
+  // In `new new A<T>`, the inner one has the type arguments.
+  while (
+    !hasTypeArguments(node) &&
+    node.callee.type === "NewExpression" &&
+    node.callee.original &&
+    lacksArguments(node.callee.original)
+  ) {
+    node = node.callee;
+  }
+  return node;
+}
+
+/**
+ * Whether the source of a new expression looks like `new A` instead of
+ * `new A()`.
+ */
+export function lacksArguments(node: any): boolean {
+  if (node.arguments.length > 0 || !node.loc?.tokens || !node.callee.loc) {
+    return false;
+  }
+
+  // The arguments come after the callee, so the `()` in `new new A()` belongs
+  // to the inner expression.
+  const [open, close] = node.loc.tokens
+    .slice(node.callee.loc.end.token, node.loc.end.token)
+    .filter((token: any) => !isCommentToken(token))
+    .slice(-2);
+  return open?.value !== "(" || close?.value !== ")";
+}
+
+/**
+ * Whether an expression ends with a `new` whose source lacks `()`, and what
+ * comes after it would become part of that, as in `a::new A` before `()`, or
+ * would keep `<T>` from being its type arguments, as in `new A<T>` before `+ b`.
+ */
+export function endsWithUnsafeBareNew(path: FastPathInstance): boolean {
+  const node = path.getValue();
+  if (!getEndsWithBareNew(node.original)) return false;
+  const next = getNextOperator(path.frame()!);
+  if (
+    next !== "(" &&
+    next !== "{" &&
+    !OPERATORS_NOT_AFTER_TYPE_ARGUMENTS.includes(next!)
+  ) {
+    return false;
+  }
+  const bareNew = getBareNewAtEnd(node);
+  return !!bareNew && (next === "(" || hasTypeArguments(bareNew));
 }
 
 function endsWithTypeName(type: any): boolean {
@@ -1911,25 +1978,18 @@ export function needsParensAt(
   path: FastPathInstance,
   frame: Frame,
   assumeExpressionContext?: boolean,
-  mayReuseSource?: boolean,
 ): boolean {
   const { node } = frame;
   // The answer is remembered unless these arguments or the measuring of a
   // Flow type (see startOfChild) could change it.
   if (
     findingStartOfFlowType ||
-    (assumeExpressionContext && cannotBeFirstInStatement(node)) ||
-    (mayReuseSource === false && node.type === "NewExpression")
+    (assumeExpressionContext && cannotBeFirstInStatement(node))
   ) {
-    return findNeedsParens(
-      path,
-      frame,
-      assumeExpressionContext,
-      mayReuseSource,
-    );
+    return findNeedsParens(path, frame, assumeExpressionContext);
   }
   if (frame.parens === undefined) {
-    frame.parens = findNeedsParens(path, frame, false, true);
+    frame.parens = findNeedsParens(path, frame, false);
   }
   return frame.parens;
 }
@@ -1938,7 +1998,6 @@ function findNeedsParens(
   path: FastPathInstance,
   frame: Frame,
   assumeExpressionContext: boolean | undefined,
-  mayReuseSource: boolean | undefined,
 ): boolean {
   const { node } = frame;
   const parent = frame.parent && frame.parent.node;
@@ -1986,12 +2045,7 @@ function findNeedsParens(
 
   if (!parent) return false;
 
-  return grammarRequiresParens(
-    path,
-    frame,
-    assumeExpressionContext,
-    mayReuseSource,
-  );
+  return grammarRequiresParens(path, frame, assumeExpressionContext);
 }
 
 // Returns true if printing node without parentheses in this position would
@@ -2000,7 +2054,6 @@ function grammarRequiresParens(
   path: FastPathInstance,
   frame: Frame,
   assumeExpressionContext?: boolean,
-  mayReuseSource = true,
 ): boolean {
   const { node, name } = frame;
   if (!frame.parent) return false;
@@ -2113,9 +2166,6 @@ function grammarRequiresParens(
 
     case "TSInstantiationExpression":
       return isFollowedByOperator(frame, OPERATORS_NOT_AFTER_TYPE_ARGUMENTS);
-
-    case "NewExpression":
-      return mayReuseSource && needsParensAsBareNew(node, parent, frame.field);
 
     // `1.p` is a syntax error.
     case "Literal":

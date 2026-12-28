@@ -979,30 +979,43 @@ describe("operator precedence", function () {
     check("x = <X extends Y ? A : Z> k;");
   });
 
-  it("compares a chain of `new` without arguments once", function () {
+  it("compares nested sources without the usual parentheses once", function () {
     // Every level used to compare everything below it.
-    const countReads = (depth: number) => {
-      const ast = recast.parse(`x = ${"new ".repeat(depth)}K;`, {
-        parser: parsers.babel,
-      });
-      let node = ast.program.body[0].expression;
-      node.left.name = "y";
-      for (node = node.right; node.callee;) node = node.callee;
+    const parser = {
+      parse: (source: string) =>
+        babelParser.parse(source, { tokens: true, plugins: ["functionBind"] }),
+    };
+    const countReads = (before: string, after: string, depth: number) => {
+      const source = before.repeat(depth) + "K" + after.repeat(depth);
+      const ast = recast.parse(`x = ${source};`, { parser });
+      ast.program.body[0].expression.left.name = "y";
       let reads = 0;
-      Object.defineProperty(node, "name", {
-        enumerable: true,
-        get() {
-          ++reads;
-          return "K";
+      recast.visit(ast, {
+        visitIdentifier({ node }) {
+          if (node.name === "K") {
+            Object.defineProperty(node, "name", {
+              enumerable: true,
+              get() {
+                ++reads;
+                return "K";
+              },
+            });
+          }
+          return false;
         },
       });
-      assert.strictEqual(
-        recast.print(ast).code,
-        `y = ${"new ".repeat(depth)}K;`,
-      );
+      assert.strictEqual(recast.print(ast).code, `y = ${source};`);
       return reads;
     };
-    assert.strictEqual(countReads(40), countReads(20));
+    for (const [before, after] of [
+      ["new ", ""],
+      ["a ? ::b[", "] : c"],
+    ]) {
+      assert.strictEqual(
+        countReads(before, after, 40),
+        countReads(before, after, 20),
+      );
+    }
   });
 
   it("parenthesizes JSX that is followed by `<`", function () {
@@ -1146,6 +1159,108 @@ describe("operator precedence", function () {
       serialize(parsers.babel.parse("(new new K).p;")),
       code,
     );
+  });
+
+  it("keeps moved source that is valid where it is moved to", function () {
+    const parser = {
+      parse: (source: string) =>
+        babelParser.parse(source, {
+          sourceType: "module",
+          tokens: true,
+          plugins: ["typescript", "decorators", "functionBind"],
+        }),
+    };
+    const check = (source: string, position: string, expected: string) => {
+      const ast = recast.parse(`f(${source});\n${position}`, { parser });
+      const [node] = ast.program.body.shift().expression.arguments;
+      replaceHole(ast, node);
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, expected);
+      assert.strictEqual(
+        serialize(parser.parse(code)),
+        serialize(parser.parse(position.replace("HOLE", `(${source})`))),
+        code,
+      );
+    };
+
+    for (const source of ["new new A", "new new A<T>", "new new new A.b"]) {
+      check(source, "x = HOLE;", `x = ${source};`);
+      check(source, "f(HOLE);", `f(${source});`);
+      check(source, "x = HOLE * b;", `x = ${source} * b;`);
+    }
+    check(
+      "new new A",
+      "class C extends HOLE {}",
+      "class C extends new new A {}",
+    );
+    check("new A", "HOLE::b;", "new A::b;");
+    check("new new A", "HOLE::b;", "new new A::b;");
+    check("new A", "x = a::HOLE;", "x = a::new A;");
+    check("new new A", "HOLE.p;", "new new A()().p;");
+
+    // The type arguments of a `new` without `()` can't be followed by these.
+    for (const operator of [
+      "<",
+      "<=",
+      "<<",
+      ">",
+      ">=",
+      ">>",
+      ">>>",
+      "+",
+      "-",
+      "%",
+    ]) {
+      check(
+        "new A<T>",
+        `x = HOLE ${operator} b;`,
+        `x = new A<T>() ${operator} b;`,
+      );
+      check(
+        "-new A<T>",
+        `x = HOLE ${operator} b;`,
+        `x = -new A<T>() ${operator} b;`,
+      );
+      check(
+        "new A<T>",
+        `x = b ${operator} HOLE;`,
+        `x = b ${operator} new A<T>;`,
+      );
+      check(
+        "new A<T>",
+        `x = (HOLE) ${operator} b;`,
+        `x = (new A<T>) ${operator} b;`,
+      );
+    }
+    for (const operator of ["*", "==", "|"]) {
+      check(
+        "new A<T>",
+        `x = HOLE ${operator} b;`,
+        `x = new A<T> ${operator} b;`,
+      );
+    }
+    check(
+      "new A<T>",
+      "class C extends HOLE {}",
+      "class C extends new A<T>() {}",
+    );
+    check("a::new A", "HOLE();", "a::new A()();");
+
+    for (const source of [
+      "new A",
+      "a  +  b",
+      "a  =>  b",
+      "a[ b ]",
+      "a  ?  b  :  c",
+      "{ a:1 }",
+      "function  () {}",
+      "a  as  T",
+    ]) {
+      check(source, "@(HOLE) class C {}", `@(${source}) class C {}`);
+      check(source, "@HOLE class C {}", `@(${source}) class C {}`);
+    }
+    check("a.b", "@HOLE class C {}", "@a.b class C {}");
+    check("a( b )", "@HOLE class C {}", "@a( b ) class C {}");
   });
 
   it("prints `new K` with parentheses for its arguments only", function () {
