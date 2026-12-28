@@ -2,7 +2,13 @@ import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { isInLoopHead, printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
-import { concat, fromString, fromVerbatimString, Lines } from "./lines";
+import {
+  concat,
+  fromJSXText,
+  fromString,
+  fromVerbatimString,
+  Lines,
+} from "./lines";
 import {
   normalize as normalizeOptions,
   InputSourceMap,
@@ -210,7 +216,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       linesToString(lines),
       util.composeSourceMaps(
         config.inputSourceMap,
-        lines.getSourceMap(config.sourceMapName, config.sourceRoot),
+        lines.getSourceMap(config.sourceMapName, config.sourceRoot, config),
       ),
     );
   };
@@ -323,7 +329,9 @@ function genericPrintNoParens(
     return fromString(n, options);
   }
 
-  namedTypes.Printable.assert(n);
+  if (!util.isEnumPart(n)) {
+    namedTypes.Printable.assert(n);
+  }
 
   const parts: (string | Lines)[] = [];
 
@@ -1135,7 +1143,7 @@ function genericPrintNoParens(
       );
 
     case "Directive": // Babel 6
-      return path.call(print, "value");
+      return concat([path.call(print, "value"), ";"]);
 
     case "DirectiveLiteral": // Babel 6
       return fromString(
@@ -1528,7 +1536,9 @@ function genericPrintNoParens(
             const text =
               (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
               child.value;
-            if (/\S/.test(text)) {
+            // Unlike \s, JSX doesn't count characters such as the non-breaking
+            // space as whitespace.
+            if (/[^ \t\r\n]/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
               // is safe to strip entirely (indentation is reapplied via
@@ -1541,11 +1551,14 @@ function genericPrintNoParens(
               // Likewise, the indentation after a trailing newline is source
               // indentation of the closing tag, which indentTail would
               // otherwise stack on top of the existing indentation.
-              return text
-                .replace(/^\s+/, (whitespace: string) =>
-                  /\n/.test(whitespace) ? "" : " ",
-                )
-                .replace(/\n[ \t]+$/, "\n");
+              return fromJSXText(
+                text
+                  .replace(/^[ \t\r\n]+/, (whitespace: string) =>
+                    /\n/.test(whitespace) ? "" : " ",
+                  )
+                  .replace(/\n[ \t]+$/, "\n"),
+                options,
+              );
             } else if (/\n\s*\n/.test(text)) {
               return "\n\n";
             } else if (/\n/.test(text)) {
@@ -1604,7 +1617,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(getUnchangedRaw(n) ?? n.value, options);
+      return fromJSXText(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);
@@ -1931,6 +1944,8 @@ function genericPrintNoParens(
         path.call(print, "body"),
       ]);
 
+    case "EnumBody": // flow-parser, the others are from Babel
+    case "EnumBigIntBody":
     case "EnumBooleanBody":
     case "EnumNumberBody":
     case "EnumStringBody":
@@ -1938,18 +1953,31 @@ function genericPrintNoParens(
       if (n.type === "EnumSymbolBody" || n.explicitType) {
         parts.push(
           " of ",
-          // EnumBooleanBody => boolean, etc.
-          n.type.slice(4, -4).toLowerCase(),
+          typeof n.explicitType === "string"
+            ? n.explicitType
+            : // EnumBooleanBody => boolean, etc.
+              n.type.slice(4, -4).toLowerCase(),
         );
       }
 
-      parts.push(
-        " {\n",
-        fromString("\n")
-          .join(path.map(print, "members"))
-          .indent(options.tabWidth),
-        "\n}",
-      );
+      const members = path.map(print, "members");
+      const dangling = printDanglingComments(path, print);
+      if (!dangling.isEmpty()) {
+        members.unshift(dangling);
+      }
+      if (n.hasUnknownMembers) {
+        members.push(fromString("..."));
+      }
+
+      if (members.length === 0) {
+        parts.push(" {}");
+      } else {
+        parts.push(
+          " {\n",
+          fromString("\n").join(members).indent(options.tabWidth),
+          "\n}",
+        );
+      }
 
       return concat(parts);
     }
@@ -1957,13 +1985,14 @@ function genericPrintNoParens(
     case "EnumDefaultedMember":
       return concat([path.call(print, "id"), ","]);
 
+    case "EnumBigIntMember":
     case "EnumBooleanMember":
     case "EnumNumberMember":
     case "EnumStringMember":
       return concat([
         path.call(print, "id"),
         " = ",
-        path.call(print, "init"),
+        typeof n.init === "boolean" ? String(n.init) : path.call(print, "init"),
         ",",
       ]);
 
@@ -2139,7 +2168,11 @@ function genericPrintNoParens(
       return fromString(JSON.stringify(n.value), options);
 
     case "BigIntLiteralTypeAnnotation":
-      return fromString(n.raw, options);
+      return fromString(
+        // Babel has the source text in `extra`.
+        n.raw || getPossibleRaw(n) || n.value + "n",
+        options,
+      );
 
     case "StringTypeAnnotation":
       return fromString("string", options);
@@ -2677,7 +2710,15 @@ function genericPrintNoParens(
 
     case "TSTypeParameterDeclaration":
     case "TSTypeParameterInstantiation": {
-      const params = fromString(", ").join(path.map(print, "params"));
+      let params = fromString(", ").join(path.map(print, "params"));
+      // Without the comma, TSX reads <T> as a JSX opening tag.
+      if (
+        n.params.length === 1 &&
+        n.extra?.trailingComma != null &&
+        namedTypes.ArrowFunctionExpression.check(path.getParentNode())
+      ) {
+        params = params.concat(",");
+      }
       const first = n.params[0];
       // A line comment before the first parameter would swallow the rest of
       // the line, so start the parameters on a fresh line.
@@ -3283,22 +3324,25 @@ function printMethod(
       parts.push(";");
     }
   } else {
+    // Comments between the name and the parentheses belong to the function.
+    const printFunction = (path: FastPathInstance) =>
+      path.getValue() === nodeValue
+        ? concat([
+            path.call(print, "typeParameters"),
+            "(",
+            printFunctionParams(path, options, print),
+            ")",
+            path.call(print, "returnType"),
+            nodeValue.body ? " " : ";",
+            path.call(print, "body"),
+          ])
+        : print(path);
     parts.push(
-      path.call(print, "value", "typeParameters"),
-      "(",
       path.call(
-        (valuePath) => printFunctionParams(valuePath, options, print),
+        (valuePath) => printComments(valuePath, printFunction),
         "value",
       ),
-      ")",
-      path.call(print, "value", "returnType"),
     );
-
-    if (nodeValue.body) {
-      parts.push(" ", path.call(print, "value", "body"));
-    } else {
-      parts.push(";");
-    }
   }
 
   return concat(parts);
@@ -3466,22 +3510,32 @@ function printExportDeclaration(
     parts.push("default ");
   }
 
+  // The comments of `export {}`, which can export something else now.
+  const dangling = printDanglingComments(path, print);
+  const comments = dangling.isEmpty() ? [] : [dangling, "\n"];
+
   if (decl.declaration) {
-    parts.push(path.call(print, "declaration"));
+    parts.push(...comments, path.call(print, "declaration"));
   } else if (decl.specifiers) {
     if (
       decl.specifiers.length === 1 &&
       decl.specifiers[0].type === "ExportBatchSpecifier"
     ) {
-      parts.push("*");
+      parts.push(...comments, "*");
     } else if (decl.specifiers.length === 0) {
-      parts.push("{}");
+      if (dangling.isEmpty()) {
+        parts.push("{}");
+      } else {
+        parts.push("{\n", dangling.indent(options.tabWidth), "\n}");
+      }
     } else if (
       decl.specifiers[0].type === "ExportDefaultSpecifier" ||
       decl.specifiers[0].type === "ExportNamespaceSpecifier"
     ) {
       const unbracedSpecifiers: Lines[] = [];
       const bracedSpecifiers: Lines[] = [];
+
+      parts.push(...comments);
 
       path.each(function (specifierPath) {
         const spec = specifierPath.getValue();
@@ -3523,11 +3577,18 @@ function printExportDeclaration(
           parts.push("{", lines, "}");
         }
       }
-    } else {
+    } else if (dangling.isEmpty()) {
       parts.push(
         shouldPrintSpaces ? "{ " : "{",
         fromString(", ").join(path.map(print, "specifiers")),
         shouldPrintSpaces ? " }" : "}",
+      );
+    } else {
+      const lines = fromString(",\n").join(path.map(print, "specifiers"));
+      parts.push(
+        "{\n",
+        concat([...comments, lines]).indent(options.tabWidth),
+        "\n}",
       );
     }
 
@@ -3549,6 +3610,7 @@ function printExportDeclaration(
         decl.declaration.type === "ClassDeclaration" ||
         decl.declaration.type === "TSModuleDeclaration" ||
         decl.declaration.type === "TSInterfaceDeclaration" ||
+        decl.declaration.type === "EnumDeclaration" ||
         decl.declaration.type === "TSEnumDeclaration")
     )
   ) {
@@ -3708,11 +3770,12 @@ function getPossibleRaw(
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
-  if (extra && typeof extra.raw === "string" && value == extra.rawValue) {
+  if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
     return extra.raw;
   }
 
-  if (node.type === "Literal") {
+  // A string matching the old source (e.g. "123" for 123) still needs quotes.
+  if (node.type === "Literal" && typeof value !== "string") {
     const raw = (node as typeof extra).raw;
     if (typeof raw === "string" && value == raw) {
       return raw;

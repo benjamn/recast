@@ -1,9 +1,9 @@
 import invariant from "tiny-invariant";
 import sourceMap from "source-map-js";
-import type { RawSourceMap, SourceMapGenerator } from "source-map-js";
+import type { RawSourceMap } from "source-map-js";
 import { normalize as normalizeOptions, Options } from "./options";
 import { namedTypes } from "ast-types";
-import { comparePos } from "./util";
+import { comparePos, getLineTerminator } from "./util";
 import Mapping from "./mapping";
 
 type Pos = namedTypes.Position;
@@ -31,7 +31,6 @@ export class Lines {
   public readonly length: number;
   public readonly name: string | null;
   private mappings: Mapping[] = [];
-  private cachedSourceMap: SourceMapGenerator | null = null;
   private cachedTabWidth: number | void = void 0;
 
   constructor(
@@ -62,6 +61,7 @@ export class Lines {
   getSourceMap(
     sourceMapName: string | null | undefined,
     sourceRoot?: string | null,
+    options?: Options,
   ): RawSourceMap | null {
     if (!sourceMapName) {
       // Although we could make up a name or generate an anonymous
@@ -72,28 +72,29 @@ export class Lines {
 
     const targetLines = this;
 
-    function updateJSON(json?: any): RawSourceMap {
-      json = json || {};
+    const smg = new sourceMap.SourceMapGenerator({
+      file: sourceMapName,
+      sourceRoot: sourceRoot || undefined,
+    });
+    const sourcesToContents: Record<string, string> = {};
+    const targetTextLines = targetLines
+      .toString({ ...options, lineTerminator: "\n" })
+      .split("\n");
 
-      json.file = sourceMapName;
-
-      if (sourceRoot) {
-        json.sourceRoot = sourceRoot;
+    // A column of a Lines object counts a tab in the indentation as tabWidth
+    // columns, but a column in a source map counts it as one character. The
+    // rest of the line is the same, so measure from the end of the line.
+    function getTextPos(lines: Lines, { line, column }: Pos, text: string) {
+      if (line === 1) {
+        // A byte order mark is not part of the code, so column 0 is after it.
+        text = text.replace(/^\uFEFF/, "");
       }
 
-      return json;
+      return {
+        line,
+        column: text.length - (lines.getLineLength(line) - column),
+      };
     }
-
-    if (targetLines.cachedSourceMap) {
-      // Since Lines objects are immutable, we can reuse any source map
-      // that was previously generated. Nevertheless, we return a new
-      // JSON object here to protect the cached source map from outside
-      // modification.
-      return updateJSON(targetLines.cachedSourceMap.toJSON());
-    }
-
-    const smg = new sourceMap.SourceMapGenerator(updateJSON());
-    const sourcesToContents: Record<string, string> = {};
 
     targetLines.mappings.forEach(function (mapping) {
       const sourceCursor =
@@ -117,12 +118,24 @@ export class Lines {
         // Add mappings one character at a time for maximum resolution.
         smg.addMapping({
           source: sourceName,
-          original: { line: sourceCursor.line, column: sourceCursor.column },
-          generated: { line: targetCursor.line, column: targetCursor.column },
+          original: getTextPos(
+            mapping.sourceLines,
+            sourceCursor,
+            mapping.sourceLines.infos[sourceCursor.line - 1].line,
+          ),
+          generated: getTextPos(
+            targetLines,
+            targetCursor,
+            targetTextLines[targetCursor.line - 1],
+          ),
         });
 
         if (!hasOwn.call(sourcesToContents, sourceName)) {
-          const sourceContent = mapping.sourceLines.toString();
+          // toString() would replace the tabs of a source that was parsed with
+          // a tabWidth other than the default.
+          const sourceContent = mapping.sourceLines.infos
+            .map((info) => info.line)
+            .join(getLineTerminator());
           smg.setSourceContent(sourceName, sourceContent);
           sourcesToContents[sourceName] = sourceContent;
         }
@@ -131,8 +144,6 @@ export class Lines {
         mapping.sourceLines.nextPos(sourceCursor, true);
       }
     });
-
-    targetLines.cachedSourceMap = smg;
 
     return smg.toJSON();
   }
@@ -779,7 +790,9 @@ export function countSpaces(spaces: string, tabWidth?: number) {
   return count;
 }
 
-const leadingSpaceExp = /^\s*/;
+// Any other whitespace, such as a non-breaking space, is not used to indent
+// code, but can be part of the text of a JSX element or a template literal.
+const leadingSpaceExp = /^[\t\v\f\r \ufeff]*/;
 
 // As specified here: http://www.ecma-international.org/ecma-262/6.0/#sec-line-terminators
 const lineTerminatorSeqExp =
@@ -846,6 +859,28 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable) fromStringCache[string] = lines;
 
   return lines;
+}
+
+// Like fromString, but for the text of a JSX element, where only spaces and
+// tabs can be indentation. Any other whitespace is part of the text.
+export function fromJSXText(string: string, options: Options): Lines {
+  // U+2028 and U+2029 are part of the text in JSX, not the end of a line.
+  const text = string.replace(
+    /[\u2028\u2029]/g,
+    (char) => `&#${char.charCodeAt(0)};`,
+  );
+  return new Lines(
+    text.split(lineTerminatorSeqExp).map((line) => {
+      const spaces = /^[ \t]*/.exec(line)![0];
+      return {
+        line: line,
+        indent: countSpaces(spaces, options.tabWidth),
+        locked: false,
+        sliceStart: spaces.length,
+        sliceEnd: line.length,
+      };
+    }),
+  );
 }
 
 // Like fromString, but for text that must be printed exactly as it is, such as

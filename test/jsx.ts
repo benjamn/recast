@@ -397,6 +397,77 @@ for (const { title, parser } of [
       checkPretty("<b>&nbsp;hello</b>");
     });
 
+    it("keeps whitespace that JSX doesn't collapse", function () {
+      checkPretty("<b>\u00a0hello\u00a0</b>");
+      checkPretty("<b>{x}\u00a0{y}</b>");
+      checkPretty("<b>{x}\u00a0kg</b>");
+      checkPretty("<b>\u3000hello</b>");
+    });
+
+    it("keeps zero-width and control characters at the start of text", function () {
+      ["\ufeff", "\v", "\f"].forEach((char) => {
+        checkPretty(`<b>${char}hello</b>`);
+        checkPretty(`<b>{x}${char}kg</b>`);
+        checkPretty(`<b>{x}${char}{y}</b>`);
+        checkPretty(`<b>{x} ${char}kg</b>`);
+
+        const { ast, element } = parseElement("<b></b>");
+        element.children.push(b.jsxText(`one\n  ${char}two\n`));
+        const printer = new Printer({ tabWidth: 4, lineTerminator: "\n" });
+        assert.strictEqual(
+          printer.printGenerically(ast).code,
+          `<b>one\n      ${char}two\n</b>;`,
+        );
+      });
+    });
+
+    it("keeps zero-width and control characters at the start of changed text", function () {
+      ["\ufeff", "\v", "\f"].forEach((char) => {
+        const { ast, element } = parseElement("<b>{x}kg</b>");
+        element.children[1].value = `${char}kg`;
+        assert.strictEqual(printer.print(ast).code, `<b>{x}${char}kg</b>`);
+      });
+    });
+
+    it("keeps line and paragraph separators in new and changed text", function () {
+      [
+        ["\u2028", "&#8232;"],
+        ["\u2029", "&#8233;"],
+      ].forEach(([char, entity]) => {
+        const { ast, element } = parseElement("<b>{x}kg</b>");
+        element.children[1].value = `one${char}two`;
+        assert.strictEqual(
+          printer.print(ast).code,
+          `<b>{x}one${entity}two</b>`,
+        );
+
+        element.children = [b.jsxText(`one${char}two`)];
+        assert.strictEqual(
+          printer.printGenerically(ast).code,
+          `<b>one${entity}two</b>;`,
+        );
+      });
+    });
+
+    it("keeps non-breaking spaces at the start of a line", function () {
+      const { ast } = parseElement("<b>one\n\u00a0two\n\u00a0\n</b>");
+      const printer = new Printer({ tabWidth: 2, lineTerminator: "\n" });
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        "<b>one\n  \u00a0two\n  \u00a0\n</b>;",
+      );
+    });
+
+    it("keeps non-breaking spaces when reprinting a changed element", function () {
+      const { ast, element } = parseElement("<b>{x}\u00a0kg</b>");
+      element.children.push(b.jsxText("!"));
+      assert.strictEqual(printer.print(ast).code, "<b>{x}\u00a0kg!</b>");
+    });
+
+    it("prints text with tabs", function () {
+      checkPretty("<b>one\ttwo</b>");
+    });
+
     it("keeps entities in text when reprinting a changed element", function () {
       const { ast, element } = parseElement("<b>&lt;i&gt; {x}</b>");
       element.children.push(b.jsxText("!"));

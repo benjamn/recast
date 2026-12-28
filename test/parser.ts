@@ -248,6 +248,24 @@ function runTestsForParser(parserId: string) {
     check("`${`${3}`}`");
   });
 
+  // See issue #557.
+  it("[" + parserName + "] .loc of exported declarations", function () {
+    function check(code: string, start: number[], end: number[]) {
+      const { loc } = parse(code, { parser }).program.body[0].declaration;
+      assert.deepStrictEqual([loc.start.line, loc.start.column], start);
+      assert.deepStrictEqual([loc.end.line, loc.end.column], end);
+    }
+
+    check("export default a;", [1, 15], [1, 16]);
+    check("export default (a);", [1, 16], [1, 17]);
+    check("export default /* a */ a /* b */;", [1, 23], [1, 24]);
+    check("export default\n  {\n    a: 1\n  };", [2, 2], [4, 3]);
+    check("export default function () {}", [1, 15], [1, 29]);
+    check("export default class A {}", [1, 15], [1, 25]);
+    check("export const a = 1; // b", [1, 7], [1, 19]);
+    check("// a\nexport /* b */ function f() {\n}\nf();", [2, 15], [3, 1]);
+  });
+
   it("[" + parserName + "] keeps tabs in template literal values", function () {
     function check(template: string, ...cooked: string[]) {
       const ast = parse("x = " + template, { parser });
@@ -353,6 +371,17 @@ describe("token ranges", function () {
     checkTokenRanges("var x = 1; // c\n");
     checkTokenRanges("if (x) {\n  y(); // c\n}\n");
     checkTokenRanges("`before${x}middle${y}after`;\n");
+  });
+});
+
+describe("sourceType option", function () {
+  it("parses scripts without changing the module default", function () {
+    const code = "with (obj) { fn(); }";
+    assert.throws(() => parse(code, { tolerant: false }), /strict mode/i);
+
+    const ast = parse(code, { sourceType: "script", tolerant: false });
+    assert.strictEqual(ast.program.sourceType, "script");
+    assert.strictEqual(new Printer().print(ast).code, code);
   });
 });
 
