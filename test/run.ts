@@ -1,4 +1,5 @@
 import "./babel";
+import "./babel8";
 import "./comments";
 import "./cli";
 import "./ecmascript";

@@ -306,6 +306,7 @@ export function fixFaultyLocations(node: any, lines: Lines) {
 
   fixForLoopHead(node, lines);
   fixTemplateLiteral(node, lines);
+  fixConditionalType(node, lines);
 
   if (node.type === "AssignmentPattern" && node.left.decorators) {
     // Babel gives the decorators of a parameter with both a type and a default
@@ -446,7 +447,10 @@ function fixForLoopHead(node: any, lines: Lines) {
 }
 
 function fixTemplateLiteral(node: any, lines: Lines) {
-  if (node.type !== "TemplateLiteral") {
+  if (
+    node.type !== "TemplateLiteral" &&
+    node.type !== "TSTemplateLiteralType"
+  ) {
     return;
   }
 
@@ -480,7 +484,9 @@ function fixTemplateLiteral(node: any, lines: Lines) {
 
   // Now we need to exclude ${ and } characters from the .loc's of all
   // quasi elements, since some parsers accidentally include them.
-  node.expressions.forEach(function (expr: Printable, i: number) {
+  const expressions =
+    node.type === "TemplateLiteral" ? node.expressions : node.types;
+  expressions.forEach(function (expr: Printable, i: number) {
     // Rewind from expr.loc.start over any whitespace and the ${ that
     // precedes the expression. The position of the $ should be the same
     // as the .loc.end of the preceding quasi element, but some parsers
@@ -510,6 +516,53 @@ function fixTemplateLiteral(node: any, lines: Lines) {
       }
     }
   });
+}
+
+// Babel 8 starts `(A) extends B ? C : D` at the A, leaving out the parentheses
+// that the end of the type still needs.
+function fixConditionalType(node: any, lines: Lines) {
+  if (node.type !== "TSConditionalType" || !node.loc) {
+    return;
+  }
+
+  // The check type can be another conditional type that starts too late.
+  const { checkType } = node;
+  fixConditionalType(checkType, lines);
+  if (!checkType.loc || comparePos(node.loc.start, checkType.loc.start) < 0) {
+    return;
+  }
+
+  const options = {
+    reuseWhitespace: false,
+    useTabs: false,
+    lineTerminator: "\n",
+  };
+  const trivia = "(?:\\s|/\\*[^]*?\\*/|//[^\\n]*\\n)*";
+  const [closing] = lines
+    .sliceString(checkType.loc.end, node.extendsType.loc.start, options)
+    .match(new RegExp(`^(?:${trivia}\\))*`))!;
+  const count = closing
+    .replace(/\/\*[^]*?\*\/|\/\/[^\n]*\n/g, "")
+    .replace(/\s/g, "").length;
+  if (count === 0) {
+    return;
+  }
+
+  // Find as many opening parentheses, which can be on earlier lines.
+  const opening = new RegExp(`(?:\\(${trivia}){${count}}$`);
+  const start = copyPos(checkType.loc.start);
+  for (let line = start.line; line > 0; --line) {
+    const match = lines
+      .sliceString({ line, column: 0 }, checkType.loc.start, options)
+      .match(opening);
+    if (match) {
+      for (let i = match[0].length; i > 0; --i) {
+        lines.prevPos(start);
+      }
+      node.loc.start = start;
+      return;
+    }
+  }
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {
