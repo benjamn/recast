@@ -17,6 +17,11 @@ describe("type syntax", function () {
     parser: require("flow-parser"),
   };
 
+  const flowParserWithEnums = {
+    parse: (source: string) =>
+      require("flow-parser").parse(source, { enums: true, tokens: true }),
+  };
+
   function check(source: string, parseOptions?: any) {
     parseOptions = parseOptions || esprimaParserParseOptions;
     const ast1 = parse(source, parseOptions);
@@ -653,6 +658,62 @@ describe("type syntax", function () {
         "type T = (a:A)=>B; type U = (a:A)=>B;",
       );
     });
+  });
+
+  it("prints enums", () => {
+    const enums = [
+      "enum E {\n  A,\n  B,\n}",
+      "enum E {\n  A = 1,\n  B = 2,\n}",
+      "enum E {\n  A = true,\n  B = false,\n}",
+      "enum E of string {\n  A = 'a',\n  ...\n}",
+      "enum E of boolean {\n  A = true,\n}",
+      "enum E of number {\n  A = 1,\n}",
+      "enum E of symbol {\n  A,\n}",
+      "enum E {}",
+      "enum E {\n  ...\n}",
+      "enum E {\n  // comment\n  A,\n}",
+      "enum E {\n  // comment\n}",
+      "enum E {\n  /* a */\n  // b\n}",
+      "enum E of string {\n  // comment\n}",
+      "enum E {\n  // comment\n  ...\n}",
+      "export enum E {\n  A,\n}",
+      "export default enum E {\n  A,\n}",
+    ].map((source) => source.split("\n").join(eol));
+    enums.forEach((source) => {
+      check(source, { parser: require("../parsers/flow") });
+      // ast-types can't compare the enums of flow-parser.
+      const ast = parse(source, { parser: flowParserWithEnums });
+      assert.strictEqual(printer.printGenerically(ast).code, source);
+    });
+  });
+
+  it("reprints a changed enum", () => {
+    const lines = ["enum E {", "  A = 1, // first", "  B   = 2,", "}"];
+    const ast = parse(lines.join(eol), { parser: require("../parsers/flow") });
+    ast.program.body[0].body.members[0].id.name = "C";
+    lines[1] = "  C = 1, // first";
+    assert.strictEqual(new Printer().print(ast).code, lines.join(eol));
+  });
+
+  it("keeps the comments of an inserted enum member", () => {
+    [require("../parsers/flow"), flowParserWithEnums].forEach((parser) => {
+      const [target, source] = [
+        ["enum E {", "  A,", "}"],
+        ["enum F {", "  // comment", "  B,", "}"],
+      ].map((lines) => parse(lines.join(eol), { parser }));
+      target.program.body[0].body.members.push(
+        source.program.body[0].body.members[0],
+      );
+      assert.strictEqual(
+        new Printer().print(target).code,
+        ["enum E {", "  A,", "  // comment", "  B,", "}"].join(eol),
+      );
+    });
+  });
+
+  it("prints BigInt literal types", () => {
+    check("type A = 1n | -2n;", { parser: flowParserWithEnums });
+    check("type A = 1n;", { parser: require("../parsers/flow") });
   });
 
   it("keeps comments in the empty parentheses of a function type", () => {

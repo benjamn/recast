@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.25.3](https://github.com/benjamn/recast/compare/v0.25.2...v0.25.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **comments:** keep comments in the defaults of shorthand properties ([#1582](https://github.com/benjamn/recast/issues/1582)) ([3424c54](https://github.com/benjamn/recast/commit/3424c54758b7101dec97b4667b96ea13e23af1fb))
+* **comments:** keep comments next to the decorators of parameters ([#1586](https://github.com/benjamn/recast/issues/1586)) ([4e643b4](https://github.com/benjamn/recast/commit/4e643b47445fcf4c7dd3a1fc94b20006def3f5c3))
+* **comments:** keep comments out of template literal text ([#1584](https://github.com/benjamn/recast/issues/1584)) ([5411dcc](https://github.com/benjamn/recast/commit/5411dccc373705452cd36d5ce05617a15f876e16))
+* **parser:** keep the decorators of parameters with a type and a default value ([#1585](https://github.com/benjamn/recast/issues/1585)) ([daa7d6d](https://github.com/benjamn/recast/commit/daa7d6d95ffbe59cf00ef6f3f1399b0effe80f74))
+* **patcher:** don't print the word function in edited methods ([#1543](https://github.com/benjamn/recast/issues/1543)) ([1e6a16f](https://github.com/benjamn/recast/commit/1e6a16fbcd917bfccbc7fa46e7bf85f9791bef0c))
+* **patcher:** print decorators once when a class gets exported ([#1591](https://github.com/benjamn/recast/issues/1591)) ([19001da](https://github.com/benjamn/recast/commit/19001dac1492445d3a01fd92c9e08bf622c69956))
+* preserve Unicode identifier boundaries in printer output ([#1588](https://github.com/benjamn/recast/issues/1588)) ([23092ca](https://github.com/benjamn/recast/commit/23092ca66976c38605d1efcdcf7d558d5b9eb939))
+* **printer:** keep non-breaking spaces and tabs in JSX text ([#1563](https://github.com/benjamn/recast/issues/1563)) ([ae698ed](https://github.com/benjamn/recast/commit/ae698ed3c690d5dd3624a6ee2c546a140767318f))
+* **printer:** keep the semicolon of a replaced directive ([#1592](https://github.com/benjamn/recast/issues/1592)) ([83e1943](https://github.com/benjamn/recast/commit/83e1943092ab6fba65407726204ee4cebea65ab9))
+* **printer:** keep the trailing comma in single-parameter generic arrows ([#1589](https://github.com/benjamn/recast/issues/1589)) ([6067d82](https://github.com/benjamn/recast/commit/6067d82536e226e5443b6eaaba62590d66ad2aa9))
+* **printer:** print Flow enums and BigInt literal types ([#1567](https://github.com/benjamn/recast/issues/1567)) ([6956310](https://github.com/benjamn/recast/commit/6956310152fda9852439444dc1b1ab0b95115bde))
+* **printer:** quote string values that match a literal's old source ([#1590](https://github.com/benjamn/recast/issues/1590)) ([64634b0](https://github.com/benjamn/recast/commit/64634b0aafdc3804128fba7016fc970b996a5ae6))
+
 ## [0.25.2](https://github.com/benjamn/recast/compare/v0.25.1...v0.25.2) (2026-12-27)
 
 

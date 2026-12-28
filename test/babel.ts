@@ -495,6 +495,26 @@ describe("Babel", function () {
     );
   });
 
+  it("keeps the semicolon of a replaced directive", function () {
+    const replace = (code: string[]) => {
+      const ast = recast.parse(code.join(eol), parseOptions);
+      const body = ast.program.body[0].body || ast.program;
+      body.directives[0] = b.directive(b.directiveLiteral("use client"));
+      return recast.print(ast).code;
+    };
+
+    // Without the semicolon, this would call the string.
+    assert.strictEqual(
+      replace(['"use strict";', "(function () {})();"]),
+      ['"use client";', "(function () {})();"].join(eol),
+    );
+    assert.strictEqual(replace(['"use strict"; f();']), '"use client"; f();');
+    assert.strictEqual(
+      replace(["function f() {", '  "use strict"; g();', "}"]),
+      ["function f() {", '  "use client"; g();', "}"].join(eol),
+    );
+  });
+
   it("should print typescript class elements modifiers", function () {
     const code = ["class A {", "  x;", "}"].join(eol);
 
