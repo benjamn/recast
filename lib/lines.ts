@@ -790,7 +790,9 @@ export function countSpaces(spaces: string, tabWidth?: number) {
   return count;
 }
 
-const leadingSpaceExp = /^\s*/;
+// Any other whitespace, such as a non-breaking space, is not used to indent
+// code, but can be part of the text of a JSX element or a template literal.
+const leadingSpaceExp = /^[\t\v\f\r \ufeff]*/;
 
 // As specified here: http://www.ecma-international.org/ecma-262/6.0/#sec-line-terminators
 const lineTerminatorSeqExp =
@@ -857,6 +859,28 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable) fromStringCache[string] = lines;
 
   return lines;
+}
+
+// Like fromString, but for the text of a JSX element, where only spaces and
+// tabs can be indentation. Any other whitespace is part of the text.
+export function fromJSXText(string: string, options: Options): Lines {
+  // U+2028 and U+2029 are part of the text in JSX, not the end of a line.
+  const text = string.replace(
+    /[\u2028\u2029]/g,
+    (char) => `&#${char.charCodeAt(0)};`,
+  );
+  return new Lines(
+    text.split(lineTerminatorSeqExp).map((line) => {
+      const spaces = /^[ \t]*/.exec(line)![0];
+      return {
+        line: line,
+        indent: countSpaces(spaces, options.tabWidth),
+        locked: false,
+        sliceStart: spaces.length,
+        sliceEnd: line.length,
+      };
+    }),
+  );
 }
 
 // Like fromString, but for text that must be printed exactly as it is, such as

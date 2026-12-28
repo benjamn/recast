@@ -6,7 +6,13 @@ import FastPath, {
   isArrowFunctionType,
   isObjectTypeMethod,
 } from "./fast-path";
-import { concat, fromString, fromVerbatimString, Lines } from "./lines";
+import {
+  concat,
+  fromJSXText,
+  fromString,
+  fromVerbatimString,
+  Lines,
+} from "./lines";
 import {
   normalize as normalizeOptions,
   InputSourceMap,
@@ -1520,7 +1526,9 @@ function genericPrintNoParens(
             const text =
               (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
               child.value;
-            if (/\S/.test(text)) {
+            // Unlike \s, JSX doesn't count characters such as the non-breaking
+            // space as whitespace.
+            if (/[^ \t\r\n]/.test(text)) {
               // Collapse leading whitespace on JSXText children. Leading
               // whitespace that contains a newline is source indentation and
               // is safe to strip entirely (indentation is reapplied via
@@ -1533,11 +1541,14 @@ function genericPrintNoParens(
               // Likewise, the indentation after a trailing newline is source
               // indentation of the closing tag, which indentTail would
               // otherwise stack on top of the existing indentation.
-              return text
-                .replace(/^\s+/, (whitespace: string) =>
-                  /\n/.test(whitespace) ? "" : " ",
-                )
-                .replace(/\n[ \t]+$/, "\n");
+              return fromJSXText(
+                text
+                  .replace(/^[ \t\r\n]+/, (whitespace: string) =>
+                    /\n/.test(whitespace) ? "" : " ",
+                  )
+                  .replace(/\n[ \t]+$/, "\n"),
+                options,
+              );
             } else if (/\n\s*\n/.test(text)) {
               return "\n\n";
             } else if (/\n/.test(text)) {
@@ -1596,7 +1607,7 @@ function genericPrintNoParens(
       return fromString("</>");
 
     case "JSXText":
-      return fromString(getUnchangedRaw(n) ?? n.value, options);
+      return fromJSXText(getUnchangedRaw(n) ?? n.value, options);
 
     case "JSXEmptyExpression": {
       const dangling = printDanglingComments(path, print);
