@@ -6,7 +6,13 @@ const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
 import type { PrintFunction } from "./printer";
 import { Lines, concat } from "./lines";
-import { comparePos, fixFaultyLocations, isExportDeclaration } from "./util";
+import {
+  comparePos,
+  fixFaultyLocations,
+  isExportDeclaration,
+  isEnumPart,
+  isShorthandProperty,
+} from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -23,11 +29,19 @@ interface ParsedComment extends Comment {
 
 const childNodesCache = new WeakMap<Node, Node[]>();
 
+// The .loc of exported declarations, which fixFaultyLocations removes.
+const declarationLocs = new WeakMap<Node, Loc>();
+
 // TODO Move a non-caching implementation of this function into ast-types,
 // and implement a caching wrapper function here.
 function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (!node) {
     return resultArray;
+  }
+
+  const declaration = getExportedDeclaration(node);
+  if (declaration?.loc) {
+    declarationLocs.set(declaration, declaration.loc);
   }
 
   // The .loc checks below are sensitive to some of the problems that
@@ -37,7 +51,10 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   fixFaultyLocations(node, lines);
 
   if (resultArray) {
-    if (n.Node.check(node) && n.SourceLocation.check(node.loc)) {
+    if (
+      (n.Node.check(node) || isEnumPart(node)) &&
+      n.SourceLocation.check(node.loc)
+    ) {
       // This reverse insertion sort almost always takes constant
       // time because we almost always (maybe always?) append the
       // nodes in order anyway.
@@ -66,7 +83,18 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (isArray.check(node)) {
     names = Object.keys(node);
   } else if (isObject.check(node)) {
-    names = types.getFieldNames(node);
+    names = isEnumPart(node)
+      ? ["id", "init", "members"]
+      : types.getFieldNames(node);
+    if (isShorthandProperty(node)) {
+      // The key repeats the start of the value and is not printed, so comments
+      // attached to it would be lost.
+      names = names.filter((name) => name !== "key");
+    }
+    if ((node as any).decorators && !names.includes("decorators")) {
+      // The definitions of parameters don't include their decorators.
+      names = [...names, "decorators"];
+    }
   } else {
     return resultArray;
   }
@@ -82,11 +110,31 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   return resultArray;
 }
 
+function getExportedDeclaration(node: any) {
+  return isExportDeclaration(node) ? node.declaration : null;
+}
+
 // As efficiently as possible, decorate the comment object with
 // .precedingNode, .enclosingNode, and/or .followingNode properties, at
 // least one of which is guaranteed to be defined.
 function decorateComment(node: Node, comment: ParsedComment, lines: Lines) {
   const childNodes = getSortedChildNodes(node, lines);
+
+  // An exported declaration is not among the child nodes, because it has no
+  // .loc anymore. Without this, its own child nodes would get the comments
+  // around it, and the comments of an empty object would get lost.
+  const declaration = getExportedDeclaration(node);
+  const declarationLoc = declaration && declarationLocs.get(declaration);
+  if (declarationLoc) {
+    if (comparePos(comment.loc.end, declarationLoc.start) <= 0) {
+      comment.followingNode = declaration;
+    } else if (comparePos(declarationLoc.end, comment.loc.start) <= 0) {
+      comment.precedingNode = declaration;
+    } else {
+      decorateComment((comment.enclosingNode = declaration), comment, lines);
+    }
+    return;
+  }
 
   // Time to dust off the old binary search robes and wizard hat.
   let left = 0;
@@ -174,11 +222,6 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
 // Finds the call or function whose parentheses may hold the given comment.
 function getParensOwner(comment: ParsedComment) {
   const owner = comment.enclosingNode;
-
-  // These functions have no .loc of their own, see fixFaultyLocations.
-  if (owner?.declaration && isExportDeclaration(owner)) {
-    return owner.declaration;
-  }
   return n.Function.check(owner?.value) ? owner.value : owner;
 }
 
@@ -194,6 +237,10 @@ function getEmptyParensOwner(comment: ParsedComment) {
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
+function withoutTemplateText(node?: Node) {
+  return n.TemplateElement.check(node) ? undefined : node;
+}
+
 export function attach(comments: any[], ast: Node, lines: Lines) {
   if (!isArray.check(comments)) {
     return;
@@ -206,9 +253,11 @@ export function attach(comments: any[], ast: Node, lines: Lines) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
 
-    const pn = comment.precedingNode;
+    // The text of a template literal can't have comments, they would become a
+    // part of it. They belong to the expression on the other side.
+    const pn = withoutTemplateText(comment.precedingNode);
     const en = comment.enclosingNode;
-    const fn = comment.followingNode;
+    const fn = withoutTemplateText(comment.followingNode);
     const emptyParensOwner = aloneInParens.has(comment)
       ? getEmptyParensOwner(comment)
       : null;
@@ -348,6 +397,15 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     gapEndPos = comment.loc.start;
   }
 
+  const en = tiesToBreak[0].enclosingNode;
+  // A blank line separates groups of comments between adjacent statements.
+  // At the top level, attach receives the Program itself, so en is
+  // absent. Other node pairs use the existing rules, including arguments.
+  const betweenStatements =
+    n.Statement.check(pn) &&
+    n.Statement.check(fn) &&
+    (!en || n.BlockStatement.check(en) || n.SwitchCase.check(en));
+
   while (
     indexOfFirstLeadingComment <= tieCount &&
     (comment = tiesToBreak[indexOfFirstLeadingComment]) &&
@@ -356,6 +414,15 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     (comment.type === "Line" || comment.type === "CommentLine") &&
     comment.loc.start.column > fn.loc!.start.column
   ) {
+    if (betweenStatements) {
+      const previousEnd =
+        indexOfFirstLeadingComment === 0
+          ? pn.loc!.end
+          : tiesToBreak[indexOfFirstLeadingComment - 1].loc.end;
+      if (comment.loc.start.line > previousEnd.line + 1) {
+        break;
+      }
+    }
     ++indexOfFirstLeadingComment;
   }
 
@@ -369,9 +436,7 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
 
   // TypeScript allows no line break between type, interface or namespace and
   // the name, so a //-style comment after the name can only lead what follows.
-  // An exported declaration has no .loc of its own, see fixFaultyLocations.
-  const enclosingNode = tiesToBreak[0].enclosingNode;
-  const declaration = enclosingNode?.declaration || enclosingNode;
+  const declaration = tiesToBreak[0].enclosingNode;
   if (
     n.TSTypeAliasDeclaration.check(declaration) ||
     n.TSInterfaceDeclaration.check(declaration) ||
@@ -509,7 +574,8 @@ export function printComments(
   const value = path.getValue();
   const innerLines = print(path);
   const comments =
-    n.Node.check(value) && types.getFieldValue(value, "comments");
+    (n.Node.check(value) || (value && isEnumPart(value))) &&
+    types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
     return innerLines;

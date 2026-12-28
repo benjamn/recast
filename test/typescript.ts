@@ -864,6 +864,35 @@ describe("TypeScript", function () {
     });
   });
 
+  it("keeps the decorators of parameters with a type and a default", function () {
+    const parse = () =>
+      recast.parse("class A { list(@Query('page') page: number = 1) {} }", {
+        parser,
+      });
+    const getMethod = (ast: any) => ast.program.body[0].body.body[0];
+
+    const added = parse();
+    getMethod(added).params.push(types.builders.identifier("limit"));
+    assert.strictEqual(
+      recast.print(added).code,
+      "class A { list(@Query('page') page: number = 1, limit) {} }",
+    );
+
+    const removed = parse();
+    getMethod(removed).params[0].left.decorators = null;
+    assert.strictEqual(
+      recast.print(removed).code,
+      "class A { list(page: number = 1) {} }",
+    );
+
+    const replaced = parse();
+    getMethod(replaced).params[0] = types.builders.identifier("page");
+    assert.strictEqual(
+      recast.print(replaced).code,
+      "class A { list(page) {} }",
+    );
+  });
+
   it("reprints a replaced operand of an as expression with parentheses", function () {
     const ast = recast.parse("const v = foo as unknown;", { parser });
     const asExpr = ast.program.body[0].declarations[0].init;
@@ -894,6 +923,77 @@ describe("TypeScript", function () {
     ast.program.body[0].expression.body.expression =
       types.builders.objectExpression([]);
     assert.strictEqual(recast.print(ast).code, "() => ({} as T);");
+  });
+
+  it("parenthesizes as, satisfies and <T> assertions used as operands", function () {
+    const b = types.builders;
+    const id = (name: string) => b.identifier(name);
+    const type = () => b.tsTypeReference(id("T"));
+    const [x, y] = [id("x"), id("y")];
+    const asExpr = () => b.tsAsExpression(x, type());
+    const satisfies = () => b.tsSatisfiesExpression(x, type());
+    const assertion = () => b.tsTypeAssertion(type(), x);
+
+    const check = (node: any, expected: string) => {
+      const code = recast.prettyPrint(node).code;
+      assert.strictEqual(code, expected);
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(ast.program.body[0].expression.type, node.type, code);
+    };
+
+    check(b.memberExpression(asExpr(), y), "(x as T).y");
+    check(b.memberExpression(satisfies(), y), "(x satisfies T).y");
+    check(b.memberExpression(assertion(), y), "(<T> x).y");
+    check(b.callExpression(asExpr(), []), "(x as T)()");
+    check(b.newExpression(asExpr(), []), "new (x as T)()");
+    check(
+      b.taggedTemplateExpression(
+        asExpr(),
+        b.templateLiteral(
+          [b.templateElement({ raw: "", cooked: "" }, true)],
+          [],
+        ),
+      ),
+      "(x as T)``",
+    );
+    const typeArgs = b.tsTypeParameterInstantiation([type()]);
+    check(b.tsInstantiationExpression(asExpr(), typeArgs), "(x as T)<T>");
+    check(
+      b.tsInstantiationExpression(satisfies(), typeArgs),
+      "(x satisfies T)<T>",
+    );
+    check(b.tsInstantiationExpression(assertion(), typeArgs), "(<T> x)<T>");
+    check(b.unaryExpression("-", asExpr()), "-(x as T)");
+    check(b.awaitExpression(asExpr()), "await (x as T)");
+    check(b.updateExpression("++", asExpr(), false), "(x as T)++");
+    check(b.updateExpression("++", assertion(), false), "(<T> x)++");
+    check(b.assignmentExpression("=", asExpr(), y), "(x as T) = y");
+    check(b.binaryExpression("+", y, asExpr()), "y + (x as T)");
+    check(b.binaryExpression("<", y, asExpr()), "y < (x as T)");
+    check(b.binaryExpression("<", asExpr(), y), "(x as T) < y");
+    check(b.binaryExpression("|", asExpr(), y), "(x as T) | y");
+    check(b.binaryExpression("&", satisfies(), y), "(x satisfies T) & y");
+    check(b.binaryExpression("**", assertion(), y), "(<T> x) ** y");
+
+    check(b.binaryExpression("*", asExpr(), y), "x as T * y");
+    check(
+      b.binaryExpression("+", y, b.binaryExpression("*", asExpr(), y)),
+      "y + (x as T) * y",
+    );
+    check(b.binaryExpression("==", asExpr(), y), "x as T == y");
+    check(b.logicalExpression("||", y, asExpr()), "y || x as T");
+    check(b.binaryExpression("==", y, asExpr()), "y == x as T");
+    check(b.unaryExpression("-", assertion()), "-<T> x");
+  });
+
+  it("reprints a member object replaced by an as expression with parentheses", function () {
+    const ast = recast.parse("foo.bar;", { parser });
+    const member = ast.program.body[0].expression;
+    member.object = types.builders.tsAsExpression(
+      member.object,
+      types.builders.tsAnyKeyword(),
+    );
+    assert.strictEqual(recast.print(ast).code, "(foo as any).bar;");
   });
 
   it("type parameters: leading line comment on first parameter", function () {
@@ -995,6 +1095,41 @@ describe("TypeScript", function () {
         "    // e",
         "    f: string",
         "  ): void;",
+        "}",
+      ].join(eol),
+    );
+  });
+
+  it("keeps comments next to the decorators of a parameter", function () {
+    const ast = recast.parse(
+      [
+        "class A {",
+        "  constructor(",
+        "    @Inject(B) // b",
+        "    private readonly b: B,",
+        "    @Inject(/* c */ C) private readonly c: C,",
+        "    @Inject(/* d */ D) d: D,",
+        "  ) {}",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const [b, c, d] = ast.program.body[0].body.body[0].params;
+    b.accessibility = c.accessibility = "public";
+    d.optional = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class A {",
+        "  constructor(",
+        "    // b",
+        "    @Inject(B)",
+        "    public readonly b: B,",
+        "    @Inject(/* c */ C)",
+        "    public readonly c: C,",
+        "    @Inject(/* d */ D)",
+        "    d?: D,",
+        "  ) {}",
         "}",
       ].join(eol),
     );

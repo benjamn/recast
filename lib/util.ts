@@ -220,6 +220,9 @@ function expandLoc(
   }
 }
 
+// The .loc information that fixFaultyLocations took from exported declarations.
+export const exportedLocs = new WeakMap<object, Loc>();
+
 export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
@@ -242,6 +245,14 @@ export function fixFaultyLocations(node: any, lines: Lines) {
   fixForLoopHead(node, lines);
   fixTemplateLiteral(node, lines);
 
+  if (node.type === "AssignmentPattern" && node.left.decorators) {
+    // Babel gives the decorators of a parameter with both a type and a default
+    // value to the left side, and starts the AssignmentPattern after them.
+    node.left.decorators.forEach(function (decorator: Printable) {
+      expandLoc(loc, decorator.loc);
+    });
+  }
+
   if (loc && node.decorators) {
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the decorated node) so that it includes node.decorators.
@@ -255,7 +266,10 @@ export function fixFaultyLocations(node: any, lines: Lines) {
 
     // Nullify .loc information for the child declaration so that we never
     // try to reprint it without also reprinting the export declaration.
-    node.declaration.loc = null;
+    if (node.declaration.loc) {
+      exportedLocs.set(node.declaration, node.declaration.loc);
+      node.declaration.loc = null;
+    }
 
     // Expand the .loc of the node responsible for printing the decorators
     // (here, the export declaration) so that it includes node.decorators.
@@ -478,6 +492,22 @@ export function isCommentToken(token: Token | null | undefined) {
   return type === "CommentLine" || type === "CommentBlock";
 }
 
+// Comments are not syntax. Skip them so that a comment between a node and its
+// opening parenthesis does not hide the parenthesis from hasParens.
+export function indexOfTokenBefore(tokens: any[], index: number) {
+  do {
+    index--;
+  } while (index > 0 && isCommentToken(tokens[index]));
+  return index;
+}
+
+export function indexOfTokenAfter(tokens: any[], index: number) {
+  do {
+    index++;
+  } while (isCommentToken(tokens[index]));
+  return index;
+}
+
 // Whether the source of an identifier looks like `x!: T`.
 export function hasDefiniteToken({ loc, typeAnnotation }: any): boolean {
   return (
@@ -564,7 +594,21 @@ export function canOmitFunctionTypeParens(node: any) {
     return false;
   }
 
-  switch (param.typeAnnotation.type) {
+  let { typeAnnotation } = param;
+  if (typeAnnotation.type === "TypeofTypeAnnotation") {
+    do {
+      typeAnnotation = typeAnnotation.argument;
+    } while (typeAnnotation.type === "TypeofTypeAnnotation");
+    switch (typeAnnotation.type) {
+      // `typeof (A[]) => B` means `typeof ((A[]) => B)`.
+      case "ArrayTypeAnnotation":
+      case "IndexedAccessType":
+      case "OptionalIndexedAccessType":
+        return false;
+    }
+  }
+
+  switch (typeAnnotation.type) {
     // For example, `A | B => C` means `A | (B => C)`.
     case "FunctionTypeAnnotation":
     case "IntersectionTypeAnnotation":
@@ -574,6 +618,12 @@ export function canOmitFunctionTypeParens(node: any) {
     default:
       return true;
   }
+}
+
+// The parts of a Flow enum are not Printable in ast-types, and it doesn't know
+// the ones that only flow-parser has.
+export function isEnumPart(node: any) {
+  return /^Enum\w*(Body|Member)$/.test(node.type);
 }
 
 // Whether an arrow function can be printed as `a => a` instead of

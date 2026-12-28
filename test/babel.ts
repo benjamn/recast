@@ -495,6 +495,26 @@ describe("Babel", function () {
     );
   });
 
+  it("keeps the semicolon of a replaced directive", function () {
+    const replace = (code: string[]) => {
+      const ast = recast.parse(code.join(eol), parseOptions);
+      const body = ast.program.body[0].body || ast.program;
+      body.directives[0] = b.directive(b.directiveLiteral("use client"));
+      return recast.print(ast).code;
+    };
+
+    // Without the semicolon, this would call the string.
+    assert.strictEqual(
+      replace(['"use strict";', "(function () {})();"]),
+      ['"use client";', "(function () {})();"].join(eol),
+    );
+    assert.strictEqual(replace(['"use strict"; f();']), '"use client"; f();');
+    assert.strictEqual(
+      replace(["function f() {", '  "use strict"; g();', "}"]),
+      ["function f() {", '  "use client"; g();', "}"].join(eol),
+    );
+  });
+
   it("should print typescript class elements modifiers", function () {
     const code = ["class A {", "  x;", "}"].join(eol);
 
@@ -522,6 +542,33 @@ describe("Babel", function () {
     assert.strictEqual(
       recast.print(ast).code,
       "!(options || !options.bidirectional);",
+    );
+  });
+
+  // See issue #557.
+  it("should print decorators added to an exported class", function () {
+    function check(code: string, columns: number[], expected: string[]) {
+      const ast = recast.parse(code, parseOptions);
+      const { declaration } = ast.program.body[0];
+      const { loc, decorators = [] } = declaration;
+      assert.deepStrictEqual([loc.start.column, loc.end.column], columns);
+      declaration.decorators = [
+        ...decorators,
+        b.decorator(b.identifier("added")),
+      ];
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+    }
+
+    check("export class A {}", [7, 17], ["@added", "export class A {}"]);
+    check(
+      "@d export class A {}",
+      [0, 20],
+      ["@d", "@added", "export class A {}"],
+    );
+    check(
+      "export default @d class A {}",
+      [15, 28],
+      ["@d", "@added", "export default class A {}"],
     );
   });
 
