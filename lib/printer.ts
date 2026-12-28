@@ -1127,7 +1127,7 @@ function genericPrintNoParens(
       );
 
     case "Directive": // Babel 6
-      return path.call(print, "value");
+      return concat([path.call(print, "value"), ";"]);
 
     case "DirectiveLiteral": // Babel 6
       return fromString(
