@@ -812,7 +812,11 @@ const lineTerminatorSeqExp =
 
 // Whether the last character is a backslash that is not itself escaped.
 function endsWithBackslashEscape(string: string) {
-  return /\\*$/.exec(string)![0].length % 2 === 1;
+  let count = 0;
+  while (count < string.length && string[string.length - 1 - count] === "\\") {
+    ++count;
+  }
+  return count % 2 === 1;
 }
 
 // The U+2028 or U+2029 before each line of the given string. Most strings have
