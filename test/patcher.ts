@@ -1731,3 +1731,104 @@ describe("cast-delimiters-and-comments", function () {
     );
   }
 });
+
+describe("cast-import-delimiters", function () {
+  for (const parserName of [
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    for (const method of ["print", "prettyPrint"] as const) {
+      it(
+        parserName +
+          " " +
+          method +
+          " distinguishes import delimiters from casts",
+        function () {
+          for (const tokens of [true, false]) {
+            for (const grouped of [false, true]) {
+              const source = grouped
+                ? 'import(/** @type {string} */ ("x"));'
+                : 'import /** @type {string} */ ("x");';
+              const ast = recast.parse(source, { parser, tokens });
+              const expression = ast.program.body[0].expression;
+              const value = expression.source || expression.arguments[0];
+              value.value = "y";
+              const output = recast[method](ast).code;
+              assert.strictEqual((output.match(/@type/g) || []).length, 1);
+              if (grouped) {
+                assert.match(output, /@type \{string\} \*\/\s*\("y"\)/);
+              } else {
+                assert.doesNotMatch(
+                  output,
+                  /import\(\s*\/\*\* @type \{string\} \*\/\s*\(/,
+                );
+                assert.doesNotMatch(
+                  recast.prettyPrint(b.expressionStatement(value)).code,
+                  /@type \{string\} \*\/\s*\(/,
+                );
+              }
+              recast.parse(output, { parser });
+            }
+          }
+        },
+      );
+    }
+  }
+});
+
+describe("cast-required-parentheses", function () {
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    for (const method of ["print", "prettyPrint"] as const) {
+      it(
+        parserName +
+          " " +
+          method +
+          " keeps comments within a precedence-required cast",
+        function () {
+          for (const inside of [
+            "/* inside */ value + 1",
+            "value + 1 /* inside */",
+            "// inside\nvalue + 1",
+            "value + 1 // inside\n",
+          ]) {
+            const ast = recast.parse(
+              "const result = /* outside */ /** @type {number} */ (" +
+                inside +
+                ") * 2;",
+              { parser },
+            );
+            const operand = ast.program.body[0].declarations[0].init.left;
+            operand.left.name = "other";
+            for (const root of [
+              ast,
+              b.program([
+                b.expressionStatement(ast.program.body[0].declarations[0].init),
+              ]),
+            ]) {
+              const output = recast[method](root).code;
+              assert.match(
+                output,
+                /\/\* outside \*\/[\s\S]*@type \{number\} \*\/\s*\([^)]*inside[^)]*\)\s*\* 2/,
+              );
+              assert.doesNotMatch(output, /@type \{number\} \*\/\s*\(\s*\(/);
+              assert.strictEqual((output.match(/inside/g) || []).length, 1);
+              recast.parse(output, { parser });
+            }
+          }
+        },
+      );
+    }
+  }
+});

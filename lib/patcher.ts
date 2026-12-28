@@ -312,7 +312,7 @@ export function getReprinter(path: FastPathInstance) {
     (reprint) => !isCommentOutside(reprint.oldPath.getValue(), origLoc),
   );
 
-  return function (print: ReprintFunction) {
+  return function (print: ReprintFunction, parenthesizedByComments = false) {
     const patcher = new Patcher(lines);
 
     // An export declaration prints the decorators of its class before the
@@ -387,7 +387,7 @@ export function getReprinter(path: FastPathInstance) {
     // guaranteed to contain all the reprinted nodes and comments.
     const patchedLines = patcher.get(origLoc).indentTail(-orig.loc.indent);
 
-    if (path.needsParens()) {
+    if (!parenthesizedByComments && path.needsParens()) {
       return linesModule.concat(["(", patchedLines, ")"]);
     }
 

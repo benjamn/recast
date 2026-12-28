@@ -4,7 +4,7 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
-import type { PrintFunction } from "./printer";
+import type { PrintFunction, ReprintFunction } from "./printer";
 import { Lines, concat } from "./lines";
 import {
   comparePos,
@@ -52,6 +52,7 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
       }
       break;
     case "IfStatement":
+    case "ImportExpression":
     case "WhileStatement":
     case "WithStatement":
     case "SwitchStatement":
@@ -710,7 +711,7 @@ function getCastBoundary(path: FastPathInstance) {
   const value = path.getValue();
   const loc = value?.loc as (TokenizedLoc & { lines?: Lines }) | undefined;
   const tokens = loc?.tokens;
-  if (!tokens || !isExpressionPosition(path) || path.needsParens()) {
+  if (!tokens || !isExpressionPosition(path)) {
     return;
   }
 
@@ -814,11 +815,14 @@ export function isInLoopHead(path: FastPathInstance) {
 
 export function printComments(
   path: FastPathInstance,
-  print: PrintFunction,
+  print: ReprintFunction,
 ): Lines {
   const value = path.getValue();
-  let innerLines = print(path);
   const cast = getCastBoundary(path);
+  const innerLines = print(
+    path,
+    cast ? { avoidRootParens: true, parenthesizedByComments: true } : undefined,
+  );
   const comments =
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");

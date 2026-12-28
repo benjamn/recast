@@ -28,6 +28,8 @@ const isObject = types.builtInTypes.object;
 export interface PrintOptions {
   includeComments?: boolean;
   avoidRootParens?: boolean;
+  // A preserved cast wraps its operand and in-boundary comments together.
+  parenthesizedByComments?: boolean;
   // Whether to add the semicolon that a clause may be missing if its original
   // source is reused.
   addClauseSemicolon?: boolean;
@@ -133,9 +135,13 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   function makePrintFunctionWith(
     options: PrintOptions,
     overrides: PrintOptions,
-  ): PrintFunction {
+  ): ReprintFunction {
     options = Object.assign({}, options, overrides);
-    return (path) => print(path, options);
+    return (path, extraOptions) =>
+      print(
+        path,
+        extraOptions ? Object.assign({}, options, extraOptions) : options,
+      );
   }
 
   function print(path: FastPathInstance, options?: PrintOptions): Lines {
@@ -182,7 +188,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
         // such nodes using their original source.
         options.addClauseSemicolon && isClause(path)
         ? reprintClause(path, reprinter, print)
-        : reprinter(print)
+        : reprinter(print, options.parenthesizedByComments)
       : genericPrint(
           path,
           config,
@@ -190,6 +196,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           makePrintFunctionWith(options, {
             includeComments: true,
             avoidRootParens: false,
+            parenthesizedByComments: false,
             addClauseSemicolon: true,
           }),
         );
@@ -227,7 +234,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      return printComments(path, (path) => {
+      return printComments(path, (path, overrides) => {
         rememberSource(path);
 
         return genericPrint(
@@ -236,6 +243,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           {
             includeComments: true,
             avoidRootParens: false,
+            ...overrides,
           },
           printGenerically,
         );
