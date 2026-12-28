@@ -1,11 +1,7 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import { isInLoopHead, printComments } from "./comments";
-import FastPath, {
-  FastPathInstance,
-  isArrowFunctionType,
-  isObjectTypeMethod,
-} from "./fast-path";
+import FastPath, { FastPathInstance } from "./fast-path";
 import {
   concat,
   fromJSXText,
@@ -21,6 +17,12 @@ import {
 } from "./options";
 import { getReprinter } from "./patcher";
 import * as util from "./util";
+import {
+  decoratedClassNeedsParens,
+  isArrowFunctionType,
+  isObjectTypeMethod,
+  needsTwoPairsOfParens,
+} from "./precedence";
 const namedTypes = types.namedTypes;
 const isString = types.builtInTypes.string;
 const isObject = types.builtInTypes.object;
@@ -170,7 +172,9 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       parent.value === value &&
       typeof value.value === "string" &&
       (parent as any).original?.value !== value.original;
-    const reprinter = movedString ? undefined : getReprinter(path);
+    const reprinter = movedString
+      ? undefined
+      : getReprinter(path, options.avoidRootParens);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -206,7 +210,9 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     sourceLines = null;
 
-    const lines = print(FastPath.from(ast), {
+    const path = FastPath.from(ast);
+    path.changes = new Map();
+    const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
     });
@@ -270,33 +276,37 @@ function genericPrint(
 
   const node = path.getValue();
   const parts = [];
+  // The node keeps one frame while its children are printed and its own
+  // parentheses are decided: see FastPath#hold.
+  const outer = path.hold();
   const linesWithoutParens = genericPrintNoParens(path, config, printPath);
 
   if (!node || linesWithoutParens.isEmpty()) {
+    path.held = outer;
     return linesWithoutParens;
   }
 
   let shouldAddParens = false;
   const decoratorsLines = printDecorators(path, printPath);
 
-  if (decoratorsLines.isEmpty()) {
-    // Nodes with decorators can't have parentheses, so we can avoid
-    // computing path.needsParens() except in this case.
-    if (!options.avoidRootParens) {
-      shouldAddParens = path.needsParens();
-    }
-  } else {
-    parts.push(decoratorsLines);
+  if (!options.avoidRootParens) {
+    shouldAddParens = decoratorsLines.isEmpty()
+      ? path.needsParens()
+      : decoratedClassNeedsParens(path);
   }
+  parts.push(decoratorsLines);
+
+  const pairs = shouldAddParens && needsTwoPairsOfParens(path) ? 2 : 1;
+  path.held = outer;
 
   if (shouldAddParens) {
-    parts.unshift("(");
+    parts.unshift("(".repeat(pairs));
   }
 
   parts.push(linesWithoutParens);
 
   if (shouldAddParens) {
-    parts.push(")");
+    parts.push(")".repeat(pairs));
   }
 
   return concat(parts);
@@ -1823,7 +1833,9 @@ function genericPrintNoParens(
       return concat([path.call(print, "elementType"), "[]"]);
 
     case "TupleTypeAnnotation": {
-      const printed = path.map(print, "types");
+      // The tuples of flow-parser have elementTypes.
+      const name = n.types ? "types" : "elementTypes";
+      const printed = path.map(print, name);
       const joined = fromString(", ").join(printed);
       const dangling = printDanglingComments(path, print);
       const oneLine =
@@ -1860,13 +1872,13 @@ function genericPrintNoParens(
           }
           parts.push(lines);
           if (
-            i < n.types.length - 1 ||
+            i < n[name].length - 1 ||
             (!oneLine && util.isTrailingCommaEnabled(options, "arrays"))
           )
             parts.push(",");
           if (!oneLine) parts.push("\n");
         }
-      }, "types");
+      }, name);
 
       if (oneLine && options.arrayBracketSpacing) {
         parts.push(" ]");
@@ -2008,6 +2020,9 @@ function genericPrintNoParens(
         // Babel parses `?A => B` as `(?A) => B`.
         parent?.type === "NullableTypeAnnotation" ||
         params.length > 1 ||
+        // The source of `typeof (A)` would continue with the arrow.
+        (n.params[0]?.typeAnnotation.type === "TypeofTypeAnnotation" &&
+          /^(typeof\s*)+\(/.test(params.toString())) ||
         !printDanglingComments(path, print).isEmpty();
 
       parts.push(
