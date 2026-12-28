@@ -34,6 +34,8 @@ export class Lines {
   public readonly name: string | null;
   private mappings: Mapping[] = [];
   private cachedTabWidth: number | void = void 0;
+  // The later lines of the comments in the source, set by the parser.
+  private commentLines: Set<number> | undefined;
 
   constructor(
     private infos: LineInfo[],
@@ -296,6 +298,16 @@ export class Lines {
     }
   }
 
+  // Marks lines firstLine..lastLine (1-based, inclusive) as the later lines
+  // of a comment, which guessTabWidth leaves out. Like lockIndentation, this
+  // is only for use by the parser, before the Lines are shared.
+  markCommentLines(firstLine: number, lastLine: number) {
+    const commentLines = (this.commentLines ||= new Set());
+    for (let line = firstLine; line <= lastLine; ++line) {
+      commentLines.add(line);
+    }
+  }
+
   // The whitespace that line (1-based) starts with in the source, where a tab
   // is still a tab.
   getLeadingWhitespace(line: number) {
@@ -323,6 +335,12 @@ export class Lines {
       // Whitespace-only lines don't tell us much about the likely tab
       // width of this code.
       if (isOnlyWhitespace(sliced)) {
+        continue;
+      }
+
+      // Neither do the later lines of a comment, which are often indented
+      // by one more space than the line that opens it, as in JSDoc comments.
+      if (this.commentLines?.has(line)) {
         continue;
       }
 

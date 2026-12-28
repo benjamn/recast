@@ -67,6 +67,15 @@ export function parse(source: string, options?: Partial<Options>) {
     delete ast.comments;
   }
 
+  // The later lines of a comment don't follow the indentation of the code,
+  // so guessTabWidth should not count them.
+  comments.forEach(function (comment) {
+    const loc = comment.loc;
+    if (loc && loc.end.line > loc.start.line) {
+      lines.markCommentLines(loc.start.line + 1, loc.end.line);
+    }
+  });
+
   if (ast.loc) {
     // If the source was empty, some parsers give loc.{start,end}.line
     // values of 0, instead of the minimum of 1.
