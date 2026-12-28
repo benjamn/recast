@@ -3720,11 +3720,12 @@ function getPossibleRaw(
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
-  if (extra && typeof extra.raw === "string" && value == extra.rawValue) {
+  if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
     return extra.raw;
   }
 
-  if (node.type === "Literal") {
+  // A string matching the old source (e.g. "123" for 123) still needs quotes.
+  if (node.type === "Literal" && typeof value !== "string") {
     const raw = (node as typeof extra).raw;
     if (typeof raw === "string" && value == raw) {
       return raw;
