@@ -242,6 +242,9 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// The location of the node that is being replaced by the lines being printed.
+let replacedLoc: any = null;
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -296,16 +299,27 @@ export function getReprinter(path: FastPathInstance) {
         patcher.deleteComments(oldNode);
       }
 
-      let newLines = print(reprint.newPath, {
-        includeComments: needToPrintNewPathWithComments,
-        // If the oldNode we're replacing already had parentheses, we may
-        // not need to print the new node with any extra parentheses,
-        // because the existing parentheses will suffice. However, if the
-        // newNode has a different type than the oldNode, let the printer
-        // decide if reprint.newPath needs parentheses, as usual.
-        avoidRootParens:
-          oldNode.type === newNode.type && reprint.oldPath.hasParens(),
-      }).indentTail(oldNode.loc.indent);
+      // The tail of newLines is about to be indented by tailIndent, so that is
+      // also what must be stripped from any reused nodes inside newNode whose
+      // indentation comes from the same line as that of oldNode.
+      const oldReplacedLoc = replacedLoc;
+      replacedLoc = oldNode.loc;
+
+      let newLines: Lines;
+      try {
+        newLines = print(reprint.newPath, {
+          includeComments: needToPrintNewPathWithComments,
+          // If the oldNode we're replacing already had parentheses, we may
+          // not need to print the new node with any extra parentheses,
+          // because the existing parentheses will suffice. However, if the
+          // newNode has a different type than the oldNode, let the printer
+          // decide if reprint.newPath needs parentheses, as usual.
+          avoidRootParens:
+            oldNode.type === newNode.type && reprint.oldPath.hasParens(),
+        }).indentTail(oldNode.loc.tailIndent ?? oldNode.loc.indent);
+      } finally {
+        replacedLoc = oldReplacedLoc;
+      }
 
       // A line break directly after throw is a syntax error.
       if (
@@ -339,7 +353,12 @@ export function getReprinter(path: FastPathInstance) {
 
     // Recall that origLoc is the .loc of an ancestor node that is
     // guaranteed to contain all the reprinted nodes and comments.
-    const patchedLines = patcher.get(origLoc).indentTail(-orig.loc.indent);
+    const indent =
+      replacedLoc?.lines === orig.loc.lines &&
+      replacedLoc.indentLine === orig.loc.indentLine
+        ? replacedLoc.tailIndent
+        : orig.loc.indent;
+    const patchedLines = patcher.get(origLoc).indentTail(-indent);
 
     if (path.needsParens()) {
       return linesModule.concat(["(", patchedLines, ")"]);

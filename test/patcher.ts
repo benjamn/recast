@@ -155,10 +155,38 @@ describe("patcher", function () {
       ].join(eol),
     );
 
-    // Reuse the source of a node outside of the chain.
+    // Reuse the arguments of a call that is itself reprinted.
+    const extended = parseChain();
+    extended.state.arguments.push(b.identifier("baz"));
     assert.strictEqual(
-      recast.print(parseChain().state.arguments[1]).code,
-      ["{", '    foo: "bar"', "}"].join(eol),
+      recast.print(extended.file).code,
+      [...code.slice(0, 3), "      }, baz)", "      .then(callback);"].join(
+        eol,
+      ),
+    );
+
+    // The same for a call inside of a node that is indented like its line.
+    const nested = parse(
+      [
+        "promise",
+        "    .then(() => object",
+        "        .state({",
+        "            foo: 1",
+        "        }));",
+      ].join(eol),
+    );
+    nested.program.body[0].expression.arguments[0].body.arguments.push(
+      b.identifier("baz"),
+    );
+    assert.strictEqual(
+      recast.print(nested).code,
+      [
+        "promise",
+        "    .then(() => object",
+        "        .state({",
+        "            foo: 1",
+        "        }, baz));",
+      ].join(eol),
     );
   });
 

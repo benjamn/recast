@@ -195,6 +195,8 @@ interface TreeCopierType {
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
+  indentLine: number;
+  tailIndent: number;
   continuations: Map<number, number>;
   bodyLine: number;
   seen: Map<object, any>;
@@ -217,6 +219,8 @@ const TreeCopier = function TreeCopier(
   this.startTokenIndex = 0;
   this.endTokenIndex = tokens.length;
   this.indent = 0;
+  this.indentLine = 0;
+  this.tailIndent = 0;
   this.continuations = findContinuations(lines, tokens);
   this.bodyLine = 0;
   this.seen = new Map();
@@ -318,8 +322,9 @@ TCp.copy = function (node) {
 
   const loc = node.loc;
   const oldIndent = this.indent;
+  const oldIndentLine = this.indentLine;
+  const oldTailIndent = this.tailIndent;
   const oldBodyLine = this.bodyLine;
-  let newIndent = oldIndent;
 
   const type = node.type;
   if (loc) {
@@ -335,7 +340,8 @@ TCp.copy = function (node) {
       type === "CommentLine" ||
       this.lines.isPrecededOnlyByWhitespace(loc.start)
     ) {
-      newIndent = this.indent = loc.start.column;
+      this.indent = this.tailIndent = loc.start.column;
+      this.indentLine = loc.start.line;
     } else {
       // A node in the middle of a line can still be indented further than its
       // closest ancestor that starts a line, as in a chain of method calls:
@@ -358,7 +364,7 @@ TCp.copy = function (node) {
         column < (this.continuations.get(line) ?? 0) &&
         lineIndent === this.lines.getIndentAt(loc.end.line)
       ) {
-        newIndent = this.indent = lineIndent;
+        this.tailIndent = lineIndent;
       }
     }
 
@@ -366,7 +372,11 @@ TCp.copy = function (node) {
     // as a complete list of source tokens.
     loc.lines = this.lines;
     loc.tokens = this.tokens;
-    loc.indent = newIndent;
+    loc.indent = this.indent;
+    // The line that has this indentation, and the indentation to give to the
+    // lines of a new node that replaces this one. See getReprinter.
+    loc.indentLine = this.indentLine;
+    loc.tailIndent = this.tailIndent;
 
     // Set loc.start.token and loc.end.token such that
     // loc.tokens.slice(loc.start.token, loc.end.token) returns a list of
@@ -411,6 +421,8 @@ TCp.copy = function (node) {
   }
 
   this.indent = oldIndent;
+  this.indentLine = oldIndentLine;
+  this.tailIndent = oldTailIndent;
   this.bodyLine = oldBodyLine;
   this.startTokenIndex = oldStartTokenIndex;
   this.endTokenIndex = oldEndTokenIndex;
