@@ -492,6 +492,22 @@ export function isCommentToken(token: Token | null | undefined) {
   return type === "CommentLine" || type === "CommentBlock";
 }
 
+// Comments are not syntax. Skip them so that a comment between a node and its
+// opening parenthesis does not hide the parenthesis from hasParens.
+export function indexOfTokenBefore(tokens: any[], index: number) {
+  do {
+    index--;
+  } while (index > 0 && isCommentToken(tokens[index]));
+  return index;
+}
+
+export function indexOfTokenAfter(tokens: any[], index: number) {
+  do {
+    index++;
+  } while (isCommentToken(tokens[index]));
+  return index;
+}
+
 // Whether the source of an identifier looks like `x!: T`.
 export function hasDefiniteToken({ loc, typeAnnotation }: any): boolean {
   return (
@@ -578,7 +594,21 @@ export function canOmitFunctionTypeParens(node: any) {
     return false;
   }
 
-  switch (param.typeAnnotation.type) {
+  let { typeAnnotation } = param;
+  if (typeAnnotation.type === "TypeofTypeAnnotation") {
+    do {
+      typeAnnotation = typeAnnotation.argument;
+    } while (typeAnnotation.type === "TypeofTypeAnnotation");
+    switch (typeAnnotation.type) {
+      // `typeof (A[]) => B` means `typeof ((A[]) => B)`.
+      case "ArrayTypeAnnotation":
+      case "IndexedAccessType":
+      case "OptionalIndexedAccessType":
+        return false;
+    }
+  }
+
+  switch (typeAnnotation.type) {
     // For example, `A | B => C` means `A | (B => C)`.
     case "FunctionTypeAnnotation":
     case "IntersectionTypeAnnotation":
