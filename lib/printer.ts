@@ -1,6 +1,11 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
-import { isInLoopHead, isNewlyExported, printComments } from "./comments";
+import {
+  isInLoopHead,
+  isNewlyExported,
+  printComments,
+  printLeadingComment,
+} from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
 import {
   concat,
@@ -3140,7 +3145,7 @@ function printStatementSequence(
   options: NormalizedOptions,
   print: PrintFunction,
 ) {
-  const filtered: { node: any; printed: Lines }[] = [];
+  const filtered: { node: any; printed: Lines; commentLines: number }[] = [];
   let sawComment = false;
   let sawStatement = false;
 
@@ -3183,6 +3188,7 @@ function printStatementSequence(
     filtered.push({
       node: stmt,
       printed: print(stmtPath),
+      commentLines: countLeadingCommentLines(stmtPath, print),
     });
   });
 
@@ -3203,7 +3209,7 @@ function printStatementSequence(
   filtered.forEach(function (info, i) {
     const printed = info.printed;
     const stmt = info.node;
-    const multiLine = printed.length > 1;
+    const multiLine = printed.length - info.commentLines > 1;
     const notFirst = i > 0;
     const notLast = i < len - 1;
     let leadingSpace;
@@ -3261,6 +3267,43 @@ function printStatementSequence(
   });
 
   return concat(parts);
+}
+
+// The lines that printComments puts above a statement for its leading
+// comments, and for those of a newly exported declaration, which go in
+// front of the export. They don't make a one-line statement multi-line.
+function countLeadingCommentLines(
+  stmtPath: FastPathInstance,
+  print: PrintFunction,
+) {
+  const stmt = stmtPath.getValue();
+  let count = 0;
+
+  function countComments(...names: string[]) {
+    stmtPath.each(
+      function (commentPath) {
+        if (types.getFieldValue(commentPath.getValue(), "leading")) {
+          count += printLeadingComment(commentPath, print).length - 1;
+        }
+      },
+      ...names,
+    );
+  }
+
+  if (namedTypes.Statement.check(stmt) && stmt.comments) {
+    countComments("comments");
+  }
+
+  const declaration = (stmt as any).declaration;
+  if (
+    declaration &&
+    declaration.comments &&
+    stmtPath.call(isNewlyExported, "declaration")
+  ) {
+    countComments("declaration", "comments");
+  }
+
+  return count;
 }
 
 // Directives are not part of the statement list in ASTs from Babel, so the

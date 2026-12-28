@@ -517,7 +517,7 @@ function printJSXComment(commentPath: FastPathInstance, print: PrintFunction) {
   return concat(["{/*", text, " */}"]);
 }
 
-function printLeadingComment(
+export function printLeadingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
 ) {
