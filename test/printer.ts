@@ -3342,6 +3342,55 @@ describe("printer", function () {
     );
   });
 
+  describe("import phases", function () {
+    const babelParser = {
+      parse: (source: string) =>
+        require("@babel/parser").parse(source, {
+          sourceType: "module",
+          tokens: true,
+          plugins: ["sourcePhaseImports", "deferredImportEvaluation"],
+        }),
+    };
+
+    [
+      'import source wasm from "./a.wasm";',
+      'import defer * as ns from "./a.js";',
+      'import source from "./a.js";',
+      'import defer from "./a.js";',
+      'import.source("./a.wasm");',
+      'import.defer("./a.js");',
+    ].forEach((code) => {
+      it(`prints ${code}`, function () {
+        const ast = parse(code, { parser: babelParser });
+        assert.strictEqual(new Printer().printGenerically(ast).code, code);
+      });
+    });
+
+    it("prints phases parsed by typescript-eslint", function () {
+      const code = [
+        'import defer * as ns from "./a.js";',
+        'import.defer("./a.js");',
+      ].join(eol);
+      const ast = parse(code, {
+        parser: require("@typescript-eslint/parser"),
+      });
+      assert.strictEqual(new Printer().printGenerically(ast).code, code);
+    });
+
+    it("keeps them when another part of the declaration changes", function () {
+      const ast = parse('import defer * as ns from "./a.json";', {
+        parser: babelParser,
+      });
+      ast.program.body[0].attributes = [
+        b.importAttribute(b.identifier("type"), b.literal("json")),
+      ];
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        'import defer * as ns from "./a.json" with { type: "json" };',
+      );
+    });
+  });
+
   describe("import attributes stored in `attributes`", function () {
     // The version of @babel/parser used in these tests only knows about
     // `assertions`, but acorn produces the ESTree `attributes` array that
