@@ -704,6 +704,42 @@ describe("type syntax", function () {
     );
   });
 
+  it("prints parameters that become the `this` parameter or stop being it", () => {
+    [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+      (options) => {
+        const checkMove = (
+          source: string,
+          move: (fun: any) => void,
+          expected: string,
+        ) => {
+          const ast = parse(`type F = ${source};`, options);
+          move(ast.program.body[0].right);
+          assert.strictEqual(
+            new Printer().print(ast).code,
+            `type F = ${expected};`,
+          );
+        };
+        const toThis = (fun: any) => {
+          fun.this = fun.params.shift();
+        };
+        const fromThis = (fun: any) => {
+          fun.params.unshift(fun.this);
+          fun.this = null;
+        };
+        const swap = (fun: any) => {
+          [fun.this, fun.params[0]] = [fun.params[0], fun.this];
+        };
+
+        checkMove("(T, a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("(t: T, a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("((T), a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("(this: T, a: A) => U", fromThis, "(T, a: A) => U");
+        checkMove("(this: T, a: A) => U", swap, "(this: A, T) => U");
+        checkMove("(this: T, A) => U", swap, "(this: A, T) => U");
+      },
+    );
+  });
+
   it("prints the mixins of declared classes", () => {
     check(
       "declare class A extends B mixins C, D<T> {}",

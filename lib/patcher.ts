@@ -5,6 +5,7 @@ const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
 const Comment = types.namedTypes.Comment;
 const Expression = types.namedTypes.Expression;
+const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
@@ -31,7 +32,9 @@ const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 const isString = types.builtInTypes.string;
 const isEnumerable = Object.prototype.propertyIsEnumerable;
-const riskyAdjoiningCharExp = /[0-9a-z_$]/i;
+// Lines.charAt returns one UTF-16 code unit, so either half of an astral
+// identifier can appear at the edge of a replacement.
+const riskyAdjoiningCharExp = /[$\p{ID_Continue}\p{Surrogate}]/u;
 
 type Comment = types.namedTypes.Comment;
 type Lines = linesModule.Lines;
@@ -242,6 +245,18 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// The source of the `this` parameter of a Flow function type starts with the
+// word this, which is not in its node, so it can't be used for another
+// parameter, or the other way around.
+function canReuseFunctionTypeParam(path: FastPathInstance, orig: any) {
+  const typeLoc = orig.typeAnnotation?.loc;
+  const wasThis =
+    !orig.name &&
+    Boolean(typeLoc) &&
+    comparePos(orig.loc.start, typeLoc.start) < 0;
+  return wasThis === (path.getName() === "this");
+}
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -260,6 +275,13 @@ export function getReprinter(path: FastPathInstance) {
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
     !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (
+    types.namedTypes.FunctionTypeParam.check(node) &&
+    !canReuseFunctionTypeParam(path, orig)
   ) {
     return;
   }
@@ -578,6 +600,45 @@ function lacksArrowParens(path: FastPathInstance) {
   return !!nextToken && nextToken.value === "=>";
 }
 
+// Whether the parent continues this expression with a property, arguments, type
+// arguments, a template literal or `!`.
+function isFollowedByAccess(path: FastPathInstance) {
+  const node = path.getValue();
+  const parent = path.getParentNode();
+  switch (parent && parent.type) {
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return parent.object === node;
+    case "CallExpression":
+    case "OptionalCallExpression":
+    case "NewExpression":
+      return parent.callee === node;
+    case "TaggedTemplateExpression":
+      return parent.tag === node;
+    case "TSNonNullExpression":
+    case "TSInstantiationExpression":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Whether the source of a new expression looks like `new A` instead of
+// `new A()`.
+function lacksArguments(node: any) {
+  if (node.arguments.length > 0 || !node.loc?.tokens) {
+    return false;
+  }
+
+  // The arguments come after the callee, so the `()` in `new new A()` belongs
+  // to the inner expression.
+  const [open, close] = node.loc.tokens
+    .slice(node.callee.loc.end.token, node.loc.end.token)
+    .filter((token: any) => !isCommentToken(token))
+    .slice(-2);
+  return open?.value !== "(" || close?.value !== ")";
+}
+
 function findChildReprints(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
@@ -619,6 +680,18 @@ function findChildReprints(
     lacksArrowParens(oldPath) &&
     (!canOmitArrowParens(newNode) ||
       hasNewComments(newNode.params[0], oldNode.params[0]))
+  ) {
+    return false;
+  }
+
+  // Without its own `()`, `new A` would take the arguments or the property
+  // that follows it, as in `new A.b`. That can't happen when the source around
+  // it is kept, as in `new new A`.
+  if (
+    NewExpression.check(newNode) &&
+    !oldPath.getParentNode() &&
+    isFollowedByAccess(newPath) &&
+    lacksArguments(oldNode)
   ) {
     return false;
   }
