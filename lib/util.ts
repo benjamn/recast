@@ -220,6 +220,43 @@ function expandLoc(
   }
 }
 
+// Babel includes the predicate of a function in the .loc of its return type, and
+// for `declare function` in the .loc of the name and its type. End them after
+// the type, so that reusing their source doesn't print the predicate twice.
+function fixFlowPredicate(node: any, lines: Lines) {
+  const start = node.predicate.loc?.start;
+  if (!start) return;
+
+  let nodes = [node.returnType];
+  let type = node.returnType?.typeAnnotation;
+  if (node.type === "DeclareFunction") {
+    const typeAnnotation = node.id?.typeAnnotation;
+    const functionType = typeAnnotation?.typeAnnotation;
+    nodes = [node.id, typeAnnotation, functionType];
+    type = functionType?.returnType;
+  }
+  if (!type?.loc) return;
+
+  // The .loc of a type leaves out the parentheses around it.
+  const end = copyPos(type.loc.end);
+  const [closing] = lines
+    .sliceString(end, start, {
+      reuseWhitespace: false,
+      useTabs: false,
+      lineTerminator: "\n",
+    })
+    .match(/^(?:(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\))*/)!;
+  for (let i = closing.length; i > 0; --i) {
+    lines.nextPos(end);
+  }
+
+  nodes.forEach(function (child) {
+    if (child?.loc && comparePos(child.loc.end, start) > 0) {
+      child.loc.end = copyPos(end);
+    }
+  });
+}
+
 // The .loc information that fixFaultyLocations took from exported declarations.
 export const exportedLocs = new WeakMap<object, Loc>();
 
@@ -233,6 +270,10 @@ export function fixFaultyLocations(node: any, lines: Lines) {
     if (loc.end.line < 1) {
       loc.end.line = 1;
     }
+  }
+
+  if (node.predicate) {
+    fixFlowPredicate(node, lines);
   }
 
   if (node.type === "File") {
@@ -592,6 +633,12 @@ export function canOmitFunctionTypeParens(node: any) {
     default:
       return true;
   }
+}
+
+// The parts of a Flow enum are not Printable in ast-types, and it doesn't know
+// the ones that only flow-parser has.
+export function isEnumPart(node: any) {
+  return /^Enum\w*(Body|Member)$/.test(node.type);
 }
 
 // Whether an arrow function can be printed as `a => a` instead of

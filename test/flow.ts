@@ -17,6 +17,11 @@ describe("type syntax", function () {
     parser: require("flow-parser"),
   };
 
+  const flowParserWithEnums = {
+    parse: (source: string) =>
+      require("flow-parser").parse(source, { enums: true, tokens: true }),
+  };
+
   function check(source: string, parseOptions?: any) {
     parseOptions = parseOptions || esprimaParserParseOptions;
     const ast1 = parse(source, parseOptions);
@@ -655,6 +660,62 @@ describe("type syntax", function () {
     });
   });
 
+  it("prints enums", () => {
+    const enums = [
+      "enum E {\n  A,\n  B,\n}",
+      "enum E {\n  A = 1,\n  B = 2,\n}",
+      "enum E {\n  A = true,\n  B = false,\n}",
+      "enum E of string {\n  A = 'a',\n  ...\n}",
+      "enum E of boolean {\n  A = true,\n}",
+      "enum E of number {\n  A = 1,\n}",
+      "enum E of symbol {\n  A,\n}",
+      "enum E {}",
+      "enum E {\n  ...\n}",
+      "enum E {\n  // comment\n  A,\n}",
+      "enum E {\n  // comment\n}",
+      "enum E {\n  /* a */\n  // b\n}",
+      "enum E of string {\n  // comment\n}",
+      "enum E {\n  // comment\n  ...\n}",
+      "export enum E {\n  A,\n}",
+      "export default enum E {\n  A,\n}",
+    ].map((source) => source.split("\n").join(eol));
+    enums.forEach((source) => {
+      check(source, { parser: require("../parsers/flow") });
+      // ast-types can't compare the enums of flow-parser.
+      const ast = parse(source, { parser: flowParserWithEnums });
+      assert.strictEqual(printer.printGenerically(ast).code, source);
+    });
+  });
+
+  it("reprints a changed enum", () => {
+    const lines = ["enum E {", "  A = 1, // first", "  B   = 2,", "}"];
+    const ast = parse(lines.join(eol), { parser: require("../parsers/flow") });
+    ast.program.body[0].body.members[0].id.name = "C";
+    lines[1] = "  C = 1, // first";
+    assert.strictEqual(new Printer().print(ast).code, lines.join(eol));
+  });
+
+  it("keeps the comments of an inserted enum member", () => {
+    [require("../parsers/flow"), flowParserWithEnums].forEach((parser) => {
+      const [target, source] = [
+        ["enum E {", "  A,", "}"],
+        ["enum F {", "  // comment", "  B,", "}"],
+      ].map((lines) => parse(lines.join(eol), { parser }));
+      target.program.body[0].body.members.push(
+        source.program.body[0].body.members[0],
+      );
+      assert.strictEqual(
+        new Printer().print(target).code,
+        ["enum E {", "  A,", "  // comment", "  B,", "}"].join(eol),
+      );
+    });
+  });
+
+  it("prints BigInt literal types", () => {
+    check("type A = 1n | -2n;", { parser: flowParserWithEnums });
+    check("type A = 1n;", { parser: require("../parsers/flow") });
+  });
+
   it("prints predicates", () => {
     const babelFlow = { parser: require("../parsers/flow") };
     [flowParserParseOptions, babelFlow].forEach((options) => {
@@ -671,6 +732,93 @@ describe("type syntax", function () {
     });
     check(`function f(x): %checks {${eol}  return !!x;${eol}}`, babelFlow);
     check("const f = (x): %checks => !!x;", babelFlow);
+  });
+
+  it("reprints functions with predicates", () => {
+    [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+      (options) => {
+        const checkChange = (
+          source: string,
+          change: (declaration: any) => void,
+          expected: string,
+        ) => {
+          const ast = parse(source, options);
+          change(ast.program.body[0]);
+          assert.strictEqual(new Printer().print(ast).code, expected);
+        };
+        const parsePredicate = (source: string) =>
+          (parse(source, options).program.body[0] as any).predicate;
+        const remove = (fun: any) => {
+          fun.predicate = null;
+        };
+
+        checkChange(
+          "function f(x):  boolean  %checks { return !!x; }",
+          (fun) => {
+            fun.body.body[0].argument.argument.argument.name = "y";
+            fun.id.name = "g";
+            fun.params = [];
+          },
+          "function g():  boolean %checks { return !!y; }",
+        );
+        checkChange(
+          "function f(x): boolean %checks { return !!x; }",
+          remove,
+          "function f(x): boolean { return !!x; }",
+        );
+        checkChange(
+          "function f(x): boolean { return !!x; }",
+          (fun) => {
+            fun.predicate = parsePredicate(
+              "function g(x): boolean %checks { return !!x; }",
+            );
+          },
+          "function f(x): boolean %checks { return !!x; }",
+        );
+
+        checkChange(
+          "function f(x): ( A ) %checks { return !!x; }",
+          remove,
+          "function f(x): ( A ) { return !!x; }",
+        );
+        const comment = parse(
+          `function f(x): boolean // c${eol}  %checks { return !!x; }`,
+          options,
+        );
+        remove(comment.program.body[0]);
+        const { code } = new Printer().print(comment);
+        assert.strictEqual(
+          (parse(code, options).program.body[0] as any).predicate,
+          null,
+        );
+
+        const declared = "declare function f(x:  A): boolean %checks(x);";
+        checkChange(
+          declared,
+          (fun) => {
+            fun.id.name = "g";
+          },
+          "declare function g(x:  A): boolean %checks(x);",
+        );
+        checkChange(declared, remove, "declare function f(x:  A): boolean;");
+        checkChange(
+          declared,
+          (fun) => {
+            fun.predicate = parsePredicate(
+              "declare function g(y: A): boolean %checks(!y);",
+            );
+          },
+          "declare function f(x:  A): boolean %checks(!y);",
+        );
+        checkChange(
+          "declare function f(x:  A): boolean;",
+          (fun) => {
+            fun.predicate = parsePredicate(declared);
+          },
+          "declare function f(x:  A): boolean %checks(x);",
+        );
+      },
+    );
   });
 
   it("prints the `this` parameter of function types", () => {

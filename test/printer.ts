@@ -2727,6 +2727,32 @@ describe("printer", function () {
     assert.strictEqual(recast.print(ast).code, "4 + 5;");
   });
 
+  it("quotes a string value that matches the old literal's raw source", function () {
+    const ast = parse('const values = [123, true, null, "text"];');
+    const elements = ast.program.body[0].declarations[0].init.elements;
+    elements.forEach((literal: any) => {
+      literal.value = literal.raw;
+    });
+
+    const expected = 'const values = ["123", "true", "null", "\\"text\\""];';
+    assert.strictEqual(recast.print(ast).code, expected);
+    assert.strictEqual(recast.prettyPrint(ast).code, expected);
+  });
+
+  it("reuses extra.raw only while the literal value and type match", function () {
+    const ast = parse("const values = ['text', 123];");
+    const elements = ast.program.body[0].declarations[0].init.elements;
+    elements.forEach((literal: any) => {
+      literal.extra = { raw: literal.raw, rawValue: literal.value };
+    });
+    elements[1].value = "123";
+
+    assert.strictEqual(
+      recast.prettyPrint(ast).code,
+      "const values = ['text', \"123\"];",
+    );
+  });
+
   it("prints flow tuple type annotations correctly, respecting array options", function () {
     const code = [
       "type MyTupleType = [",

@@ -10,6 +10,7 @@ import {
   comparePos,
   fixFaultyLocations,
   isExportDeclaration,
+  isEnumPart,
   isShorthandProperty,
 } from "./util";
 
@@ -50,7 +51,10 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   fixFaultyLocations(node, lines);
 
   if (resultArray) {
-    if (n.Node.check(node) && n.SourceLocation.check(node.loc)) {
+    if (
+      (n.Node.check(node) || isEnumPart(node)) &&
+      n.SourceLocation.check(node.loc)
+    ) {
       // This reverse insertion sort almost always takes constant
       // time because we almost always (maybe always?) append the
       // nodes in order anyway.
@@ -79,7 +83,9 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (isArray.check(node)) {
     names = Object.keys(node);
   } else if (isObject.check(node)) {
-    names = types.getFieldNames(node);
+    names = isEnumPart(node)
+      ? ["id", "init", "members"]
+      : types.getFieldNames(node);
     if ((node as any).type === "FunctionTypeAnnotation") {
       // ast-types doesn't know the `this` parameter.
       names = [...names, "this"];
@@ -554,7 +560,8 @@ export function printComments(
   const value = path.getValue();
   const innerLines = print(path);
   const comments =
-    n.Node.check(value) && types.getFieldValue(value, "comments");
+    (n.Node.check(value) || (value && isEnumPart(value))) &&
+    types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
     return innerLines;
