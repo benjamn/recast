@@ -391,6 +391,15 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     gapEndPos = comment.loc.start;
   }
 
+  const en = tiesToBreak[0].enclosingNode;
+  // A blank line separates groups of comments between adjacent statements.
+  // At the top level, attach receives the Program itself, so en is
+  // absent. Other node pairs use the existing rules, including arguments.
+  const betweenStatements =
+    n.Statement.check(pn) &&
+    n.Statement.check(fn) &&
+    (!en || n.BlockStatement.check(en) || n.SwitchCase.check(en));
+
   while (
     indexOfFirstLeadingComment <= tieCount &&
     (comment = tiesToBreak[indexOfFirstLeadingComment]) &&
@@ -399,6 +408,15 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     (comment.type === "Line" || comment.type === "CommentLine") &&
     comment.loc.start.column > fn.loc!.start.column
   ) {
+    if (betweenStatements) {
+      const previousEnd =
+        indexOfFirstLeadingComment === 0
+          ? pn.loc!.end
+          : tiesToBreak[indexOfFirstLeadingComment - 1].loc.end;
+      if (comment.loc.start.line > previousEnd.line + 1) {
+        break;
+      }
+    }
     ++indexOfFirstLeadingComment;
   }
 
