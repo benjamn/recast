@@ -404,7 +404,9 @@ export function flattenTypes(node: any): any {
   });
   if (
     node.type === "UnionTypeAnnotation" ||
-    node.type === "IntersectionTypeAnnotation"
+    node.type === "IntersectionTypeAnnotation" ||
+    node.type === "TSUnionType" ||
+    node.type === "TSIntersectionType"
   ) {
     node.types = node.types.flatMap((type: any) =>
       type.type === node.type ? type.types : [type],

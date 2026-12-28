@@ -18,6 +18,7 @@ import {
 import { getReprinter } from "./patcher";
 import * as util from "./util";
 import {
+  decoratedClassNeedsParens,
   isArrowFunctionType,
   isObjectTypeMethod,
   needsTwoPairsOfParens,
@@ -209,7 +210,9 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     sourceLines = null;
 
-    const lines = print(FastPath.from(ast), {
+    const path = FastPath.from(ast);
+    path.changes = new Map();
+    const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
     });
@@ -286,15 +289,12 @@ function genericPrint(
   let shouldAddParens = false;
   const decoratorsLines = printDecorators(path, printPath);
 
-  if (decoratorsLines.isEmpty()) {
-    // Nodes with decorators can't have parentheses, so we can avoid
-    // computing path.needsParens() except in this case.
-    if (!options.avoidRootParens) {
-      shouldAddParens = path.needsParens();
-    }
-  } else {
-    parts.push(decoratorsLines);
+  if (!options.avoidRootParens) {
+    shouldAddParens = decoratorsLines.isEmpty()
+      ? path.needsParens()
+      : decoratedClassNeedsParens(path);
   }
+  parts.push(decoratorsLines);
 
   const pairs = shouldAddParens && needsTwoPairsOfParens(path) ? 2 : 1;
   path.held = outer;
@@ -1833,7 +1833,9 @@ function genericPrintNoParens(
       return concat([path.call(print, "elementType"), "[]"]);
 
     case "TupleTypeAnnotation": {
-      const printed = path.map(print, "types");
+      // The tuples of flow-parser have elementTypes.
+      const name = n.types ? "types" : "elementTypes";
+      const printed = path.map(print, name);
       const joined = fromString(", ").join(printed);
       const dangling = printDanglingComments(path, print);
       const oneLine =
@@ -1870,13 +1872,13 @@ function genericPrintNoParens(
           }
           parts.push(lines);
           if (
-            i < n.types.length - 1 ||
+            i < n[name].length - 1 ||
             (!oneLine && util.isTrailingCommaEnabled(options, "arrays"))
           )
             parts.push(",");
           if (!oneLine) parts.push("\n");
         }
-      }, "types");
+      }, name);
 
       if (oneLine && options.arrayBracketSpacing) {
         parts.push(" ]");
@@ -2018,6 +2020,9 @@ function genericPrintNoParens(
         // Babel parses `?A => B` as `(?A) => B`.
         parent?.type === "NullableTypeAnnotation" ||
         params.length > 1 ||
+        // The source of `typeof (A)` would continue with the arrow.
+        (n.params[0]?.typeAnnotation.type === "TypeofTypeAnnotation" &&
+          /^(typeof\s*)+\(/.test(params.toString())) ||
         !printDanglingComments(path, print).isEmpty();
 
       parts.push(

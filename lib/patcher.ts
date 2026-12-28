@@ -19,6 +19,7 @@ import {
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
+  indexOfTokenAfter,
   isCommentToken,
   isShorthandProperty,
   isShorthandSpecifier,
@@ -29,16 +30,20 @@ import FastPath, {
   hasParensAt,
 } from "./fast-path";
 import {
+  dependsOnGrouping,
   endsWithInstantiation,
   endsWithUnsafeBareNew,
   functionTypeNeedsParens,
+  hadParensAroundParam,
   inherit,
   isArrowFunctionType,
   isRestrictedOnlyByForInit,
   kindOf,
   lacksArguments,
   needsTwoPairsOfParens,
+  startsWithParamName,
   wasParsedWithoutParensAtStart,
+  wouldTakeArrow,
 } from "./precedence";
 import type { Frame } from "./precedence";
 import type { ReprintFunction } from "./printer";
@@ -326,9 +331,6 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
     return;
   }
 
-  // The paths of the reprints are copies of this one, and share its changes.
-  path.changes ??= new Map();
-
   if (!findReprints(path, reprints)) return;
 
   // The comments before and after this node are outside origLoc, so they
@@ -372,6 +374,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
       // Nothing else has these copies, and their stacks only get longer.
       reprint.newPath.held = reprint.newPath.stack.length;
       reprint.oldPath.held = reprint.oldPath.stack.length;
+      rememberParens(reprint.newPath, reprint.oldPath);
       let newLines = print(reprint.newPath, {
         includeComments: needToPrintNewPathWithComments,
         // If the oldNode we're replacing already had parentheses, we may
@@ -390,10 +393,12 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
       }).indentTail(oldNode.loc.indent);
 
       if (
-        newNode.type === "FunctionTypeParam"
-          ? reprint.oldPath.hasParens() &&
-            reprint.newPath.call(needsTwoPairsOfParens, "typeAnnotation")
-          : hasGroupingParens && needsTwoPairsOfParens(reprint.newPath)
+        keepsParensAroundParam(reprint.newPath, reprint.oldPath) &&
+        // Source like `(?A) | B` needs no more than the pair it is in.
+        newLines.charAt(newLines.firstPos()) !== "(" &&
+        (newNode.type === "FunctionTypeParam"
+          ? reprint.newPath.call(needsTwoPairsOfParens, "typeAnnotation")
+          : needsTwoPairsOfParens(reprint.newPath))
       ) {
         newLines = linesModule.concat(["(", newLines, ")"]);
       }
@@ -407,18 +412,25 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(["(", newLines, ")"]);
       }
 
+      // Where the source goes on, once the comments of oldNode are deleted.
+      const loc = needToPrintNewPathWithComments
+        ? getLocWithComments(oldNode)
+        : oldNode.loc;
       const nls =
-        needsLeadingSpace(lines, oldNode.loc, newLines) &&
+        needsLeadingSpace(lines, loc, newLines) &&
         // `A<<T>() => B>` is fine where it doesn't get parentheses.
         !(
           newNode.type === "FunctionTypeAnnotation" &&
           newLines.charAt(newLines.firstPos()) === "<"
         );
       const nts =
-        needsTrailingSpace(lines, oldNode.loc, newLines) ||
+        needsTrailingSpace(lines, loc, newLines) ||
         // `a<T>==b` would be tokenized as `a<T >= =b`.
-        (lines.charAt(oldNode.loc.end) === "=" &&
-          endsWithInstantiation(newNode));
+        (lines.charAt(loc.end) === "=" && endsWithInstantiation(newNode)) ||
+        // In `/a/in b`, the `in` would be read as flags.
+        (newNode.type !== "TemplateElement" &&
+          riskyAdjoiningCharExp.test(lines.charAt(loc.end)) &&
+          endsWithRegExp(newNode, newLines));
 
       // If we try to replace the argument of a ReturnStatement like
       // return"asdf" with e.g. a literal null expression, we run the risk
@@ -463,10 +475,37 @@ function isUnparenthesizedThrowArgument(path: any) {
   );
 }
 
+// The .loc of a node with those of its comments that Patcher#deleteComments
+// deletes, as long as there is nothing else in between.
+function getLocWithComments(node: any): Loc {
+  const { lines } = node.loc;
+  let { start, end } = node.loc;
+  const comments: Comment[] = node.comments || [];
+  for (const { leading, loc } of [...comments].reverse()) {
+    const next = leading && lines.skipSpaces(loc!.end, false, false);
+    if (next && comparePos(next, start) === 0) start = loc!.start;
+  }
+  for (const { trailing, loc } of comments) {
+    const previous = trailing && lines.skipSpaces(loc!.start, true, false);
+    if (previous && comparePos(previous, end) === 0) end = loc!.end;
+  }
+  return { start, end };
+}
+
+// Whether the code of a node ends with a regular expression without flags. What
+// else can end with a slash is a comment.
+function endsWithRegExp(node: any, lines: Lines) {
+  const pos = lines.lastPos();
+  return (
+    lines.prevPos(pos) &&
+    lines.charAt(pos) === "/" &&
+    !node.comments?.some((comment: Comment) => comment.trailing)
+  );
+}
+
 // Pairs of characters that would change meaning if printed side by side:
-// `- -a`, `a < <T>b`, `a / /r/`, `{ a: ::b.c }` and `a < !--b` (`<!--` begins a
-// comment in scripts).
-const riskyAdjoiningPairs = ["++", "--", "<<", "//", "<!", "::"];
+// `- -a`, `a < <T>b`, `a / /r/` and `{ a: ::b.c }`.
+const riskyAdjoiningPairs = ["++", "--", "<<", "//", "::"];
 
 // If the last character before oldLoc and the first character of newLines
 // are both identifier characters, or one of riskyAdjoiningPairs, they must be
@@ -480,7 +519,20 @@ function needsLeadingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
     oldLines.prevPos(posBeforeOldLoc) && oldLines.charAt(posBeforeOldLoc);
 
   // First character of the reprinted node.
-  const newFirstChar = newLines.charAt(newLines.firstPos());
+  const newFirstPos = newLines.firstPos();
+  const newFirstChar = newLines.charAt(newFirstPos);
+
+  if (charBeforeOldLoc === "/" && oldLines.prevPos(posBeforeOldLoc)) {
+    // The slash of `/*c*/` doesn't begin another comment.
+    if (oldLines.charAt(posBeforeOldLoc) === "*") return false;
+  }
+
+  // In scripts, `<!--` begins a comment.
+  if (charBeforeOldLoc === "<" && newFirstChar === "!") {
+    const { line, column } = newFirstPos;
+    const newStart = newLines.slice(newFirstPos, { line, column: column + 3 });
+    return newStart.toString() === "!--";
+  }
 
   return (
     charBeforeOldLoc &&
@@ -811,6 +863,42 @@ function isFollowedByAccess(path: FastPathInstance) {
   }
 }
 
+// Whether these are the paths of a parameter of a Flow function type, or of its
+// type, with parentheses around it in source that is kept. If the parameter is
+// printed on its own, they are lost.
+function keepsParensAroundParam(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+) {
+  const frame = newPath.frame()!;
+  const isParam = frame.node.type === "FunctionTypeParam";
+  return (
+    !!oldPath.getParentNode(isParam ? 0 : 1) &&
+    hadParensAroundParam(isParam ? frame : frame.parent, oldPath)
+  );
+}
+
+// Tells the frame of newPath about parentheses in the source that will still be
+// there, and matter to what is within them.
+function rememberParens(newPath: FastPathInstance, oldPath: FastPathInstance) {
+  const frame = newPath.frame();
+  if (!frame) return;
+  if (dependsOnGrouping(frame)) {
+    frame.isGrouped ||= oldPath.hasGroupingParens();
+  }
+  if (keepsParensAroundParam(newPath, oldPath)) frame.isGrouped = true;
+  if (
+    frame.name === "typeAnnotation" &&
+    frame.parent?.node.type === "TypeCastExpression"
+  ) {
+    const loc = oldPath.getParentNode()?.expression?.loc;
+    frame.isAfterParens ||=
+      !!loc?.tokens &&
+      loc.tokens[indexOfTokenAfter(loc.tokens, loc.end.token - 1)]?.value ===
+        ")";
+  }
+}
+
 function findChildReprints(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
@@ -820,6 +908,7 @@ function findChildReprints(
   // these two nodes and what is under them are compared: see FastPath#hold.
   const newHeld = newPath.hold();
   const oldHeld = oldPath.hold();
+  rememberParens(newPath, oldPath);
   const canReprint = findReprintsWithin(newPath, oldPath, reprints);
   newPath.held = newHeld;
   oldPath.held = oldHeld;
@@ -883,6 +972,46 @@ function findReprintsWithin(
     !oldPath.getParentNode() &&
     isFollowedByAccess(newPath) &&
     lacksArguments(oldNode)
+  ) {
+    return false;
+  }
+
+  // The first `|` in the source of a type like `| A | B` can only be there at
+  // the start of a union, unlike in `C | (| A | B)`.
+  if (
+    /^(TS)?(Intersection|Union)Type/.test(newNode.type) &&
+    newPath.getParentNode()?.type === newNode.type &&
+    newPath.getName() !== 0 &&
+    !oldPath.hasParens() &&
+    /^[&|]$/.test(oldNode.loc?.tokens?.[oldNode.loc.start.token]?.value)
+  ) {
+    return false;
+  }
+
+  // Source that stays where it is keeps the parentheses around it. Babel makes
+  // them part of the parameter if they are in the list of `<T>((A)) => B`.
+  if (
+    !oldPath.getParentNode(1) &&
+    startsWithParamName(newPath) &&
+    !(oldPath.getParentNode()?.loc?.start.token < oldNode.loc?.start.token)
+  ) {
+    return false;
+  }
+
+  // Without parentheses around it, the parameter of `?A => B` can't turn into
+  // `?(A | B)`, nor that of `A => B` into `typeof (A)`.
+  const param = newNode.type === "FunctionTypeAnnotation" && newNode.params[0];
+  if (
+    param?.typeAnnotation &&
+    param.typeAnnotation !== oldNode.params[0]?.typeAnnotation &&
+    !oldNode.typeParameters &&
+    oldNode.loc?.tokens &&
+    oldNode.loc.tokens[oldNode.loc.start.token]?.value !== "(" &&
+    isArrowFunctionType(newPath) &&
+    (/^(Intersection|Union)/.test(param.typeAnnotation.type) ||
+      (newPath.call(wouldTakeArrow, "params", 0, "typeAnnotation") &&
+        // Flow's own parser reads `typeof (A) => B` as `(typeof A) => B`.
+        !oldPath.call(wouldTakeArrow, "params", 0, "typeAnnotation")))
   ) {
     return false;
   }

@@ -1,6 +1,11 @@
 import * as types from "ast-types";
 import type { FastPathInstance } from "./fast-path";
-import { canOmitFunctionTypeParens, isCommentToken } from "./util";
+import {
+  canOmitFunctionTypeParens,
+  indexOfTokenAfter,
+  indexOfTokenBefore,
+  isCommentToken,
+} from "./util";
 
 const n = types.namedTypes;
 
@@ -20,7 +25,7 @@ const BINARY_TIERS = [
   ["**"],
 ];
 
-export const PRECEDENCE: { [operator: string]: number } = Object.create(null);
+const PRECEDENCE: { [operator: string]: number } = Object.create(null);
 BINARY_TIERS.forEach((tier, i) => {
   tier.forEach((op) => {
     PRECEDENCE[op] = i;
@@ -49,12 +54,17 @@ type Level = number | ((node: any) => number);
 const binaryLevel = (node: any) =>
   node.operator in PRECEDENCE ? BINARY + PRECEDENCE[node.operator] : BINARY;
 
+// Babel remembers parentheses that aren't needed, and they are printed as well.
+const keepsParens = (node: any): boolean => !!node.extra?.parenthesized;
+
 const memberLevel = (node: any) => (hasCallHead(node) ? CALL : MEMBER);
 
-// `a?.b!` is still part of the optional chain, however many `!` follow.
+// `a?.b!` is still part of the optional chain, however many `!` follow, unless
+// there are parentheses in between, as in `(a?.b)!`.
 function endsOptionalChain(node: any): boolean {
   do {
     node = node.expression;
+    if (keepsParens(node)) return false;
   } while (node.type === "TSNonNullExpression");
   return EXPRESSION_LEVELS[node.type] === OPTIONAL_CHAIN;
 }
@@ -98,8 +108,8 @@ export const EXPRESSION_LEVELS: { [type: string]: Level } = {
   MemberExpression: memberLevel,
   NewExpression: MEMBER, // Printed with `()`; see lacksArguments.
   TaggedTemplateExpression: memberLevel,
-  // `(a::b).c` and `(a<T>).b` mean something else without parentheses. See
-  // isCompleteOperand for where they need none.
+  // `a::b.c` means something else than `(a::b).c`, and `a<T>.b` is an error. See
+  // isCompleteOperand for where they need no parentheses.
   BindExpression: BARE_NEW,
   TSInstantiationExpression: BARE_NEW,
   TSNonNullExpression: nonNullLevel,
@@ -129,7 +139,6 @@ const PRIMARY_TYPES = [
   "JSXMemberExpression",
   "JSXText",
   "MetaProperty",
-  "ModuleExpression",
   "NullLiteral",
   "ObjectExpression",
   "ParenthesizedExpression",
@@ -332,17 +341,18 @@ const TYPE_LEVELS: { [type: string]: number } = {
   TSConditionalType: 0,
   TSConstructorType: 1,
   TSFunctionType: 1,
-  TSUnionType: 2,
-  TSIntersectionType: 3,
-  TSInferType: 4,
-  TSTypeOperator: 4,
+  TSUnionType: 3,
+  TSIntersectionType: 4,
+  TSInferType: 5,
+  TSTypeOperator: 5,
 };
-const POSTFIX_TYPE = 5;
+// `infer U extends K` would absorb a following `|` or `&`.
+const CONSTRAINED_INFER_TYPE = 2;
+const POSTFIX_TYPE = 6;
 
 function typeLevel(node: any): number {
-  // `infer U extends K` would absorb a following `|` or `&`.
   if (node.type === "TSInferType" && node.typeParameter.constraint) {
-    return TYPE_LEVELS.TSUnionType;
+    return CONSTRAINED_INFER_TYPE;
   }
   return TYPE_LEVELS[node.type] ?? POSTFIX_TYPE;
 }
@@ -357,11 +367,11 @@ function requiredTypeLevel(parent: any, name: any): number {
     case "TSTypeOperator":
       return TYPE_LEVELS.TSTypeOperator;
     case "TSIntersectionType":
-      return TYPE_LEVELS.TSIntersectionType + 1;
     case "TSUnionType":
-      return TYPE_LEVELS.TSUnionType + 1;
+      // `(A | B) | C` means the same as `A | B | C`.
+      return TYPE_LEVELS[parent.type];
     case "TSConditionalType":
-      return name === "checkType" ? TYPE_LEVELS.TSUnionType : 0;
+      return name === "checkType" ? CONSTRAINED_INFER_TYPE : 0;
   }
   return 0;
 }
@@ -457,8 +467,8 @@ function isCompleteOperand(node: any, parent: any, name: any): boolean {
 }
 
 function hasCallHead(node: any): boolean {
-  for (;;) {
-    switch (node && node.type) {
+  while (node) {
+    switch (node.type) {
       case "CallExpression":
       case "ImportExpression":
         return true;
@@ -469,13 +479,14 @@ function hasCallHead(node: any): boolean {
         node = node.tag;
         break;
       case "TSNonNullExpression":
-      case "TSInstantiationExpression":
         node = node.expression;
         break;
       default:
         return false;
     }
+    if (node && keepsParens(node)) return false;
   }
+  return false;
 }
 
 // The child that supplies the first token of each kind of expression.
@@ -587,10 +598,16 @@ export interface Frame {
   /** The first property on the way from the parent node. */
   hop: any;
   hopIndex: any;
-  /** The value just above the node in the stack, which is seldom a node. */
-  below: any;
+  /** The node or array that the node is in. */
+  container: any;
   /** Shared by the frames under the callee of a `new`; see containsCall. */
   calls: Map<any, boolean> | null;
+
+  /** Set by the patcher if it keeps the parentheses around this node. */
+  isGrouped: boolean;
+
+  /** Set by the patcher for `B` in `((a): B)` if it keeps these parentheses. */
+  isAfterParens: boolean;
 
   /** getLocal: parentheses just from being where it is in its parent? */
   local: boolean | undefined;
@@ -608,8 +625,8 @@ export interface Frame {
   firstTop: any;
   /** isAfterExtends: is this TypeScript type directly after `extends`? */
   afterExtends: boolean | undefined;
-  /** isInArrowReturn. Flow: in an arrow's return type, outside brackets. */
-  inArrowReturn: boolean | undefined;
+  /** isInArrowReturn. Flow: in an arrow's return type, or like it (":"). */
+  inArrowReturn: boolean | ":" | undefined;
   /** isBare. Flow: no type from here to that return type has parentheses. */
   bare: boolean | undefined;
   /**
@@ -641,8 +658,10 @@ function rootFrame(node: any, depth: number): Frame {
     field: null,
     hop: undefined,
     hopIndex: undefined,
-    below: undefined,
+    container: undefined,
     calls: null,
+    isGrouped: false,
+    isAfterParens: false,
     local: false,
     nextOperator: null,
     readTooSoon: false,
@@ -679,8 +698,10 @@ function childFrame(stack: any[], depth: number, up: Frame): Frame {
     field: typeof name === "number" ? stack[depth - 3] : name,
     hop,
     hopIndex: depth === up.depth + 4 ? stack[up.depth + 3] : undefined,
-    below: stack[depth - 2],
+    container: stack[depth - 2],
     calls,
+    isGrouped: false,
+    isAfterParens: false,
     local: undefined,
     nextOperator: undefined,
     readTooSoon: undefined,
@@ -707,7 +728,9 @@ function childFrame(stack: any[], depth: number, up: Frame): Frame {
  * making the frames of the nodes in between.
  */
 export function frameOf(stack: any[], frame: Frame | null): Frame | null {
-  for (let i = frame ? frame.depth + 2 : 0; i < stack.length; i += 2) {
+  // The first value on the stack may be the name of the second.
+  const root = 1 - (stack.length % 2);
+  for (let i = frame ? frame.depth + 2 : root; i < stack.length; i += 2) {
     const value = stack[i];
     if (isNode(value)) {
       frame = frame ? childFrame(stack, i, frame) : rootFrame(value, i);
@@ -772,6 +795,11 @@ function getLocal(frame: Frame): boolean {
   return frame.local;
 }
 
+// Does the node get parentheses that separate it from what is around it?
+function isSeparate(frame: Frame): boolean {
+  return keepsParens(frame.node) || getLocal(frame);
+}
+
 // The binary operator that comes directly after the code of the node, as `|`
 // does after `x as T` in `a == (x as T) | b`, or else the `(` of a call or the
 // `{` of a class.
@@ -790,11 +818,13 @@ function deriveNextOperator(frame: Frame, up: Frame): string | null {
   ) {
     operator = "(";
   } else if (frame.hop === "superClass") {
-    operator = "{";
+    // The `<T>` of `extends A<T>` can be taken like the arguments of a call.
+    operator =
+      parent.superTypeParameters || parent.superTypeArguments ? "(" : "{";
   } else if (RIGHTMOST_CHILD[parent.type] === frame.hop) {
     operator = up.nextOperator!;
   }
-  return operator !== null && !getLocal(frame) ? operator : null;
+  return operator !== null && !isSeparate(frame) ? operator : null;
 }
 
 // Does something before the node bind more tightly than `as`?
@@ -805,10 +835,10 @@ function isReadTooSoon(frame: Frame): boolean {
 function deriveReadTooSoon(frame: Frame, up: Frame): boolean {
   const parent = up.node;
   if (isLeftmost(parent, frame.hop, frame.hopIndex)) {
-    return up.readTooSoon! && !getLocal(frame);
+    return up.readTooSoon! && !isSeparate(frame);
   }
   const required = requiredLevel(parent, frame.hop);
-  return required !== null && required > RELATIONAL && !getLocal(frame);
+  return required !== null && required > RELATIONAL && !isSeparate(frame);
 }
 
 // Where the code of the node is, if it is the first thing there.
@@ -830,18 +860,18 @@ function deriveStart(frame: Frame, up: Frame): Start {
       return hop === "left" ? Start.ForOfLeft : Start.None;
     case "ClassDeclaration":
     case "ClassExpression":
-      return hop === "superClass" && !getLocal(frame)
+      return hop === "superClass" && !isSeparate(frame)
         ? Start.Superclass
         : Start.None;
     case "NewExpression":
       return hop === "callee" &&
         up.start === Start.Superclass &&
-        !getLocal(frame)
+        !isSeparate(frame)
         ? Start.Superclass
         : Start.None;
     default:
       if (parent.type === "ConditionalExpression" && hop === "consequent") {
-        return getLocal(frame) ? Start.None : Start.Consequent;
+        return isSeparate(frame) ? Start.None : Start.Consequent;
       }
       if (
         parent.type === "BinaryExpression" &&
@@ -849,51 +879,144 @@ function deriveStart(frame: Frame, up: Frame): Start {
         hop === "right"
       ) {
         // The body of a Hack pipeline can be any expression.
-        return getLocal(frame) || usesTopic(frame.node)
+        return isSeparate(frame) || usesTopic(frame.node)
           ? Start.None
           : Start.PipelineBody;
       }
       // In `(let as T).p`, the statement starts with a parenthesis.
       return up.start !== Start.None &&
         isLeftmost(parent, hop, frame.hopIndex) &&
-        !getLocal(frame)
+        !isSeparate(frame)
         ? up.start!
         : Start.None;
   }
 }
 
-// `in` is not allowed in the head of a `for` loop, except within brackets.
-// Is the parent of the node in such a head, or part of an expression that is?
+// `in` is not allowed in the head of a `for` loop, except within brackets, though
+// TypeScript doesn't take it in all of those. Is the parent of the node in such
+// a head, or part of an expression that is?
 function isParentInForInit(frame: Frame): boolean {
   return inherit(frame, "forInit", deriveForInit);
 }
 
 function deriveForInit(frame: Frame, up: Frame): boolean {
-  return isInForInit(up.node, frame.hop, up);
+  const parent = up.node;
+  const name = frame.hop;
+  switch (parent.type) {
+    case "ForStatement":
+      return name === "init";
+    case "ForInStatement":
+      // Sloppy mode allows `for (var x = (a in b) in c)`.
+      return name === "left";
+    case "VariableDeclaration":
+    case "VariableDeclarator":
+      break;
+    case "ArrowFunctionExpression":
+      if (name !== "body") return false;
+      break;
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      if (name === "property") return false;
+      break;
+    case "CallExpression":
+    case "NewExpression":
+    case "OptionalCallExpression":
+      if (name === "arguments") return false;
+      break;
+    case "ConditionalExpression":
+      if (name === "consequent") return false;
+      break;
+    case "ArrayExpression":
+    case "ImportExpression":
+    case "JSXExpressionContainer":
+    case "ParenthesizedExpression":
+    case "TemplateLiteral":
+    case "TupleExpression":
+    case "TypeCastExpression":
+      return false;
+    default:
+      if (!kindOf(parent).isExpression || traitsOf(parent).isFunction) {
+        return false;
+      }
+  }
+  return (
+    up.forInit! &&
+    // An outer `in` gets the parentheses instead.
+    parent.operator !== "in" &&
+    !up.isGrouped &&
+    !isSeparate(up)
+  );
 }
 
 function isAfterExtends(frame: Frame): boolean {
   return inherit(frame, "afterExtends", deriveAfterExtends);
 }
 
-// Flow: in the return type of an arrow function, outside brackets.
-function isInArrowReturn(frame: Frame): boolean {
+// Flow: in the return type of an arrow function, or in a type that would be taken
+// for one (":"), but not within a tuple or type arguments there.
+function isInArrowReturn(frame: Frame): boolean | ":" {
   return inherit(frame, "inArrowReturn", deriveInArrowReturn);
 }
 
-function deriveInArrowReturn(_frame: Frame, up: Frame): boolean {
+// Is this annotation the return type of an arrow function? In a type cast like
+// `((a: A): B)` it would be taken for one (":") if there was an arrow after it,
+// so there a bare function type matters only outside brackets.
+function isArrowReturn({ name, parent, isAfterParens }: Frame): boolean | ":" {
+  switch (parent?.node.type) {
+    case "ArrowFunctionExpression":
+      return name === "returnType";
+    case "TypeCastExpression":
+      if (isAfterParens) return ":";
+      switch (parent.node.expression.type) {
+        case "AssignmentExpression":
+        case "ParenthesizedExpression":
+        case "SequenceExpression":
+        case "TypeCastExpression":
+          return ":";
+      }
+  }
+  return false;
+}
+
+function deriveInArrowReturn(frame: Frame, up: Frame): boolean | ":" {
   const parent = up.node;
+  if (up.isGrouped) return false;
   switch (parent.type) {
     case "TupleTypeAnnotation":
     case "TypeParameterInstantiation":
       return false;
     case "TypeAnnotation":
-      return (
-        up.name === "returnType" && up.below?.type === "ArrowFunctionExpression"
-      );
-    default:
-      return up.inArrowReturn! && !kindOf(parent).isStatement;
+      // The bound in `<T: A>() => B` is not in brackets for Babel.
+      return up.name === "bound"
+        ? up.inArrowReturn === true
+        : isArrowReturn(up);
   }
+  if (up.inArrowReturn !== ":") {
+    return up.inArrowReturn! && !kindOf(parent).isStatement;
+  }
+  switch (parent.type) {
+    case "ArrayTypeAnnotation":
+    case "IntersectionTypeAnnotation":
+    case "NullableTypeAnnotation":
+    case "TypeofTypeAnnotation":
+    case "UnionTypeAnnotation":
+      return ":";
+    case "FunctionTypeAnnotation":
+      return frame.name === "returnType" && ":";
+    case "IndexedAccessType":
+    case "OptionalIndexedAccessType":
+      return frame.name === "objectType" && ":";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Would parentheses around the node make a difference to what is within it? If
+ * so, the patcher finds out whether the source has them: see isGrouped.
+ */
+export function dependsOnGrouping(frame: Frame): boolean {
+  return isParentInForInit(frame) || !!isInArrowReturn(frame);
 }
 
 // Flow: does the node begin a parameter without a name, or a default export?
@@ -984,53 +1107,6 @@ function isNode(value: any): boolean {
   return typeof value.type === "string" && kinds.has(value.type)
     ? true
     : n.Node.check(value) && (kindOf(value), true);
-}
-
-// `in` is not allowed in the head of a `for` loop, except within brackets.
-// This is about a node whose parent has the frame `up`: is that parent in
-// such a head, or part of an expression that is?
-function isInForInit(parent: any, name: any, up: Frame): boolean {
-  switch (parent.type) {
-    case "ForStatement":
-      return name === "init";
-    case "ForInStatement":
-      // Sloppy mode allows `for (var x = (a in b) in c)`.
-      return name === "left";
-    case "VariableDeclaration":
-    case "VariableDeclarator":
-      break;
-    case "ArrowFunctionExpression":
-      if (name !== "body") return false;
-      break;
-    case "MemberExpression":
-    case "OptionalMemberExpression":
-      if (name === "property") return false;
-      break;
-    case "CallExpression":
-    case "NewExpression":
-    case "OptionalCallExpression":
-      if (name === "arguments") return false;
-      break;
-    case "ConditionalExpression":
-      if (name === "consequent") return false;
-      break;
-    case "ArrayExpression":
-    case "ObjectExpression":
-    case "TemplateLiteral":
-    case "ParenthesizedExpression":
-      return false;
-    default:
-      if (!kindOf(parent).isExpression || traitsOf(parent).isFunction) {
-        return false;
-      }
-  }
-  return (
-    up.forInit! &&
-    // An outer `in` gets the parentheses instead.
-    parent.operator !== "in" &&
-    !parent.extra?.parenthesized &&
-    !getLocal(up)
-  );
 }
 
 // TypeScript doesn't parse a conditional type directly after the `extends` of
@@ -1188,6 +1264,19 @@ function isFirstOperand(node: any, name: any) {
   }
 }
 
+/**
+ * Whether a decorated class expression needs parentheses, for the same reason
+ * as `(class {}).a`. Others were never printed, and aren't needed.
+ */
+export function decoratedClassNeedsParens(path: FastPathInstance): boolean {
+  const frame = path.frame();
+  return (
+    !!frame?.parent &&
+    frame.node.type === "ClassExpression" &&
+    isFirstInStatement(path, frame)
+  );
+}
+
 /** Whether an expression would begin its statement, if it had no parentheses. */
 export function isFirstInStatement(
   path: FastPathInstance,
@@ -1204,7 +1293,7 @@ export function isFirstInStatement(
       // object can come first here.
       return (
         frame.firstTop !== node &&
-        !frame.firstTop.extra?.parenthesized &&
+        !keepsParens(frame.firstTop) &&
         !n.ObjectExpression.check(node)
       );
     default:
@@ -1236,6 +1325,7 @@ function isReadAsLetDeclaration(frame: Frame, parent: any): boolean {
       return (
         (parent.type === "MemberExpression" &&
           parent.computed === true &&
+          !parent.optional &&
           frame.name === "object") ||
         parent.type === "TSAsExpression" ||
         parent.type === "TSSatisfiesExpression"
@@ -1277,11 +1367,13 @@ function isFollowedByOperator(frame: Frame, operators: string[]): boolean {
   return operator !== null && operators.includes(operator);
 }
 
-// The type in `x as T` absorbs a following `|` or `&`. If it ends with a name,
-// `<` begins type arguments, and Babel takes `<=` for that as well.
+// The type in `x as T` absorbs a following `|` or `&`. If it ends with a name
+// that has no type arguments, `<` begins them, and Babel takes `<=` for that as
+// well.
 const OPERATORS_IN_TYPES = ["|", "&"];
 const OPERATORS_AFTER_TYPE_NAMES = ["|", "&", "<", "<<", "<="];
-// The `>` of `x<T>` doesn't end type arguments before these.
+// Some versions of Babel or TypeScript, or Babel with JSX, don't take the `>` of
+// `x<T>` for the end of type arguments before these.
 const OPERATORS_NOT_AFTER_TYPE_ARGUMENTS = [
   "<",
   "<=",
@@ -1299,6 +1391,7 @@ const OPERATORS_NOT_AFTER_TYPE_ARGUMENTS = [
 export function endsWithInstantiation(node: any): boolean {
   while (node && node.type !== "TSInstantiationExpression") {
     node = node[RIGHTMOST_CHILD[node.type]];
+    if (node && keepsParens(node)) return false;
   }
   return !!node;
 }
@@ -1399,11 +1492,16 @@ function endsWithTypeName(type: any): boolean {
     case "TSUnionType":
     case "TSIntersectionType":
       return endsWithTypeName(type.types[type.types.length - 1]);
+    case "TSImportType":
+    case "TSTypeQuery":
+    case "TSTypeReference":
+      return !hasTypeArguments(type);
     case "TSArrayType":
     case "TSIndexedAccessType":
     case "TSLiteralType":
     case "TSMappedType":
     case "TSParenthesizedType":
+    case "TSThisType":
     case "TSTupleType":
     case "TSTypeLiteral":
       return false;
@@ -1504,7 +1602,13 @@ function startsAfterAngleBracket(node: any, frame: Frame) {
 
 // `@a.b`, `@a.b()`, `@(a)` and `@(a)()` are decorators, but `@(a).b` is not.
 function isDecoratorSyntax(node: any): boolean {
-  if (node.type === "CallExpression") node = node.callee;
+  if (node.type === "CallExpression") {
+    const { callee } = node;
+    if (keepsParens(callee) || isParenthesizedLocally(callee, node, "callee")) {
+      return true;
+    }
+    node = callee;
+  }
   if (node.type === "ParenthesizedExpression") return true;
   while (node.type === "MemberExpression" && !node.computed) {
     node = node.object;
@@ -1626,7 +1730,7 @@ function isArrowFunctionTypeAt(frame: Frame | null) {
 }
 
 // In the return type of an arrow function, Babel only takes `(A) => B` for a
-// function type if it is within parentheses, brackets or type arguments, as
+// function type if it is within parentheses, a tuple or type arguments, unlike
 // in `(a): { p: (A => B) } => a`. Otherwise `(A)` is a type of its own, and
 // the arrow that follows belongs to the arrow function. If `oldPath` is
 // given, types around it that have parentheses in the source keep them.
@@ -1651,7 +1755,7 @@ function isBareInArrowReturnType(
 
   // Parentheses around a type in between begin anew as well.
   for (let up = frame.parent!; ; up = up.parent!) {
-    if (up.node.type === "TypeAnnotation") return true;
+    if (isArrowReturn(up)) return true;
     oldPath = oldPath && getParentPath(oldPath);
     if (oldPath?.hasParens() || needsParensAt(path, up)) return false;
   }
@@ -1670,19 +1774,49 @@ function isBare(path: FastPathInstance, frame: Frame): boolean {
     for (let i = pending.length - 1; i >= 0; --i) {
       const up: Frame = pending[i].parent!;
       pending[i].bare =
-        isInArrowReturn(pending[i]) &&
-        (up.node.type === "TypeAnnotation" ||
-          (up.bare! && !needsParensAt(path, up)));
+        !!isInArrowReturn(pending[i]) &&
+        (!!isArrowReturn(up) || (up.bare! && !needsParensAt(path, up)));
     }
   }
   return frame.bare!;
+}
+
+/**
+ * Whether an arrow after a Flow type would belong to the end of it: `?(A) => B`
+ * means `?((A) => B)`, and Babel reads `typeof (A) => B` in the same way.
+ */
+export function wouldTakeArrow(path: FastPathInstance): boolean {
+  const { type } = path.getValue();
+  if (type === "FunctionTypeAnnotation") return true;
+  if (type !== "NullableTypeAnnotation" && type !== "TypeofTypeAnnotation") {
+    return false;
+  }
+  return path.call(
+    (path) =>
+      wouldTakeArrow(path) ||
+      path.needsParens() ||
+      hasParensInSource(path.getValue()),
+    type === "NullableTypeAnnotation" ? "typeAnnotation" : "argument",
+  );
+}
+
+function hasParensInSource(node: any): boolean {
+  const { loc } = node.original || node;
+  if (!loc?.tokens) return false;
+  const { tokens, start, end } = loc;
+  return (
+    tokens[indexOfTokenBefore(tokens, start.token)]?.value === "(" &&
+    tokens[indexOfTokenAfter(tokens, end.token - 1)]?.value === ")"
+  );
 }
 
 let findingStartOfFlowType = false;
 
 // What the code of a Flow type begins with, apart from parentheses of its
 // own: "(?" for `(?A)[]`, "[?" for `[?A]`, "<" for `<T>() => A`, and so on.
-// Only the characters that are asked about below are told apart.
+// Only the characters that are asked about below are told apart. "a" stands for
+// any other type or name, "t" for `this`, "()" for a function type without
+// parameters, and "(." for one that begins with `...`.
 function startOfFlowType(path: FastPathInstance): string {
   const frame = path.frame()!;
   if (frame.flowStart === undefined)
@@ -1695,10 +1829,12 @@ function findStartOfFlowType(path: FastPathInstance): string {
   switch (node.type) {
     case "NullableTypeAnnotation":
       return "?" + startOfChild(path, "typeAnnotation")[0];
-    case "TupleTypeAnnotation":
-      return (
-        "[" + (node.types?.length ? startOfChild(path, "types", 0)[0] : "]")
-      );
+    case "TupleTypeAnnotation": {
+      const name = node.types ? "types" : "elementTypes";
+      if (!node[name]?.length) return "[]";
+      const start = startOfChild(path, name, 0);
+      return "[" + (start === "??" ? start : start[0]);
+    }
     case "ArrayTypeAnnotation":
       return startOfChild(path, "elementType");
     case "IndexedAccessType":
@@ -1789,9 +1925,9 @@ function startOfFlowTypeNeedsParens(path: FastPathInstance, frame: Frame) {
         (owner?.type === "ClassImplements" ||
           owner?.type === "InterfaceExtends" ||
           owner?.type === "NewExpression" ||
-          owner?.type === "OptionalCallExpression" ||
-          // ESTree has a ChainExpression around this.
-          (owner?.type === "CallExpression" && owner.optional === true)) &&
+          // ESTree has a CallExpression for `f?.()`.
+          (/^(Optional)?CallExpression$/.test(owner?.type) &&
+            owner.optional === true)) &&
         flowStartAt(path, frame)[0] === "<"
       );
     }
@@ -1806,13 +1942,15 @@ function startOfFlowTypeNeedsParens(path: FastPathInstance, frame: Frame) {
       // begins with, and function types nest in their first parameters.
       if (isFirstParamOfArrow(up)) return false;
       const start = flowStartAt(path, frame);
+      const isDeclared =
+        up.parent?.parent?.parent?.parent?.node.type === "DeclareFunction";
       // `(?A)[]` and `[?A]` look like a parameter with a name: `(a?: A)`.
       return (
         start === "(?" ||
         start === "[?" ||
+        (start === "[??" && !isDeclared) ||
         (start[0] === "t" && isTakenForThisParam(up)) ||
-        (start[0] === "<" &&
-          up.parent?.parent?.parent?.parent?.node.type === "DeclareFunction")
+        (start[0] === "<" && isDeclared)
       );
     }
 
@@ -1858,15 +1996,61 @@ export function needsTwoPairsOfParens(path: FastPathInstance) {
 }
 
 // Not every parser needs the parentheses that the start of a Flow type calls
-// for: Flow's own takes `implements A<<T>() => B>`. This returns true if the
-// type was parsed without them in the same kind of place, so that its source
-// can be kept.
+// for: Flow's own takes `implements A<<T>() => B>`, and `(a = b: T)`, which is
+// not a type, but the same goes for it. This returns true if the source of the
+// node had none in the same kind of place, so that it can be kept.
 export function wasParsedWithoutParensAtStart(
   path: FastPathInstance,
   oldPath: FastPathInstance,
 ) {
   const reason = reasonForParensAtStart(path);
-  return reason !== null && reason === reasonForParensAtStart(oldPath);
+  return (
+    reason !== null &&
+    reason === reasonForParensAtStart(oldPath) &&
+    !hadParensAroundParam(path.frame()!.parent, oldPath)
+  );
+}
+
+// If only a parameter is reused, the parentheses around its type are not part
+// of its source, and oldPath.hasParens() can't tell them from those of the list.
+export function hadParensAroundParam(
+  param: Frame | null,
+  oldPath: FastPathInstance,
+) {
+  if (param?.node.type !== "FunctionTypeParam" || param.node.name) return false;
+  const { loc } = oldPath.getValue();
+  if (!loc?.tokens) return false;
+  const open = indexOfTokenBefore(loc.tokens, loc.start.token);
+  if (loc.tokens[open]?.value !== "(") return false;
+  // These can be those of the list of parameters, which come after a name.
+  const before = loc.tokens[indexOfTokenBefore(loc.tokens, open)]?.value;
+  return (
+    before === "(" ||
+    before === "..." ||
+    (before === "," &&
+      (param.field !== "params" ||
+        param.name > 0 ||
+        isArrowFunctionTypeAt(param.parent)))
+  );
+}
+
+/**
+ * Whether the source of a Flow type begins with parentheses that aren't
+ * needed, as in `(?A) | B`, so that it would be misread as a parameter.
+ */
+export function startsWithParamName(path: FastPathInstance): boolean {
+  const frame = path.frame();
+  const up = frame && frame.parent;
+  if (up?.node.type !== "FunctionTypeParam" || up.node.name) return false;
+  if (frame!.isGrouped || up.isGrouped) return false;
+  const { loc } = frame!.node.original || {};
+  if (!loc?.tokens || loc.tokens[loc.start.token]?.value !== "(") return false;
+  const next = loc.tokens[indexOfTokenAfter(loc.tokens, loc.start.token)];
+  return (
+    next?.value === "?" &&
+    !isFirstParamOfArrow(up) &&
+    flowStartAt(path, frame!)[0] !== "("
+  );
 }
 
 function reasonForParensAtStart(path: FastPathInstance): string | null {
@@ -1880,6 +2064,13 @@ function reasonForParensAtStart(path: FastPathInstance): string | null {
   }
   if (startOfFlowTypeNeedsParens(path, frame)) {
     return parent.type + flowStartAt(path, frame);
+  }
+  // Babel reads `typeof (A) => B` as `typeof ((A) => B)`.
+  if (
+    node.type === "FunctionTypeAnnotation" &&
+    parent.type === "TypeofTypeAnnotation"
+  ) {
+    return parent.type;
   }
   return node.type === "NullableTypeAnnotation" &&
     parent.type === "NullableTypeAnnotation" &&
@@ -1958,8 +2149,8 @@ function functionTypeNeedsParensAt(
 
 // The four kinds of expression that begin a declaration, block or loop at the
 // start of a statement.
-function cannotBeFirstInStatement(node: any) {
-  switch (node.type) {
+export function cannotBeFirstInStatement(node: any): boolean {
+  switch (node?.type) {
     case "ClassExpression":
     case "DoExpression":
     case "FunctionExpression":
@@ -2188,7 +2379,8 @@ function grammarRequiresParens(
 
     // The minimal pipeline proposal rejects `a |> await b << c`.
     case "AwaitExpression":
-      return getStart(frame) === Start.PipelineBody;
+      // In the F# proposal, it has no argument.
+      return !!node.argument && getStart(frame) === Start.PipelineBody;
 
     // Babel takes the `?` in `(a ? ::b.c : d)` for that of a parameter.
     case "BindExpression":
@@ -2239,7 +2431,13 @@ function endsWithJSX(node: any): boolean {
     const name = RIGHTMOST_CHILD[node.type];
     const child = name && node[name];
     // `c + (() => <a />)` ends with a parenthesis instead.
-    if (!child || isParenthesizedLocally(child, node, name)) return false;
+    if (
+      !child ||
+      keepsParens(child) ||
+      isParenthesizedLocally(child, node, name)
+    ) {
+      return false;
+    }
     node = child;
   }
   return true;

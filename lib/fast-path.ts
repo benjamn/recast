@@ -1,6 +1,7 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 import {
+  cannotBeFirstInStatement,
   frameOf,
   isFirstInStatement,
   isObjectTypeMethod,
@@ -19,19 +20,37 @@ type PathName = string | number;
 export interface FastPathInstance {
   stack: any[];
   /**
-   * What is known about the nodes on the stack, by their index in it; see
-   * Frame in ./precedence. Use push to add to the stack by hand.
+   * What is known about the closest node at or above the end of the stack when
+   * it was last asked for, linked to those above it; see Frame in ./precedence.
+   * @internal
    */
   topFrame: Frame | null;
+  /**
+   * How much of the stack stays as it is for now; see hold.
+   * @internal
+   */
   held: number;
+  /**
+   * How much of the stack hasn't changed since topFrame was made.
+   * @internal
+   */
   sure: number;
   /**
    * Nodes that the patcher has found to differ from their original source while
    * printing this path, with what they were compared to. Copies share it.
+   * @internal
    */
   changes: Map<any, any> | null;
-  /** The frame of the node that getNode() returns, if there is one. */
+  /**
+   * The frame of the node that getNode() returns, if there is one.
+   * @internal
+   */
   frame(): Frame | null;
+  /**
+   * Promises that the stack won't get shorter than it is now, nor the nodes on
+   * it change, until `held` is set back to what this returns.
+   * @internal
+   */
   hold(): number;
   copy(): FastPathInstance;
   getName(): PathName | null;
@@ -341,7 +360,7 @@ function hasParensAround(
   // parentheses in an expression context because this.needsParens(true)
   // returns false, then it just needs an opening parenthesis to resolve
   // the parsing ambiguity that made it appear to need parentheses.
-  if (canNodeBeFirstInStatement(node)) return false;
+  if (!cannotBeFirstInStatement(node)) return false;
   frame ||= path.frame()!;
   return isFirstInStatement(path, frame) && !needsParensAt(path, frame, true);
 }
@@ -381,17 +400,8 @@ function isFlowMethodParameterList(frame: Frame | null) {
   // or separates two members. Where functionType.loc begins says nothing:
   // Babel starts it at the name of a method.
   const { loc } = frame!.node;
-  const index = indexOfTokenBefore(loc.tokens, loc.start.token);
-  return loc.tokens[indexOfTokenBefore(loc.tokens, index)]?.value !== "(";
-}
-
-// Comments are not syntax. Skip them so that a comment between a node and its
-// opening parenthesis does not hide the parenthesis from hasParens.
-function indexOfTokenBefore(tokens: any[], index: number) {
-  do {
-    index--;
-  } while (index > 0 && util.isCommentToken(tokens[index]));
-  return index;
+  const index = util.indexOfTokenBefore(loc.tokens, loc.start.token);
+  return loc.tokens[util.indexOfTokenBefore(loc.tokens, index)]?.value !== "(";
 }
 
 // Like hasParens, but ignores parentheses that belong to the syntax of the
@@ -399,17 +409,11 @@ function indexOfTokenBefore(tokens: any[], index: number) {
 FPp.hasGroupingParens = function () {
   const node = this.getNode();
   if (!node || !isBetweenParens(this, node)) return false;
-  const parent = this.getParentNode();
-  if (
-    isFlowParameter(node, parent) &&
-    isFlowMethodParameterList(this.frame())
-  ) {
-    return false;
-  }
+  const frame = this.frame()!;
   const name = this.getName();
   const field =
     typeof name === "number" ? this.stack[this.stack.length - 4] : name;
-  return !parentOwnsParens(parent, field);
+  return !parensBelongToParent(frame, field);
 };
 
 /** What path.hasGroupingParens answers for a node further up its stack. */
@@ -417,12 +421,17 @@ export function hasGroupingParensAt(
   path: FastPathInstance,
   frame: Frame,
 ): boolean {
-  const { node } = frame;
+  return (
+    isBetweenParens(path, frame.node) &&
+    !parensBelongToParent(frame, frame.field)
+  );
+}
+
+function parensBelongToParent(frame: Frame, field: any): boolean {
   const parent = frame.parent?.node;
   return (
-    isBetweenParens(path, node) &&
-    !(isFlowParameter(node, parent) && isFlowMethodParameterList(frame)) &&
-    !parentOwnsParens(parent, frame.field)
+    (isFlowParameter(frame.node, parent) && isFlowMethodParameterList(frame)) ||
+    parentOwnsParens(parent, field)
   );
 }
 
@@ -438,7 +447,7 @@ FPp.getPrevToken = function (node) {
   const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.start.token > 0) {
-    const token = tokens[indexOfTokenBefore(tokens, loc.start.token)];
+    const token = tokens[util.indexOfTokenBefore(tokens, loc.start.token)];
     if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
@@ -493,21 +502,19 @@ FPp.needsParens = function (assumeExpressionContext) {
 };
 
 FPp.canBeFirstInStatement = function () {
-  return canNodeBeFirstInStatement(this.getNode());
+  return !cannotBeFirstInStatement(this.getNode());
 };
-
-function canNodeBeFirstInStatement(node: any): boolean {
-  return !(
-    n.FunctionExpression.check(node) ||
-    n.ObjectExpression.check(node) ||
-    n.ClassExpression.check(node) ||
-    n.DoExpression.check(node)
-  );
-}
 
 FPp.firstInStatement = function () {
   const frame = this.frame();
   return !frame || isFirstInStatement(this, frame);
 };
+
+// These used to be defined here.
+export {
+  functionTypeNeedsParens,
+  isArrowFunctionType,
+  isObjectTypeMethod,
+} from "./precedence";
 
 export default FastPath;
