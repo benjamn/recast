@@ -15,6 +15,7 @@ import {
   canOmitFunctionTypeParens,
   comparePos,
   copyPos,
+  getParentExportDeclaration,
   hasDefiniteAssertion,
   hasDefiniteToken,
   hasDanglingElse,
@@ -257,6 +258,41 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// Leave decorators and their comments out of the source of a class, along with
+// the spaces after them. Where they sat between two tokens, as in
+// `abstract/* 1 */class`, a single space keeps those tokens apart.
+function removeDecorators(
+  lines: Lines,
+  origLoc: Loc,
+  decorators: Node[] | undefined,
+  patcher: PatcherType,
+) {
+  const ranges: { start: Pos; end: Pos }[] = [];
+  (decorators || [])
+    .flatMap((decorator: Node) => [decorator, ...(decorator.comments || [])])
+    .map(({ loc }) => ({ start: loc!.start, end: loc!.end }))
+    .sort((a, b) => comparePos(a.start, b.start))
+    .forEach(function (range) {
+      const last = ranges[ranges.length - 1];
+      if (last && comparePos(range.start, lines.skipSpaces(last.end)!) <= 0) {
+        if (comparePos(range.end, last.end) > 0) last.end = range.end;
+      } else {
+        ranges.push(range);
+      }
+    });
+
+  ranges.forEach(function ({ start, end }) {
+    const afterToken =
+      comparePos(start, origLoc.start) > 0 &&
+      comparePos(lines.skipSpaces(start, true)!, start) === 0;
+    if (!afterToken) {
+      patcher.replace({ start, end: lines.skipSpaces(end)! }, "");
+    } else {
+      patcher.replace({ start, end }, /\S/.test(lines.charAt(end)) ? " " : "");
+    }
+  });
+}
+
 export function getReprinter(path: FastPathInstance) {
   invariant(path instanceof FastPath);
 
@@ -293,6 +329,13 @@ export function getReprinter(path: FastPathInstance) {
 
   return function (print: ReprintFunction) {
     const patcher = new Patcher(lines);
+
+    // An export declaration prints the decorators of its class before the
+    // `export` keyword, so if the class was not exported before, leave them
+    // and their comments out of its source.
+    if (getParentExportDeclaration(path)) {
+      removeDecorators(lines, origLoc, orig.decorators, patcher);
+    }
 
     innerReprints.forEach(function (reprint) {
       const newNode = reprint.newPath.getValue();
