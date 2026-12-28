@@ -1763,6 +1763,57 @@ describe("operator precedence", function () {
     }
   });
 
+  it("parenthesizes what is not decorator syntax", function () {
+    const parse = (source: string) =>
+      babelParser.parse(source, {
+        sourceType: "module",
+        tokens: true,
+        plugins: ["decorators"],
+      });
+    const optional = (node: any) => Object.assign(node, { optional: true });
+    const member = (object: any) =>
+      b.memberExpression(object, b.identifier("p"));
+    const call = (callee: any) => b.callExpression(callee, []);
+    const check = (
+      operand: string,
+      build: (node: any) => any,
+      expected: string,
+    ) => {
+      const ast = recast.parse(`x = ${operand};\n@HOLE class C {}`, {
+        parser: { parse },
+      });
+      const node = ast.program.body.shift().expression.right;
+      ast.program.body[0].decorators[0].expression = build(node);
+      for (const { code } of [recast.print(ast), recast.prettyPrint(ast)]) {
+        assert.strictEqual(
+          code.replace(/\s+/g, " "),
+          `@${expected} class C {}`,
+        );
+        parse(code);
+      }
+    };
+
+    // Links of a chain can be marked as optional in nodes of the usual types.
+    check("a", (a) => optional(member(a)), "(a?.p)");
+    check("a", (a) => optional(call(a)), "(a?.())");
+    check("a", (a) => call(optional(member(a))), "(a?.p())");
+    check("a", (a) => member(optional(member(a))), "(a?.p.p)");
+    check("(a.b)", (ab) => optional(call(ab)), "((a.b)?.())");
+
+    // Parentheses that Babel has seen are printed again.
+    check("(a.b)", member, "((a.b).p)");
+    check("(a.b)", (ab) => call(member(ab)), "((a.b).p())");
+    check("(a.b)", call, "(a.b)()");
+    check("a.b", member, "a.b.p");
+
+    // The decorators of a class are printed before its parentheses.
+    check("@a class {}", (node) => node, "(@a class {})");
+    check("(@a class {})", (node) => node, "(@a class {})");
+    check("@a class {}", call, "(@a class {}())");
+    check("(@a class {})", call, "(@a class {}())");
+    check("(class {})", call, "(class {})()");
+  });
+
   it("adds a type to a union without parentheses", function () {
     const check = (old: string, expected: string, add: (type: any) => any) => {
       const ast = recast.parse(`type T = ${old};`, { parser: parsers.babel });

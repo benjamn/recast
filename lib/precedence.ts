@@ -1273,7 +1273,7 @@ export function decoratedClassNeedsParens(path: FastPathInstance): boolean {
   return (
     !!frame?.parent &&
     frame.node.type === "ClassExpression" &&
-    isFirstInStatement(path, frame)
+    (frame.parent.node.type === "Decorator" || isFirstInStatement(path, frame))
   );
 }
 
@@ -1600,18 +1600,25 @@ function startsAfterAngleBracket(node: any, frame: Frame) {
   return true;
 }
 
-// `@a.b`, `@a.b()`, `@(a)` and `@(a)()` are decorators, but `@(a).b` is not.
+// `@a.b`, `@a.b()`, `@(a)` and `@(a)()` are decorators, but `@(a).b`, `@a?.b`
+// and `@a?.()` are not.
 function isDecoratorSyntax(node: any): boolean {
   if (node.type === "CallExpression") {
     const { callee } = node;
-    if (keepsParens(callee) || isParenthesizedLocally(callee, node, "callee")) {
+    if (node.optional) return false;
+    if (
+      // A decorated class only gets those that decoratedClassNeedsParens asks for.
+      (keepsParens(callee) && !callee.decorators?.length) ||
+      isParenthesizedLocally(callee, node, "callee")
+    ) {
       return true;
     }
     node = callee;
   }
   if (node.type === "ParenthesizedExpression") return true;
-  while (node.type === "MemberExpression" && !node.computed) {
+  while (node.type === "MemberExpression" && !node.computed && !node.optional) {
     node = node.object;
+    if (keepsParens(node)) return false;
   }
   return node.type === "Identifier";
 }
