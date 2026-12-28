@@ -226,7 +226,7 @@ describe("operator precedence", function () {
     check("for (let i = (z, a in b); ; ) {}");
     check("for (let i = c ? a in b : d; ; ) {}");
     check("(a as any) = 1;");
-    check("type A = (-1)[];");
+    check("type A = -1[];");
     check("type A = (infer U extends K) | Z;");
     check("type A = X extends (infer U extends K) ? Y : Z;");
     check("type A = B<<T>(a: T) => T>;");
@@ -530,6 +530,60 @@ describe("operator precedence", function () {
       check("type A = ??K;");
     });
 
+    it("get parentheses after `typeof`", function () {
+      check("type A = typeof (K | L);");
+      check("type A = typeof (K & L);");
+      check("type A = typeof (?K);");
+      check("type A = typeof (K[]);");
+      check('type A = typeof (K["a"]);');
+      check('type A = typeof (K?.["a"]);');
+      check("type A = typeof (A => K);");
+      check("type A = (typeof (K[])) => X;");
+      check("type A = typeof k => X;");
+      check("type A = typeof () => K;");
+      check("type A = typeof k[];");
+      check("x = (a): typeof () => K => b;");
+      check("x = (a): typeof (() => K) | X => b;");
+    });
+
+    it("get parentheses if `this` would name a parameter", function () {
+      check("type A = { m((this)): X };");
+      check("type A = { m((this[])): X };");
+      check("type A = (X, (this)) => Y;");
+      check("type A = (this) => X;", "type A = this => X;");
+      check("type A = { m(X, this): X };");
+      check("type A = (this, X) => Y;");
+      check("declare function f((this)): X;");
+    });
+
+    it("tell their own parentheses from those of a parameter list", function () {
+      const check = (source: string, expected: boolean[]) => {
+        const parens: boolean[] = [];
+        const find = (path: any) => {
+          const node = path.getValue();
+          if (!node || typeof node !== "object") return;
+          if (node.type === "FunctionTypeParam") {
+            parens.push(path.call((p: any) => p.hasParens(), "typeAnnotation"));
+            return;
+          }
+          Object.keys(node).forEach((key) => {
+            if (key !== "loc" && key !== "original") path.call(find, key);
+          });
+        };
+        find(FastPath.from(recast.parse(source, { parser: flowParser })));
+        assert.deepStrictEqual(parens, expected, source);
+      };
+      check("type A = { m(K): X };", [false]);
+      check("type A = { m((K)): X };", [true]);
+      check("type A = { m /* ( */ (K): X };", [false]);
+      check("type A = { m<T>(K): X };", [false]);
+      check("type A = { m<T>((K)): X };", [true]);
+      check("type A = { (K): X };", [false]);
+      check("type A = { ((K)): X };", [true]);
+      check("declare function f(K): X;", [false]);
+      check("declare function f((K)): X;", [true]);
+    });
+
     it("end an optional indexed access with parentheses", function () {
       check('type A = (K?.["a"][])["p"];');
       check('type A = (K?.["a"][][])["p"];');
@@ -729,9 +783,226 @@ describe("operator precedence", function () {
         });
         assert.strictEqual(recast.print(ast).code, expected);
       };
-      check("type X = { m: typeof()=>K };", "type X = { m: typeof A => K };");
+      check("declare export default()=>K;", "declare export default A => K;");
       check("type X = G<()=>K>;", "type X = G<A => K>;");
+      // `typeof A => K` would mean `(typeof A) => K`.
+      check("type X = { m: typeof()=>K };", "type X = { m: typeof(A => K) };");
     });
+  });
+
+  describe("syntax proposals", function () {
+    this.timeout(20000);
+    const parse = (plugins: any[]) => (source: string) =>
+      babelParser.parse(source, {
+        sourceType: "module",
+        tokens: true,
+        plugins,
+      });
+    const common = [
+      "functionBind",
+      "doExpressions",
+      "asyncDoExpressions",
+      "moduleBlocks",
+      "throwExpressions",
+    ];
+    const dialects: { [name: string]: (source: string) => any } = {
+      typescript: parse([
+        ...common,
+        "typescript",
+        ["pipelineOperator", { proposal: "minimal" }],
+      ]),
+      flow: parse([
+        ...common,
+        "flow",
+        ["pipelineOperator", { proposal: "fsharp" }],
+      ]),
+      hack: parse([
+        ...common,
+        ["pipelineOperator", { proposal: "hack", topicToken: "#" }],
+      ]),
+    };
+    const expressions = [
+      ...Object.values(EXPRESSIONS),
+      "o::k",
+      "::k.m",
+      "o.p::k.m",
+      "{k:1}::k",
+      "function(){}::k",
+      "(k ? ::k.m : m)",
+      "throw k",
+      "do{k}",
+      "async do{k}",
+      "module {}",
+      "k |> l",
+      "k |> l(#)",
+    ];
+    const positions = [
+      ...POSITIONS,
+      "HOLE::b;",
+      "x=HOLE::b;",
+      "x=a::HOLE;",
+      "x=a::HOLE.p;",
+      "x=::HOLE.p;",
+      "x=HOLE?.<U>();",
+      "x=new HOLE<U>();",
+      "x=HOLE<U>();",
+      "x=HOLE|>b;",
+      "x=b|>HOLE;",
+      "x=b|>HOLE<<c;",
+      "x=b|>HOLE+#;",
+      "class C extends HOLE<U>{}",
+      "class C extends HOLE.p{}",
+      "class C extends new HOLE(){}",
+    ];
+
+    Object.keys(dialects).forEach((name) => {
+      it(`keep their meaning in every position (${name})`, function () {
+        const failures: string[] = [];
+        let count = 0;
+        positions.forEach((position) => {
+          expressions.forEach((expression) => {
+            // `throw k;` is a statement either way.
+            if (position === "HOLE;" && expression === "throw k") return;
+            const source = wrap(
+              position.replace("HOLE", () => `(${expression})`),
+            );
+            let ast;
+            try {
+              ast = dialects[name](source);
+            } catch {
+              return;
+            }
+            ++count;
+            const want = serialize(ast);
+            const { code } = recast.prettyPrint(forgetParens(ast));
+            try {
+              if (serialize(dialects[name](code)) === want) return;
+            } catch {}
+            failures.push(`${position} <- ${expression}: ${code}`);
+          });
+        });
+        assert.deepStrictEqual(failures, []);
+        assert.ok(count > 3000, `only ${count} were valid`);
+      });
+    });
+
+    it("get no parentheses that they don't need", function () {
+      const check = (name: string, source: string) =>
+        assert.strictEqual(
+          recast.prettyPrint(forgetParens(dialects[name](source))).code,
+          source,
+        );
+      ["typescript", "flow"].forEach((name) => {
+        check(name, "a::b.c();");
+        check(name, "a::b::c;");
+        check(name, "x = o::k?.<U>();");
+        check(name, "x = a.b::c.d;");
+        check(name, "x = new ::a.b();");
+        check(name, "x = a::::b.c;");
+      });
+      check("typescript", "x = a::k<T>;");
+      check("typescript", "x = a::k<T>();");
+      check("typescript", "x = a::(k()<T>);");
+      check("typescript", "x = (a::k<T>)?.<U>();");
+      check("typescript", "class C extends (a::k<T>) {}");
+      check("typescript", "class C extends k<T> {}");
+      check("typescript", "x = a::(k?.m<T>);");
+      check("hack", "x = (k |> l(#)) ? b : c;");
+      check("hack", "async () => a |> await # + 1;");
+      check("typescript", "async () => a |> (await b) << c;");
+      check("hack", "throw k;");
+      check("hack", "(throw k) + b;");
+    });
+
+    it("keep `::` apart from a colon before it", function () {
+      const ast = recast.parse("x={p:HOLE};", {
+        parser: { parse: dialects.typescript },
+      });
+      replaceHole(
+        ast,
+        b.bindExpression(
+          null,
+          b.memberExpression(b.identifier("a"), b.identifier("b")),
+        ),
+      );
+      const { code } = recast.print(ast);
+      assert.strictEqual(code, "x={p: ::a.b};");
+      dialects.typescript(code);
+    });
+  });
+
+  it("parenthesizes negative numbers like unary expressions", function () {
+    const literals: { [source: string]: () => any } = {
+      "-1": () => b.numericLiteral(-1),
+      "-2": () => b.literal(-2),
+      "-3n": () => b.bigIntLiteral("-3"),
+      "-4m": () => b.decimalLiteral("-4"),
+    };
+    Object.keys(literals).forEach((source) => {
+      const check = (position: string, expected: string) => {
+        expected = expected.replace("HOLE", source);
+        [recast.print, recast.prettyPrint].forEach((print) => {
+          const ast = recast.parse(position, { parser: parsers.babel });
+          replaceHole(ast, literals[source]());
+          assert.strictEqual(print(ast).code, expected);
+        });
+      };
+      check("HOLE ** 2;", "(HOLE) ** 2;");
+      check("2 ** HOLE;", "2 ** HOLE;");
+      check("HOLE.p;", "(HOLE).p;");
+      check("HOLE[p];", "(HOLE)[p];");
+      check("HOLE();", "(HOLE)();");
+      check("HOLE!;", "(HOLE)!;");
+      check("HOLE * 2;", "HOLE * 2;");
+      check("f(HOLE);", "f(HOLE);");
+      check("!HOLE;", "!HOLE;");
+    });
+
+    // A type like `-1[]` needs none.
+    const type = b.tsLiteralType(b.numericLiteral(-1));
+    const print = (node: any) => recast.print(node).code;
+    assert.strictEqual(print(b.tsArrayType(type)), "-1[]");
+    assert.strictEqual(
+      print(b.tsUnionType([type, b.tsStringKeyword()])),
+      "-1 | string",
+    );
+  });
+
+  it("parenthesizes a conditional type that looks like an arrow function", function () {
+    const check = (source: string) =>
+      assert.strictEqual(
+        recast.prettyPrint(forgetParens(parsers.babel.parse(source))).code,
+        source,
+      );
+    check("x = <(X extends Y ? () => K : Z)> k;");
+    check("x = <X extends Y ? <T>() => K : Z> k;");
+    check("x = <X extends Y ? A : Z> k;");
+  });
+
+  it("compares a chain of `new` without arguments once", function () {
+    // Every level used to compare everything below it.
+    const countReads = (depth: number) => {
+      const ast = recast.parse(`x = ${"new ".repeat(depth)}K;`, {
+        parser: parsers.babel,
+      });
+      let node = ast.program.body[0].expression;
+      node.left.name = "y";
+      for (node = node.right; node.callee;) node = node.callee;
+      let reads = 0;
+      Object.defineProperty(node, "name", {
+        enumerable: true,
+        get() {
+          ++reads;
+          return "K";
+        },
+      });
+      assert.strictEqual(
+        recast.print(ast).code,
+        `y = ${"new ".repeat(depth)}K;`,
+      );
+      return reads;
+    };
+    assert.strictEqual(countReads(40), countReads(20));
   });
 
   it("parenthesizes JSX that is followed by `<`", function () {

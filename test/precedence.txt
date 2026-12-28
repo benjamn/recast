@@ -20,7 +20,7 @@ To check an entry yourself, put it in place of HOLE and paste the result into
 https://astexplorer.net, with and without the parentheses. "await" and "yield"
 need an async generator function around them.
 
-Total: 0 WRONG, 1112 needed, 80 unneeded, 3402 none
+Total: 0 WRONG, 1112 needed, 80 unneeded, 3419 none
 
 
 Expressions
@@ -920,87 +920,87 @@ TypeScript types
 HOLE[]
   needed    (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)   (keyof K)   (readonly K[])   (unique symbol)
-  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }
+  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }   -1
 
 HOLE["p"]
   needed    (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)   (keyof K)   (readonly K[])   (unique symbol)
-  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }
+  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }   -1
 
 X[HOLE]
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 keyof HOLE
   needed    (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)
   none      K   keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }
-            readonly K[]   unique symbol
+            readonly K[]   unique symbol   -1
 
 HOLE | X
   needed    (K | L)   (() => K)   (new () => K)   (K extends L ? M : N)
   none      K   K & L   keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }
-            readonly K[]   unique symbol
+            readonly K[]   unique symbol   -1
 
 X | HOLE
   needed    (K | L)   (() => K)   (new () => K)   (K extends L ? M : N)
   none      K   K & L   keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }
-            readonly K[]   unique symbol
+            readonly K[]   unique symbol   -1
 
 HOLE & X
   needed    (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)
   none      K   keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }
-            readonly K[]   unique symbol
+            readonly K[]   unique symbol   -1
 
 X & HOLE
   needed    (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)
   none      K   keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }
-            readonly K[]   unique symbol
+            readonly K[]   unique symbol   -1
 
 HOLE extends X ? Y : Z
   needed    (() => K)   (new () => K)   (K extends L ? M : N)
   none      K   K | L   K & L   keyof K   typeof k   K[]   K["a"]   [K]
-            { a: K; }   readonly K[]   unique symbol
+            { a: K; }   readonly K[]   unique symbol   -1
 
 X extends HOLE ? Y : Z
   needed    (K extends L ? M : N)
   none      K   K | L   K & L   () => K   new () => K   keyof K   typeof k   K[]
-            K["a"]   [K]   { a: K; }   readonly K[]   unique symbol
+            K["a"]   [K]   { a: K; }   readonly K[]   unique symbol   -1
 
 X extends Y ? HOLE : Z
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 X extends Y ? Z : HOLE
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 [HOLE?]
   unneeded  (K | L)   (K & L)   (() => K)   (new () => K)
             (K extends L ? M : N)   (keyof K)   (readonly K[])   (unique symbol)
-  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }
+  none      K   typeof k   K[]   K["a"]   [K]   { a: K; }   -1
 
 [...HOLE]
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 G<HOLE>
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 () => HOLE
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1
 
 (a: HOLE) => X
   none      K   K | L   K & L   () => K   new () => K   K extends L ? M : N
             keyof K   typeof k   K[]   K["a"]   [K]   { a: K; }   readonly K[]
-            unique symbol
+            unique symbol   -1

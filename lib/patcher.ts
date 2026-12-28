@@ -21,15 +21,22 @@ import {
   isShorthandProperty,
   isShorthandSpecifier,
 } from "./util";
-import FastPath, { FastPathInstance } from "./fast-path";
+import FastPath, {
+  FastPathInstance,
+  hasGroupingParensAt,
+  hasParensAt,
+} from "./fast-path";
 import {
   endsWithInstantiation,
   functionTypeNeedsParens,
+  inherit,
   isArrowFunctionType,
   isRestrictedOnlyByForInit,
+  kindOf,
   needsTwoPairsOfParens,
   wasParsedWithoutParensAtStart,
 } from "./precedence";
+import type { Frame } from "./precedence";
 import type { ReprintFunction } from "./printer";
 const { Statement } = types.namedTypes;
 const isObject = types.builtInTypes.object;
@@ -269,6 +276,9 @@ export function getReprinter(path: FastPathInstance) {
     return;
   }
 
+  // The paths of the reprints are copies of this one, and share its changes.
+  path.changes ??= new Map();
+
   if (!findReprints(path, reprints)) return;
 
   // The comments before and after this node are outside origLoc, so they
@@ -397,9 +407,9 @@ function isUnparenthesizedThrowArgument(path: any) {
 }
 
 // Pairs of characters that would change meaning if printed side by side:
-// `- -a`, `a < <T>b`, `a / /r/` and `a < !--b` (`<!--` begins a comment in
-// scripts).
-const riskyAdjoiningPairs = ["++", "--", "<<", "//", "<!"];
+// `- -a`, `a < <T>b`, `a / /r/`, `{ a: ::b.c }` and `a < !--b` (`<!--` begins a
+// comment in scripts).
+const riskyAdjoiningPairs = ["++", "--", "<<", "//", "<!", "::"];
 
 // If the last character before oldLoc and the first character of newLines
 // are both identifier characters, or one of riskyAdjoiningPairs, they must be
@@ -622,52 +632,84 @@ function findObjectReprints(
 // stays where it was. This returns true if the node hasn't changed, and nothing
 // that could matter has changed about the nodes around it, up to the statement
 // or parentheses that they are in.
+//
+// Sources like `new new new K` ask this of every level, so what is found out
+// about one is kept in the frames of oldPath, for the levels below.
 function isUnchangedInPlace(
   newPath: FastPathInstance,
   oldPath: FastPathInstance,
 ) {
-  if (!types.astNodesAreEquivalent(newPath.getValue(), oldPath.getValue())) {
-    return false;
-  }
+  const frame = oldPath.frame()!;
+  return (
+    isInUnchangedPlace(newPath, oldPath, frame) &&
+    isUnchanged(newPath, oldPath, frame)
+  );
+}
+
+function isInUnchangedPlace(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  frame: Frame,
+): boolean {
   const newStack = newPath.stack;
-  const ancestor = oldPath.copy();
   // oldPath begins at the node whose source is being reused.
-  const depth = newStack.length - ancestor.stack.length;
-  while (ancestor.stack.length > 2) {
-    ancestor.stack.length -= 2;
-    ancestor.held = ancestor.stack.length;
-    const oldNode = ancestor.getValue();
-    if (isArray.check(oldNode)) continue;
-    const newNode = newStack[depth + ancestor.stack.length - 1];
+  const depth = newStack.length - oldPath.stack.length;
+  return inherit(frame, "inPlace", (_frame, up) => {
+    const oldNode = up.node;
+    const newNode = newStack[depth + up.depth];
     const isSame = Object.keys(oldNode).every(
       (key) =>
         (typeof oldNode[key] === "object" && oldNode[key] !== null) ||
         oldNode[key] === newNode[key],
     );
     if (!isSame) return false;
-    // A declaration can be in the head of a `for` loop, which matters.
-    if (Statement.check(oldNode) && oldNode.type !== "VariableDeclaration") {
-      return true;
-    }
-    if (oldNode.type === "Program") return true;
-    // The parentheses around the outermost node might not be reused.
-    if (ancestor.stack.length > 1 && ancestor.hasGroupingParens()) return true;
+    return (
+      // A declaration can be in the head of a `for` loop, which matters.
+      (Statement.check(oldNode) && oldNode.type !== "VariableDeclaration") ||
+      oldNode.type === "Program" ||
+      // The parentheses around the outermost node might not be reused.
+      (up.parent !== null && hasGroupingParensAt(oldPath, up)) ||
+      up.inPlace!
+    );
+  });
+}
+
+function isUnchanged(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  frame: Frame,
+): boolean {
+  // Everything within an unchanged node is unchanged too.
+  if (inherit(frame, "unchanged", (_frame, up) => up.unchanged!)) return true;
+
+  // If a node has changed, it is printed again, and then what is within it can
+  // be asked about on a new path. Remember where the difference is.
+  let newNode = newPath.getValue();
+  let oldNode = oldPath.getValue();
+  const { changes } = newPath;
+  if (changes?.get(newNode) === oldNode) return false;
+  const difference: any[] = [];
+  if (types.astNodesAreEquivalent(newNode, oldNode, difference)) {
+    return (frame.unchanged = true);
+  }
+  for (const key of difference) {
+    if (!isObject.check(newNode) || !isObject.check(oldNode)) break;
+    changes?.set(newNode, oldNode);
+    newNode = (newNode as any)[key];
+    oldNode = (oldNode as any)[key];
   }
   return false;
 }
 
 // Whether an expression around this one has parentheses in its source.
-function isInsideParens(path: FastPathInstance) {
-  const ancestor = path.copy();
-  while (ancestor.stack.length > 2) {
-    ancestor.stack.length -= 2;
-    ancestor.held = ancestor.stack.length;
-    const node = ancestor.getValue();
-    if (isArray.check(node)) continue;
-    if (!Expression.check(node)) return false;
-    if (ancestor.hasParens()) return true;
-  }
-  return false;
+function isInsideParens(path: FastPathInstance): boolean {
+  return inherit(
+    path.frame()!,
+    "insideParens",
+    (_frame, up) =>
+      kindOf(up.node).isExpression &&
+      (hasParensAt(path, up) || up.insideParens!),
+  );
 }
 
 // Whether the source of an arrow function looks like `a => a` instead of

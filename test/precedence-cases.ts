@@ -264,6 +264,7 @@ export const TYPES = [
   "{ a: K }",
   "readonly K[]",
   "unique symbol",
+  "-1",
 ];
 export const TYPE_POSITIONS = [
   "HOLE[]",
@@ -317,6 +318,8 @@ export const FLOW_TYPES = [
   'K["a"]',
   'K?.["a"]',
   "typeof k",
+  "typeof (K[])",
+  "this",
   "[K]",
   "[?K]",
   "{ a: K }",
@@ -362,6 +365,8 @@ export const FLOW_TYPE_POSITIONS = [
   "(X, HOLE) => Y",
   "(...HOLE) => X",
   "<T: HOLE>() => X",
+  "<T>(HOLE) => X",
+  "typeof HOLE",
 ];
 export const FLOW_DECLARATIONS = [
   "type A = HOLE;",

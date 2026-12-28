@@ -564,7 +564,21 @@ export function canOmitFunctionTypeParens(node: any) {
     return false;
   }
 
-  switch (param.typeAnnotation.type) {
+  let { typeAnnotation } = param;
+  if (typeAnnotation.type === "TypeofTypeAnnotation") {
+    do {
+      typeAnnotation = typeAnnotation.argument;
+    } while (typeAnnotation.type === "TypeofTypeAnnotation");
+    switch (typeAnnotation.type) {
+      // `typeof (A[]) => B` means `typeof ((A[]) => B)`.
+      case "ArrayTypeAnnotation":
+      case "IndexedAccessType":
+      case "OptionalIndexedAccessType":
+        return false;
+    }
+  }
+
+  switch (typeAnnotation.type) {
     // For example, `A | B => C` means `A | (B => C)`.
     case "FunctionTypeAnnotation":
     case "IntersectionTypeAnnotation":
