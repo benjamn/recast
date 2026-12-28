@@ -1,5 +1,132 @@
 # Changelog
 
+## [0.25.3](https://github.com/benjamn/recast/compare/v0.25.2...v0.25.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **comments:** keep comments in the defaults of shorthand properties ([#1582](https://github.com/benjamn/recast/issues/1582)) ([3424c54](https://github.com/benjamn/recast/commit/3424c54758b7101dec97b4667b96ea13e23af1fb))
+* **comments:** keep comments next to the decorators of parameters ([#1586](https://github.com/benjamn/recast/issues/1586)) ([4e643b4](https://github.com/benjamn/recast/commit/4e643b47445fcf4c7dd3a1fc94b20006def3f5c3))
+* **comments:** keep comments out of template literal text ([#1584](https://github.com/benjamn/recast/issues/1584)) ([5411dcc](https://github.com/benjamn/recast/commit/5411dccc373705452cd36d5ce05617a15f876e16))
+* **parser:** keep the decorators of parameters with a type and a default value ([#1585](https://github.com/benjamn/recast/issues/1585)) ([daa7d6d](https://github.com/benjamn/recast/commit/daa7d6d95ffbe59cf00ef6f3f1399b0effe80f74))
+* **patcher:** don't print the word function in edited methods ([#1543](https://github.com/benjamn/recast/issues/1543)) ([1e6a16f](https://github.com/benjamn/recast/commit/1e6a16fbcd917bfccbc7fa46e7bf85f9791bef0c))
+* **patcher:** print decorators once when a class gets exported ([#1591](https://github.com/benjamn/recast/issues/1591)) ([19001da](https://github.com/benjamn/recast/commit/19001dac1492445d3a01fd92c9e08bf622c69956))
+* preserve Unicode identifier boundaries in printer output ([#1588](https://github.com/benjamn/recast/issues/1588)) ([23092ca](https://github.com/benjamn/recast/commit/23092ca66976c38605d1efcdcf7d558d5b9eb939))
+* **printer:** keep non-breaking spaces and tabs in JSX text ([#1563](https://github.com/benjamn/recast/issues/1563)) ([ae698ed](https://github.com/benjamn/recast/commit/ae698ed3c690d5dd3624a6ee2c546a140767318f))
+* **printer:** keep the semicolon of a replaced directive ([#1592](https://github.com/benjamn/recast/issues/1592)) ([83e1943](https://github.com/benjamn/recast/commit/83e1943092ab6fba65407726204ee4cebea65ab9))
+* **printer:** keep the trailing comma in single-parameter generic arrows ([#1589](https://github.com/benjamn/recast/issues/1589)) ([6067d82](https://github.com/benjamn/recast/commit/6067d82536e226e5443b6eaaba62590d66ad2aa9))
+* **printer:** print Flow enums and BigInt literal types ([#1567](https://github.com/benjamn/recast/issues/1567)) ([6956310](https://github.com/benjamn/recast/commit/6956310152fda9852439444dc1b1ab0b95115bde))
+* **printer:** quote string values that match a literal's old source ([#1590](https://github.com/benjamn/recast/issues/1590)) ([64634b0](https://github.com/benjamn/recast/commit/64634b0aafdc3804128fba7016fc970b996a5ae6))
+
+## [0.25.2](https://github.com/benjamn/recast/compare/v0.25.1...v0.25.2) (2026-12-27)
+
+
+### Features
+
+* **printer:** add a `blankLinesInObjects` option ([c15c28f](https://github.com/benjamn/recast/commit/c15c28fb95c03841c7d8c6eeae952a09c5580fb6))
+
+
+### Bug Fixes
+
+* **comments:** keep the comments of exported declarations ([#1558](https://github.com/benjamn/recast/issues/1558)) ([8f784e9](https://github.com/benjamn/recast/commit/8f784e922f604feec5f607f4354394304fdfada6))
+* **parser:** correct Babel's locations of unnamed Flow parameters ([#1574](https://github.com/benjamn/recast/issues/1574)) ([467775a](https://github.com/benjamn/recast/commit/467775af0bb6ff247e50dd4cd0d570035fc2ef85))
+* **parser:** keep the .loc of exported declarations ([#1580](https://github.com/benjamn/recast/issues/1580)) ([4f7238d](https://github.com/benjamn/recast/commit/4f7238d3090eb5ea4e946a5d07b70806ea61d803))
+* **parser:** pass the sourceType option through to the parser ([#1581](https://github.com/benjamn/recast/issues/1581)) ([fd92c9c](https://github.com/benjamn/recast/commit/fd92c9c37fbe85d08becacc93a6df4f69ec3e2a7))
+* **patcher:** add missing arguments to new expressions ([#1517](https://github.com/benjamn/recast/issues/1517)) ([8dd4423](https://github.com/benjamn/recast/commit/8dd442399407522ed8a23119a1c03b84cde150be))
+* **printer:** count a tab as one character in source map columns ([#1545](https://github.com/benjamn/recast/issues/1545)) ([88b84a0](https://github.com/benjamn/recast/commit/88b84a04dd9c93672deb50f9ca49d398fd1b5525))
+* **printer:** print Flow function types, methods and parentheses correctly ([#1573](https://github.com/benjamn/recast/issues/1573)) ([5a5643e](https://github.com/benjamn/recast/commit/5a5643e060df682b52bffdfc5ea28695e619266c))
+
+
+### Performance Improvements
+
+* speed up printing and parsing ([#1577](https://github.com/benjamn/recast/issues/1577)) ([ef32e77](https://github.com/benjamn/recast/commit/ef32e77850cbdc7452032afa6edd2d293d58a979))
+
+## [0.25.1](https://github.com/benjamn/recast/compare/v0.25.0...v0.25.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **comments:** keep // comments out of the modifiers of class members ([#1559](https://github.com/benjamn/recast/issues/1559)) ([b7be689](https://github.com/benjamn/recast/commit/b7be6898bac6eb07dff0d67a202d699d546cef36))
+* **printer:** add the missing semicolon of a clause before its comments ([#1546](https://github.com/benjamn/recast/issues/1546)) ([d782e33](https://github.com/benjamn/recast/commit/d782e333e034ec1fc8c87d272defe563c5a745d9))
+* **printer:** keep parentheses around unnamed Flow function parameters ([#1564](https://github.com/benjamn/recast/issues/1564)) ([fbbfea6](https://github.com/benjamn/recast/commit/fbbfea6fe7c93842602d277274411e43a479fabf))
+* **printer:** keep the parentheses of an object returned with as ([#1560](https://github.com/benjamn/recast/issues/1560)) ([99e28a5](https://github.com/benjamn/recast/commit/99e28a523ac78ff0a2b0aa24fe5cf21f5a53aa8c))
+* **printer:** no trailing comma after a rest element in array patterns ([#1562](https://github.com/benjamn/recast/issues/1562)) ([87a3c1e](https://github.com/benjamn/recast/commit/87a3c1eed6b4be1fea15daa84f4abb1438117eaf))
+* **printer:** parenthesize functions and classes that start an exported expression ([#1551](https://github.com/benjamn/recast/issues/1551)) ([559b70a](https://github.com/benjamn/recast/commit/559b70a627f3b07c9154120869fb9b8cf304bd1c))
+* **printer:** parenthesize objects, functions and classes that start more expressions ([#1552](https://github.com/benjamn/recast/issues/1552)) ([526dc30](https://github.com/benjamn/recast/commit/526dc30471b6242fa974e3403b33757c09d746c6))
+* **printer:** parenthesize yield arguments with leading comments ([#1553](https://github.com/benjamn/recast/issues/1553)) ([71f7679](https://github.com/benjamn/recast/commit/71f7679b8aca664da7a4cd340a247849d427f981))
+* **printer:** print a semicolon after index signatures in classes ([#1565](https://github.com/benjamn/recast/issues/1565)) ([178bf5c](https://github.com/benjamn/recast/commit/178bf5cffd3b8786646990d643ce4a8490c5add1))
+* **printer:** print Flow `declare export *` and `declare type` ([#1561](https://github.com/benjamn/recast/issues/1561)) ([55ba161](https://github.com/benjamn/recast/commit/55ba161d8f4f19e31cffac886bca2feedecf9a66))
+* **printer:** print the body of do expressions ([#1542](https://github.com/benjamn/recast/issues/1542)) ([ad15ab3](https://github.com/benjamn/recast/commit/ad15ab3abebc6bc78e3b331514b1da53cacc624d))
+
+
+### Performance Improvements
+
+* cut the installed package size by 30% ([#1556](https://github.com/benjamn/recast/issues/1556)) ([be7ead8](https://github.com/benjamn/recast/commit/be7ead8f49cd7e0ca1531479425426e9ec62b9b2))
+
+## [0.25.0](https://github.com/benjamn/recast/compare/v0.24.7...v0.25.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **printer:** `print` and `prettyPrint` now use the most common line ending of the original source instead of `os.EOL`. Pass `lineTerminator: os.EOL` to keep the old behavior.
+* ship ES2022 instead of ES5 ([#1528](https://github.com/benjamn/recast/issues/1528))
+* `Options.inputSourceMap` no longer accepts a string in TypeScript. Pass the parsed source map object, e.g. `JSON.parse(map)`.
+
+### Features
+
+* ship ES2022 instead of ES5 ([#1528](https://github.com/benjamn/recast/issues/1528)) ([51f4914](https://github.com/benjamn/recast/commit/51f49145c9b71fa9f88aae5035aed9a0e3178ada))
+
+
+### Bug Fixes
+
+* accept a source map object for `inputSourceMap` ([#1532](https://github.com/benjamn/recast/issues/1532)) ([0e6d584](https://github.com/benjamn/recast/commit/0e6d58419587a03ee0364be63a8de22b5ee14a9c))
+* **comments:** attach comments before parentheses to the node inside them ([#1534](https://github.com/benjamn/recast/issues/1534)) ([71d4b6d](https://github.com/benjamn/recast/commit/71d4b6d742d74ed320355e709a6000c5b8a894c2))
+* **comments:** keep code after line comments in loop heads and type parameters ([#1550](https://github.com/benjamn/recast/issues/1550)) ([d01fec1](https://github.com/benjamn/recast/commit/d01fec117016a746989e34c0560ffea2d660f80d))
+* keep tabs at the start of lines in template literals ([#1526](https://github.com/benjamn/recast/issues/1526)) ([94fdc3b](https://github.com/benjamn/recast/commit/94fdc3bd9103634e4b245f606efbeb48ca19d0cc))
+* **printer:** drop parentheses around nodes moved into JSX ([#1544](https://github.com/benjamn/recast/issues/1544)) ([db74843](https://github.com/benjamn/recast/commit/db748437fd38cdc171d461a2bc27bf42ba6d629a))
+* **printer:** keep blank lines after directives ([#1548](https://github.com/benjamn/recast/issues/1548)) ([dba9b48](https://github.com/benjamn/recast/commit/dba9b4893e71befad62cded609f273fa4d84755b))
+* **printer:** keep blank lines between existing object properties ([#1547](https://github.com/benjamn/recast/issues/1547)) ([83f996c](https://github.com/benjamn/recast/commit/83f996cfeb902c2b12bf62c741eaf80da6c98216))
+* **printer:** keep entities in JSX text and attributes ([#1502](https://github.com/benjamn/recast/issues/1502)) ([94b3eb8](https://github.com/benjamn/recast/commit/94b3eb89e3736b4cd84fcc29086b84bfe53e1c6c))
+* **printer:** keep parentheses around commented arrow function parameters ([#1535](https://github.com/benjamn/recast/issues/1535)) ([b49226b](https://github.com/benjamn/recast/commit/b49226bd5ff228838bf5d058d9a29fd444054817))
+* **printer:** keep parentheses that end an optional chain ([#1521](https://github.com/benjamn/recast/issues/1521)) ([fd22cbc](https://github.com/benjamn/recast/commit/fd22cbc9de808cd6637b8ba7fd83391eb5452a1a))
+* **printer:** keep the braces of type imports without specifiers ([#1554](https://github.com/benjamn/recast/issues/1554)) ([dc4d7ff](https://github.com/benjamn/recast/commit/dc4d7ff7169b630daf22cba18cbd295832621c5a))
+* **printer:** keep the dots in dotted namespace names ([#1536](https://github.com/benjamn/recast/issues/1536)) ([34dd597](https://github.com/benjamn/recast/commit/34dd5974ec51223adb5cf762589ee869bbdd8f33))
+* **printer:** keep the indentation of edited block comments ([#1538](https://github.com/benjamn/recast/issues/1538)) ([5cf7c2d](https://github.com/benjamn/recast/commit/5cf7c2d66ed488403352870b8018fef77dcdb963))
+* **printer:** keep the line endings of the original source ([#1523](https://github.com/benjamn/recast/issues/1523)) ([611c020](https://github.com/benjamn/recast/commit/611c02032248aec8f3b93a7a4b4027bbd8737178))
+* **printer:** parenthesize thrown expressions with leading comments ([#1486](https://github.com/benjamn/recast/issues/1486)) ([df225ea](https://github.com/benjamn/recast/commit/df225ea902db93a1f3555fd9616e57c93744c244))
+* **printer:** parenthesize TypeScript types that need it ([#1537](https://github.com/benjamn/recast/issues/1537)) ([f28f24b](https://github.com/benjamn/recast/commit/f28f24bc60d6e238adb0d0209e3eac8e07f12847))
+* **printer:** use tabs for the first line of indented blocks ([#1539](https://github.com/benjamn/recast/issues/1539)) ([6b391a5](https://github.com/benjamn/recast/commit/6b391a55c56e7c9100bd6b6b74bbf27846754cc5))
+
+## [0.24.7](https://github.com/benjamn/recast/compare/v0.24.6...v0.24.7) (2026-12-25)
+
+
+### Bug Fixes
+
+* **printer:** keep catch and finally out of a comment after try ([#1512](https://github.com/benjamn/recast/issues/1512)) ([e90931c](https://github.com/benjamn/recast/commit/e90931cbba2cba8fd1d78c33ccaae9908dff25bd))
+* **printer:** keep source mappings and tabs in index signature parameters ([#1531](https://github.com/benjamn/recast/issues/1531)) ([68c3ee0](https://github.com/benjamn/recast/commit/68c3ee0f817b9e4c6b3d65d279d57ade75009703))
+* **printer:** print Flow type arguments stored in `typeArguments` ([#1527](https://github.com/benjamn/recast/issues/1527)) ([1504e18](https://github.com/benjamn/recast/commit/1504e18ac4502f28d60dca927bf45978792f7969))
+
+## [0.24.6](https://github.com/benjamn/recast/compare/v0.24.5...v0.24.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **comments:** keep comments inside empty parentheses ([#1510](https://github.com/benjamn/recast/issues/1510)) ([b5d81f4](https://github.com/benjamn/recast/commit/b5d81f4a97b7abad0d7894b3a7a3060f7396ef3e))
+* **comments:** keep line comments out of the head of type declarations ([#1513](https://github.com/benjamn/recast/issues/1513)) ([b6c99d0](https://github.com/benjamn/recast/commit/b6c99d00fd1ba2aefbf95ec6d521e962144c3582))
+* keep strings with line continuations when reindenting ([#1514](https://github.com/benjamn/recast/issues/1514)) ([a8176aa](https://github.com/benjamn/recast/commit/a8176aa00c8cae5b473549f2198a84c0235ef0f4))
+* **parser:** use the tokens that Acorn reports through onToken ([#1515](https://github.com/benjamn/recast/issues/1515)) ([71d0add](https://github.com/benjamn/recast/commit/71d0addfe6f2e77a7be210e3ba0509226d89844d)), refs [#834](https://github.com/benjamn/recast/issues/834)
+* **patcher:** don't fail when a comment next to a reprinted node was edited ([#1524](https://github.com/benjamn/recast/issues/1524)) ([57c2020](https://github.com/benjamn/recast/commit/57c202054f4cd24f2c2b8ce26c5a480b2db12887))
+* **printer:** don't parenthesize await where a unary expression is allowed ([#1503](https://github.com/benjamn/recast/issues/1503)) ([ec393f1](https://github.com/benjamn/recast/commit/ec393f1fe9c57f7294d83e6e6689d541aeb1ba98))
+* **printer:** keep comments in empty JSX expressions ([#1518](https://github.com/benjamn/recast/issues/1518)) ([4aed711](https://github.com/benjamn/recast/commit/4aed711398ca525b8ba737a4db8e72db55649130))
+* **printer:** keep import attributes stored in `attributes` ([#1505](https://github.com/benjamn/recast/issues/1505)) ([bc07d52](https://github.com/benjamn/recast/commit/bc07d5204882a05ef1b5b7bf69be7745a40409dd))
+* **printer:** keep statements from different places on separate lines ([#1522](https://github.com/benjamn/recast/issues/1522)) ([03682e9](https://github.com/benjamn/recast/commit/03682e92ed62f3fc750da83db47d26940c414f78))
+* **printer:** keep the ! of definite variable declarations ([#1511](https://github.com/benjamn/recast/issues/1511)) ([1e61c94](https://github.com/benjamn/recast/commit/1e61c94599e6a9e0928a5a7f63522cc4475591f5))
+* **printer:** keep the as clause of mapped types ([#1504](https://github.com/benjamn/recast/issues/1504)) ([3375d4e](https://github.com/benjamn/recast/commit/3375d4e019b4c8111ff7672ef7bf507d7e3d9f53))
+* **printer:** keep the key of renamed shorthand properties ([#1516](https://github.com/benjamn/recast/issues/1516)) ([829bdfa](https://github.com/benjamn/recast/commit/829bdfa556de11c11bd8c1f9e272e5590e9fb7ca))
+* **printer:** parenthesize arrow function parameters that need it ([#1508](https://github.com/benjamn/recast/issues/1508)) ([98100d0](https://github.com/benjamn/recast/commit/98100d0597e92998554068e7be16e4b635c91edf))
+* **printer:** parenthesize unary expressions that are called ([#1520](https://github.com/benjamn/recast/issues/1520)) ([a89aeca](https://github.com/benjamn/recast/commit/a89aeca3a2f554bc3c659bbc39509766362a6a78))
+* **printer:** print all modifiers of class members ([#1509](https://github.com/benjamn/recast/issues/1509)) ([cd3feb8](https://github.com/benjamn/recast/commit/cd3feb8883c7000162b7e70ad251105e07ca8b08))
+
 ## [0.24.5](https://github.com/benjamn/recast/compare/v0.24.4...v0.24.5) (2026-12-23)
 
 

@@ -198,6 +198,22 @@ describe("lines", function () {
     check(concat(["var", " ", "foo"]), fromString("var foo"));
 
     check(concat([fromString("debugger"), ";"]), fromString("debugger;"));
+
+    // A piece with nothing but spaces is reindented like any other line.
+    assert.strictEqual(
+      concat(["x\n", "  "]).indentTail(4).toString(),
+      ["x", "      "].join(eol),
+    );
+    assert.strictEqual(
+      concat(["x\n", "  ", "y"]).indentTail(4).toString(),
+      ["x", "      y"].join(eol),
+    );
+
+    // Whitespace that doesn't count as indentation is not lost.
+    assert.strictEqual(
+      concat(["x\n\v", "y"]).toString(),
+      ["x", "\vy"].join(eol),
+    );
   });
 
   it("Empty", function () {

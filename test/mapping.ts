@@ -1,5 +1,5 @@
 import assert from "assert";
-import sourceMap from "source-map";
+import sourceMap from "source-map-js";
 import * as recast from "../main";
 import * as types from "ast-types";
 const n = types.namedTypes;
@@ -8,6 +8,7 @@ const NodePath = types.NodePath;
 import { fromString } from "../lib/lines";
 import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
+import { composeSourceMaps } from "../lib/util";
 import { EOL as eol } from "os";
 
 describe("source maps", function () {
@@ -321,5 +322,179 @@ describe("source maps", function () {
     check(4, 0, 2, 6); // update
     check(4, 25, 2, 31); // }
     check(5, 0, 3, 0); // }
+  });
+
+  it("maps the parameter of a reprinted index signature", function () {
+    const code = "interface A { [key: string]: number }";
+    const ast = parse(code, {
+      parser: require("../parsers/typescript"),
+      sourceFileName: "source.ts",
+    });
+    ast.program.body[0].body.body[0].readonly = true;
+
+    const printed = recast.print(ast, { sourceMapName: "output.map" });
+    assert.strictEqual(
+      printed.code,
+      "interface A { readonly [key: string]: number }",
+    );
+
+    const smc = new sourceMap.SourceMapConsumer(printed.map);
+    ["key", "string"].forEach(function (name) {
+      assert.deepEqual(
+        smc.originalPositionFor({
+          line: 1,
+          column: printed.code.indexOf(name),
+        }),
+        {
+          source: "source.ts",
+          line: 1,
+          column: code.indexOf(name),
+          name: null,
+        },
+      );
+    });
+  });
+
+  it("accepts an inputSourceMap without the content of its sources", function () {
+    const inputSourceMap = {
+      version: 3,
+      sources: ["original.js"],
+      names: [],
+      mappings: "AAAA",
+      sourcesContent: [null],
+    };
+    const ast = parse("a;", { sourceFileName: "input.js" });
+    const { map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap,
+    });
+
+    assert.deepStrictEqual(map.sources, ["original.js"]);
+    assert.strictEqual(map.sourcesContent, undefined);
+  });
+
+  it("keeps unmapped regions when composing source maps", function () {
+    const map = composeSourceMaps(
+      { version: 3, sources: ["a.js"], names: [], mappings: "AAAA" },
+      { version: "3", sources: ["b.js"], names: [], mappings: "AAAA,K,KAAU" },
+    );
+    const smc = new sourceMap.SourceMapConsumer(map!);
+    const sourceAt = (column: number) =>
+      smc.originalPositionFor({ line: 1, column }).source;
+
+    assert.strictEqual(sourceAt(4), "a.js");
+    assert.strictEqual(sourceAt(6), null);
+    assert.strictEqual(sourceAt(10), "a.js");
+  });
+
+  it("keeps unmapped regions of an inputSourceMap", function () {
+    const ast = parse("a;b;c;", { sourceFileName: "input.js" });
+    const { code, map } = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap: {
+        version: 3,
+        sources: ["original.js"],
+        names: [],
+        mappings: "AAAA,E,EAAE",
+      },
+    });
+    const smc = new sourceMap.SourceMapConsumer(map);
+    const sourceOf = (name: string) =>
+      smc.originalPositionFor({ line: 1, column: code.indexOf(name) }).source;
+
+    assert.strictEqual(code, "a;b;c;");
+    assert.strictEqual(sourceOf("a"), "original.js");
+    assert.strictEqual(sourceOf("b"), null);
+    assert.strictEqual(sourceOf("c"), "original.js");
+  });
+
+  describe("columns of code that is indented with tabs", function () {
+    const code = [
+      "function outer() {",
+      "\tif (condition) {",
+      "\t\tfirst(one, two);",
+      "\t}",
+      "\t  second();",
+      "  \tthird();",
+      "}",
+    ].join(eol);
+
+    function print(source: string, parseOptions: object, printOptions: object) {
+      const ast = parse(source, {
+        sourceFileName: "source.js",
+        ...parseOptions,
+      });
+      // The block of the if statement is reprinted, the rest is reused.
+      ast.program.body[0].body.body[0].consequent.body.push(
+        b.expressionStatement(b.identifier("added")),
+      );
+      return recast.print(ast, { sourceMapName: "out.map", ...printOptions });
+    }
+
+    function getPosition(text: string, word: string) {
+      const before = text.slice(0, text.indexOf(word)).split(eol);
+      return { line: before.length, column: before.pop()!.length };
+    }
+
+    function checkWords(
+      source: string,
+      printed: ReturnType<typeof recast.print>,
+    ) {
+      const smc = new sourceMap.SourceMapConsumer(printed.map);
+      ["if", "condition", "first", "two", "second", "third"].forEach((word) => {
+        const original = getPosition(source, word);
+        const generated = getPosition(printed.code, word);
+        const { line, column } = smc.originalPositionFor(generated);
+        assert.deepStrictEqual({ line, column }, original, word);
+        assert.deepStrictEqual(
+          smc.generatedPositionFor({ source: "source.js", ...original }),
+          { ...generated, lastColumn: null },
+          word,
+        );
+      });
+      assert.strictEqual(smc.sourceContentFor("source.js"), source);
+    }
+
+    const useTabs = { useTabs: true };
+    const useTabsOnly = { useTabs: true, reuseWhitespace: false };
+    const tabWidth = { tabWidth: 2 };
+
+    it("counts a tab as one character", function () {
+      checkWords(code, print(code, {}, {}));
+      checkWords(code, print(code, {}, useTabs));
+      checkWords(code, print(code, {}, useTabsOnly));
+    });
+
+    it("does not depend on the tabWidth", function () {
+      checkWords(code, print(code, tabWidth, {}));
+      checkWords(code, print(code, {}, { ...tabWidth, ...useTabs }));
+      checkWords(code, print(code, tabWidth, { ...tabWidth, ...useTabs }));
+    });
+
+    it("is right when spaces are printed as tabs", function () {
+      const spaces = code.replace(/\t/g, "    ");
+      checkWords(spaces, print(spaces, {}, useTabs));
+      checkWords(spaces, print(spaces, {}, useTabsOnly));
+    });
+
+    it("is right with an inputSourceMap", function () {
+      const input = print(code, {}, useTabs);
+      const ast = parse(input.code, { sourceFileName: "input.js" });
+      ast.program.body = [b.blockStatement(ast.program.body)];
+      const printed = recast.print(ast, {
+        sourceMapName: "out.map",
+        inputSourceMap: input.map,
+      });
+      checkWords(code, printed);
+    });
+  });
+
+  it("does not count a byte order mark", function () {
+    const ast = parse("\uFEFFa;", { sourceFileName: "source.js" });
+    const { map } = recast.print(ast, { sourceMapName: "out.map" });
+    const { line, column } = new sourceMap.SourceMapConsumer(
+      map,
+    ).originalPositionFor({ line: 1, column: 0 });
+    assert.deepStrictEqual({ line, column }, { line: 1, column: 0 });
   });
 });

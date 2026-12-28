@@ -1,10 +1,11 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
 const b = types.builders;
+const n = types.namedTypes;
 const isObject = types.builtInTypes.object;
 const isArray = types.builtInTypes.array;
 import { normalize as normalizeOptions } from "./options";
-import { fromString } from "./lines";
+import { fromString, Lines } from "./lines";
 import { attach as attachComments } from "./comments";
 import * as util from "./util";
 import { Options } from "./options";
@@ -20,7 +21,8 @@ export function parse(source: string, options?: Partial<Options>) {
     useTabs: false,
   });
 
-  let comments: any[] = [];
+  let comments: types.namedTypes.Comment[] = [];
+  const collectedTokens: util.Token[] = [];
   const ast = options.parser.parse(sourceWithoutTabs, {
     jsx: true,
     loc: true,
@@ -28,20 +30,27 @@ export function parse(source: string, options?: Partial<Options>) {
     range: options.range,
     comment: true,
     onComment: comments,
+    onToken: collectedTokens,
     tolerant: util.getOption(options, "tolerant", true),
     ecmaVersion: util.getOption(options, "ecmaVersion", 2020),
     sourceType: util.getOption(options, "sourceType", "module"),
   });
 
-  // Use ast.tokens if possible, and otherwise fall back to the Esprima
-  // tokenizer. All the preconfigured ../parsers/* expose ast.tokens
-  // automatically, but custom parsers might need additional configuration
-  // to avoid this fallback.
-  const tokens: any[] = Array.isArray(ast.tokens)
-    ? ast.tokens
-    : require("esprima").tokenize(sourceWithoutTabs, {
-        loc: true,
-      });
+  // Use ast.tokens if possible, then the tokens the parser reported through
+  // onToken (as Acorn does), and otherwise fall back to the Esprima tokenizer,
+  // which rejects syntax that Esprima does not know. All the preconfigured
+  // ../parsers/* expose ast.tokens automatically, but custom parsers might
+  // need additional configuration to avoid this fallback.
+  let tokens: util.Token[];
+  if (Array.isArray(ast.tokens)) {
+    tokens = ast.tokens;
+  } else if (collectedTokens[0]?.loc) {
+    tokens = collectedTokens;
+  } else {
+    tokens = require("esprima").tokenize(sourceWithoutTabs, {
+      loc: true,
+    });
+  }
 
   // We will reattach the tokens array to the file object below.
   delete ast.tokens;
@@ -102,7 +111,7 @@ export function parse(source: string, options?: Partial<Options>) {
   // well), since sometimes program.loc.{start,end} will coincide with the
   // .loc.{start,end} of the first and last *statements*, mistakenly
   // excluding comments that fall outside that region.
-  const trueProgramLoc: any = util.getTrueLoc(
+  const trueProgramLoc = util.getTrueLoc(
     {
       type: program.type,
       loc: program.loc,
@@ -111,8 +120,8 @@ export function parse(source: string, options?: Partial<Options>) {
     },
     lines,
   );
-  program.loc.start = trueProgramLoc.start;
-  program.loc.end = trueProgramLoc.end;
+  program.loc.start = trueProgramLoc!.start;
+  program.loc.end = trueProgramLoc!.end;
 
   // Passing file.program here instead of just file means that initial
   // comments will be attached to program.body[0] instead of program.
@@ -123,25 +132,83 @@ export function parse(source: string, options?: Partial<Options>) {
   return new TreeCopier(lines, tokens).copy(file);
 }
 
+const stringTypes = [
+  "Literal",
+  "StringLiteral",
+  "DirectiveLiteral",
+  "StringLiteralTypeAnnotation",
+];
+
+function hasLineContinuation(node: any) {
+  if (!stringTypes.includes(node.type)) {
+    return false;
+  }
+  const raw = node.extra?.raw ?? node.raw;
+  return typeof raw === "string" && /\\[\r\n]/.test(raw);
+}
+
+// A line break with the spaces after it, an escape sequence, or other text.
+const templateTextExp =
+  /(\\?\r?\n)( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[^])|[^\\\r\n]+/g;
+
+// The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
+// at the start of a line in a template literal is part of its value, so put
+// back what the real source has there.
+function restoreTemplateWhitespace(node: any, lines: Lines) {
+  const { raw, cooked } = node.value;
+  // The cooked value is null if a tagged template has an invalid escape.
+  const hasCooked = typeof cooked === "string";
+  let line = node.loc.start.line;
+  let cookedPos = 0;
+  let newCooked = "";
+
+  node.value.raw = raw.replace(
+    templateTextExp,
+    (text: string, lineBreak?: string, spaces?: string, codePoint?: string) => {
+      let cookedLength = text.length;
+      let whitespace = "";
+      if (lineBreak) {
+        // A backslash before the line break removes it from the cooked value.
+        cookedLength = lineBreak[0] === "\\" ? 0 : 1;
+        whitespace = lines.getLeadingWhitespace(++line);
+      } else if (text[0] === "\\") {
+        cookedLength = parseInt(codePoint!, 16) > 0xffff ? 2 : 1;
+      }
+
+      if (hasCooked) {
+        newCooked += cooked.slice(cookedPos, cookedPos + cookedLength);
+        newCooked += whitespace;
+        cookedPos += cookedLength + (spaces ? spaces.length : 0);
+      }
+
+      return lineBreak ? lineBreak + whitespace : text;
+    },
+  );
+
+  if (hasCooked) {
+    node.value.cooked = newCooked;
+  }
+}
+
 interface TreeCopierType {
-  lines: any;
-  tokens: any[];
+  lines: Lines;
+  tokens: util.Token[];
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
-  seen: Map<any, any>;
+  seen: Map<object, any>;
   copy(node: any): any;
-  findTokenRange(loc: any): any;
+  findTokenRange(loc: util.TokenizedLoc): void;
 }
 
 interface TreeCopierConstructor {
-  new (lines: any, tokens: any): TreeCopierType;
+  new (lines: Lines, tokens: util.Token[]): TreeCopierType;
 }
 
 const TreeCopier = function TreeCopier(
   this: TreeCopierType,
-  lines: any,
-  tokens: any,
+  lines: Lines,
+  tokens: util.Token[],
 ) {
   invariant(this instanceof TreeCopier);
   this.lines = lines;
@@ -150,7 +217,7 @@ const TreeCopier = function TreeCopier(
   this.endTokenIndex = tokens.length;
   this.indent = 0;
   this.seen = new Map();
-} as any as TreeCopierConstructor;
+} as unknown as TreeCopierConstructor;
 
 const TCp: TreeCopierType = TreeCopier.prototype;
 
@@ -160,6 +227,16 @@ const originalProperty: PropertyDescriptor = {
   writable: true,
 };
 
+// Whether the node is a method, getter or setter with its function in .value.
+function isMethodWithValue(node: any) {
+  return (
+    n.FunctionExpression.check(node.value) &&
+    (n.MethodDefinition.check(node) ||
+      (n.Property.check(node) &&
+        (node.method || node.kind === "get" || node.kind === "set")))
+  );
+}
+
 TCp.copy = function (node) {
   if (typeof node !== "object") {
     return node;
@@ -168,14 +245,15 @@ TCp.copy = function (node) {
   // Some parsers (e.g. esprima and acorn) reuse one Identifier object for
   // both names of an unaliased specifier or shorthand property. Copy each
   // occurrence separately so renaming one name doesn't rename the other.
-  if (this.seen.has(node) && node.type !== "Identifier") {
-    return this.seen.get(node);
+  const seenCopy = this.seen.get(node);
+  if (seenCopy && node.type !== "Identifier") {
+    return seenCopy;
   }
 
   if (isArray.check(node)) {
-    const copy: any = node.slice();
+    const copy = node.slice();
     this.seen.set(node, copy);
-    node.forEach(function (this: TreeCopierType, item: any, i: any) {
+    node.forEach(function (this: TreeCopierType, item, i) {
       copy[i] = this.copy(item);
     }, this);
     return copy;
@@ -226,10 +304,17 @@ TCp.copy = function (node) {
     // all the tokens that make up this node.
     this.findTokenRange(loc);
 
-    // The text after a newline in a template literal is part of the string's
-    // value, so reusing this source must never reindent those lines.
-    if (type === "TemplateElement" && loc.end.line > loc.start.line) {
+    // The text after a newline in a template literal, or after a line
+    // continuation in a string literal, is part of the string's value, so
+    // reusing this source must never reindent those lines.
+    if (
+      (type === "TemplateElement" || hasLineContinuation(node)) &&
+      loc.end.line > loc.start.line
+    ) {
       this.lines.lockIndentation(loc.start.line + 1, loc.end.line);
+      if (type === "TemplateElement") {
+        restoreTemplateWhitespace(node, this.lines);
+      }
     }
   }
 
@@ -241,14 +326,26 @@ TCp.copy = function (node) {
   for (let i = 0; i < keyCount; ++i) {
     const key = keys[i];
     if (key === "loc") {
-      copy.loc = loc;
+      // The originals of exported declarations have no .loc, so that they are
+      // never reprinted alone, see fixFaultyLocations.
+      copy.loc = loc || util.exportedLocs.get(node) || null;
     } else if (key === "tokens" && type === "File") {
       // Preserve file.tokens (uncopied) in case client code cares about
       // it, even though Recast ignores it when reprinting.
       copy.tokens = node.tokens;
     } else {
-      copy[key] = this.copy(node[key]);
+      const value = node[key];
+      copy[key] =
+        typeof value === "object" && value !== null ? this.copy(value) : value;
     }
+  }
+
+  if (isMethodWithValue(node)) {
+    // `(a) {}` in `foo(a) {}` is the source of a function, but it can't be reused
+    // as a function expression or replaced with one. Without the .loc of the
+    // original, the patcher reprints the whole method instead. This can't be part
+    // of fixFaultyLocations, because comments are attached by the same .loc.
+    node.value.loc = null;
   }
 
   this.indent = oldIndent;

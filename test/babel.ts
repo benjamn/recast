@@ -433,6 +433,88 @@ describe("Babel", function () {
     );
   });
 
+  // https://github.com/benjamn/recast/issues/558
+  it("keeps blank lines after directives when the statements change", function () {
+    const code = [
+      '"use strict";',
+      "",
+      '"use asm";',
+      "",
+      "",
+      "remove();",
+      "keep();",
+    ];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    ast.program.body.shift();
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      ['"use strict";', "", '"use asm";', "", "", "keep();"].join(eol),
+    );
+  });
+
+  it("keeps the blank line after a directive when adding an import", function () {
+    const code = ['"use client";', "", 'import b from "b";'];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    ast.program.body.push(
+      b.importDeclaration(
+        [b.importDefaultSpecifier(b.identifier("c"))],
+        b.stringLiteral("c"),
+      ),
+    );
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      [...code, 'import c from "c";'].join(eol),
+    );
+  });
+
+  it("keeps blank lines after directives in function bodies", function () {
+    const code = [
+      "function f() {",
+      '  "use strict";',
+      "",
+      "  remove();",
+      "  keep();",
+      "}",
+    ];
+    const ast = recast.parse(code.join(eol), parseOptions);
+    const body = ast.program.body[0].body.body;
+    body.shift();
+
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", '  "use strict";', "", "  keep();", "}"].join(eol),
+    );
+
+    // No blank line should be left before the closing brace.
+    body.shift();
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["function f() {", '  "use strict";', "}"].join(eol),
+    );
+  });
+
+  it("keeps the semicolon of a replaced directive", function () {
+    const replace = (code: string[]) => {
+      const ast = recast.parse(code.join(eol), parseOptions);
+      const body = ast.program.body[0].body || ast.program;
+      body.directives[0] = b.directive(b.directiveLiteral("use client"));
+      return recast.print(ast).code;
+    };
+
+    // Without the semicolon, this would call the string.
+    assert.strictEqual(
+      replace(['"use strict";', "(function () {})();"]),
+      ['"use client";', "(function () {})();"].join(eol),
+    );
+    assert.strictEqual(replace(['"use strict"; f();']), '"use client"; f();');
+    assert.strictEqual(
+      replace(["function f() {", '  "use strict"; g();', "}"]),
+      ["function f() {", '  "use client"; g();', "}"].join(eol),
+    );
+  });
+
   it("should print typescript class elements modifiers", function () {
     const code = ["class A {", "  x;", "}"].join(eol);
 
@@ -463,6 +545,33 @@ describe("Babel", function () {
     );
   });
 
+  // See issue #557.
+  it("should print decorators added to an exported class", function () {
+    function check(code: string, columns: number[], expected: string[]) {
+      const ast = recast.parse(code, parseOptions);
+      const { declaration } = ast.program.body[0];
+      const { loc, decorators = [] } = declaration;
+      assert.deepStrictEqual([loc.start.column, loc.end.column], columns);
+      declaration.decorators = [
+        ...decorators,
+        b.decorator(b.identifier("added")),
+      ];
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+    }
+
+    check("export class A {}", [7, 17], ["@added", "export class A {}"]);
+    check(
+      "@d export class A {}",
+      [0, 20],
+      ["@d", "@added", "export class A {}"],
+    );
+    check(
+      "export default @d class A {}",
+      [15, 28],
+      ["@d", "@added", "export default class A {}"],
+    );
+  });
+
   it("should use single quotes", function () {
     const code = "const a = 1;";
     const ast = recast.parse(code, parseOptions);
@@ -489,5 +598,48 @@ describe("Babel", function () {
     const ast = recast.parse(code.join(eol), parseOptions);
 
     assert.strictEqual(recast.prettyPrint(ast).code, code.join(eol));
+  });
+
+  it("prints the body of do expressions", function () {
+    function check(lines: string[]) {
+      const code = lines.join(eol);
+      const ast = recast.parse(code, parseOptions);
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    }
+
+    check([
+      "let x = do {",
+      "    let y = f();",
+      "    y * y;",
+      "};",
+      "",
+      "let z = do {};",
+    ]);
+    check(["(do {", "    f();", "});"]);
+    check(["(do {", "    f();", "}).a = 1;"]);
+
+    const doExpression = b.doExpression([b.expressionStatement(b.literal(1))]);
+    const lines = ["do {", "    1;", "}"];
+    assert.strictEqual(recast.print(doExpression).code, lines.join(eol));
+    (doExpression as any).async = true;
+    assert.strictEqual(
+      recast.print(doExpression).code,
+      "async " + lines.join(eol),
+    );
+
+    // Built without extra.parenthesized, so the printer has to add them.
+    const tagged = b.expressionStatement(
+      b.taggedTemplateExpression(
+        b.doExpression([b.expressionStatement(b.identifier("f"))]),
+        b.templateLiteral(
+          [b.templateElement({ cooked: "x", raw: "x" }, true)],
+          [],
+        ),
+      ),
+    );
+    assert.strictEqual(
+      recast.print(tagged).code,
+      ["(do {", "    f;", "})`x`;"].join(eol),
+    );
   });
 });

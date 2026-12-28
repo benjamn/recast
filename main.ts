@@ -34,7 +34,7 @@ export { visit } from "ast-types";
 /**
  * Options shared between parsing and printing.
  */
-export { Options, TrailingCommaOptions } from "./lib/options";
+export { InputSourceMap, Options, TrailingCommaOptions } from "./lib/options";
 
 /**
  * Reprint a modified syntax tree using as much of the original source
@@ -66,7 +66,7 @@ export interface RunOptions extends Options {
   writeback?(code: string): void;
 }
 
-function runFile(path: any, transformer: Transformer, options?: RunOptions) {
+function runFile(path: string, transformer: Transformer, options?: RunOptions) {
   fs.readFile(path, "utf-8", function (err, code) {
     if (err) {
       console.error(err);
@@ -87,7 +87,7 @@ function runString(
   options?: RunOptions,
 ) {
   const writeback = (options && options.writeback) || defaultWriteback;
-  transformer(parse(code, options), function (node: any) {
+  transformer(parse(code, options), function (node) {
     writeback(print(node, options).code);
   });
 }

@@ -134,7 +134,7 @@ Note that the weird formatting was discarded, yet the behavior and abstract stru
 
 ## Using a different parser
 
-By default, Recast uses the [Esprima JavaScript parser](https://www.npmjs.com/package/esprima) when you call `recast.parse(code)`. While Esprima supports almost all modern ECMAScript syntax, you may want to use a different parser to enable TypeScript or Flow syntax, or just because you want to match other compilation tools you might be using.
+By default, Recast uses the [Esprima JavaScript parser](https://www.npmjs.com/package/esprima) when you call `recast.parse(code)`. Esprima supports ECMAScript 2017 and JSX, and throws an error for newer syntax such as object spread or optional chaining. Use a different parser for newer syntax, TypeScript or Flow, or to match other compilation tools you might be using.
 
 In order to get any benefits from Recast's conservative pretty-printing, **it is very important that you continue to call `recast.parse`** (rather than parsing the AST yourself using a different parser), and simply instruct `recast.parse` to use a different parser:
 
@@ -146,19 +146,24 @@ const acornAst = recast.parse(source, {
 
 Why is this so important? When you call `recast.parse`, it makes a shadow copy of the AST before returning it to you, giving every copied AST node a reference back to the original through a special `.original` property. This information is what enables `recast.print` to detect where the AST has been modified, so that it can preserve formatting for parts of the AST that were not modified.
 
+Recast passes `sourceType: "module"` to the parser by default. To parse a script that relies on non-strict syntax, use `recast.parse(code, { sourceType: "script" })`.
+
 Any `parser` object that supports a `parser.parse(source)` method will work here; however, if your parser requires additional options, you can always implement your own `parse` method that invokes your parser with custom options:
 
 ```js
 const acornAst = recast.parse(source, {
   parser: {
-    parse(source) {
+    parse(source, options) {
       return require("acorn").parse(source, {
+        ...options,
         // additional options
       });
     }
   }
 });
 ```
+
+Pass on the `options` that Recast gives to your `parse` method, as above. They let Recast collect the locations, comments and tokens it needs. Without an `ast.tokens` array or the `onToken` option, Recast tokenizes the source again with Esprima, which throws an error for syntax that Esprima does not support, such as JSX.
 
 To take some of the guesswork out of configuring common parsers, Recast provides [several preconfigured parsers](https://github.com/benjamn/recast/tree/master/parsers), so you can parse TypeScript (for example) without worrying about the configuration details:
 
@@ -190,7 +195,7 @@ var result = recast.print(transform(recast.parse(source, {
 console.log(result.code); // Resulting string of code.
 console.log(result.map); // JSON source map.
 
-var SourceMapConsumer = require("source-map").SourceMapConsumer;
+var SourceMapConsumer = require("source-map-js").SourceMapConsumer;
 var smc = new SourceMapConsumer(result.map);
 console.log(smc.originalPositionFor({
   line: 3,

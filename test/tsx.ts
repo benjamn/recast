@@ -16,4 +16,9 @@ describe("Babel TSX Compatibility", function () {
   it("should parse and print typed JSX elements", function () {
     check(["<Foo<Bar> />;"]);
   });
+
+  it("keeps the comma that distinguishes a generic arrow from JSX", function () {
+    check(["const id = <T,>(value: T) => value;"]);
+    check(["const id = <", "  // type", "  T,", ">(value: T) => value;"]);
+  });
 });

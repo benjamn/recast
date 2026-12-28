@@ -1,62 +1,94 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
+import {
+  cannotBeFirstInStatement,
+  frameOf,
+  isFirstInStatement,
+  isObjectTypeMethod,
+  needsParensAt,
+  neverNeedsParens,
+  parentOwnsParens,
+} from "./precedence";
+import type { Frame } from "./precedence";
 import * as util from "./util";
 
 const n = types.namedTypes;
-const isArray = types.builtInTypes.array;
-const isNumber = types.builtInTypes.number;
+type Node = types.namedTypes.Node;
 
-const PRECEDENCE: any = {};
-[
-  ["??"],
-  ["||"],
-  ["&&"],
-  ["|"],
-  ["^"],
-  ["&"],
-  ["==", "===", "!=", "!=="],
-  ["<", ">", "<=", ">=", "in", "instanceof"],
-  [">>", "<<", ">>>"],
-  ["+", "-"],
-  ["*", "/", "%"],
-  ["**"],
-].forEach(function (tier, i) {
-  tier.forEach(function (op) {
-    PRECEDENCE[op] = i;
-  });
-});
+type PathName = string | number;
 
-interface FastPathType {
+export interface FastPathInstance {
   stack: any[];
-  copy(): any;
-  getName(): any;
+  /**
+   * What is known about the closest node at or above the end of the stack when
+   * it was last asked for, linked to those above it; see Frame in ./precedence.
+   * @internal
+   */
+  topFrame: Frame | null;
+  /**
+   * How much of the stack stays as it is for now; see hold.
+   * @internal
+   */
+  held: number;
+  /**
+   * How much of the stack hasn't changed since topFrame was made.
+   * @internal
+   */
+  sure: number;
+  /**
+   * Nodes that the patcher has found to differ from their original source while
+   * printing this path, with what they were compared to. Copies share it.
+   * @internal
+   */
+  changes: Map<any, any> | null;
+  /**
+   * The frame of the node that getNode() returns, if there is one.
+   * @internal
+   */
+  frame(): Frame | null;
+  /**
+   * Promises that the stack won't get shorter than it is now, nor the nodes on
+   * it change, until `held` is set back to what this returns.
+   * @internal
+   */
+  hold(): number;
+  copy(): FastPathInstance;
+  getName(): PathName | null;
   getValue(): any;
-  valueIsDuplicate(): any;
+  valueIsDuplicate(): boolean;
   getNode(count?: number): any;
   getParentNode(count?: number): any;
   getRootValue(): any;
-  call(callback: any, ...names: any[]): any;
-  each(callback: any, ...names: any[]): any;
-  map(callback: any, ...names: any[]): any;
-  hasParens(): any;
-  getPrevToken(node: any): any;
-  getNextToken(node: any): any;
-  needsParens(assumeExpressionContext?: boolean): any;
-  canBeFirstInStatement(): any;
-  firstInStatement(): any;
+  call<T>(callback: (path: FastPathInstance) => T, ...names: PathName[]): T;
+  each(callback: (path: FastPathInstance) => void, ...names: PathName[]): void;
+  map<T>(
+    callback: (path: FastPathInstance, index: number) => T,
+    ...names: PathName[]
+  ): T[];
+  hasParens(): boolean;
+  hasGroupingParens(): boolean;
+  getPrevToken(node?: Node | null): util.Token | null;
+  getNextToken(node?: Node | null): util.Token | null;
+  needsParens(assumeExpressionContext?: boolean): boolean;
+  canBeFirstInStatement(): boolean;
+  firstInStatement(): boolean;
 }
 
 interface FastPathConstructor {
-  new (value: any): FastPathType;
-  from(obj: any): any;
+  new (value: unknown): FastPathInstance;
+  from(obj: any): FastPathInstance;
 }
 
-const FastPath = function FastPath(this: FastPathType, value: any) {
+const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   invariant(this instanceof FastPath);
   this.stack = [value];
-} as any as FastPathConstructor;
+  this.topFrame = null;
+  this.held = 0;
+  this.sure = 0;
+  this.changes = null;
+} as unknown as FastPathConstructor;
 
-const FPp: FastPathType = FastPath.prototype;
+const FPp: FastPathInstance = FastPath.prototype;
 
 // Static convenience function for coercing a value to a FastPath.
 FastPath.from = function (obj) {
@@ -73,6 +105,10 @@ FastPath.from = function (obj) {
     for (let pp; (pp = obj.parentPath); obj = pp)
       stack.push(obj.name, pp.value);
     copy.stack = stack.reverse();
+    copy.topFrame = null;
+    copy.held = 0;
+    copy.sure = 0;
+    copy.changes = null;
     return copy;
   }
 
@@ -83,7 +119,48 @@ FastPath.from = function (obj) {
 FPp.copy = function copy() {
   const copy = Object.create(FastPath.prototype);
   copy.stack = this.stack.slice(0);
+  // Frames are about the nodes below them in the stack, so they can be shared.
+  // Whoever has the copy may shorten its stack, so nothing is promised.
+  copy.topFrame = this.topFrame;
+  copy.held = 0;
+  copy.sure = this.held < this.sure ? this.held : this.sure;
+  copy.changes = this.changes;
   return copy;
+};
+
+// The frame of the closest node at or above the end of the stack, or null if
+// there is none. Each frame is made from the one above it.
+//
+// A frame, and what it remembers, is only good while the stack up to its node
+// and the tree around that node stay as they were. Nothing here can tell
+// whether they have: call, each and map say nothing when they change the
+// stack, to stay as small as they are. They are where the printer recurses,
+// and V8 fits a whole level of that into one stack frame only as long as they
+// are. So frames are made again each time they are asked for, unless hold
+// vouches for them: this.topFrame is kept only as far as this.held.
+FPp.frame = function frame() {
+  const s = this.stack;
+  const last = s.length - 1;
+  const { held } = this;
+  const sure = held < this.sure ? held : this.sure;
+  let top = this.topFrame;
+  if (top !== null && top.depth === last && last < sure) return top;
+  while (top !== null && top.depth >= sure) top = top.parent;
+  this.sure = held <= last ? held : last + 1;
+  return (this.topFrame = frameOf(s, top));
+};
+
+// Promises that until the value this returns is put back in this.held, the
+// stack will not get shorter than it is now, and nothing will change about
+// the nodes in it that would change their frames. The printer and the patcher
+// promise that for the node whose children they are working on, so that its
+// frame and those above it are made once for all of the children.
+FPp.hold = function hold() {
+  const outer = this.held;
+  // The stack may have been as short as that since the frames were made.
+  if (outer < this.sure) this.sure = outer;
+  this.held = this.stack.length;
+  return outer;
 };
 
 // The name of the current property is always the penultimate element of
@@ -109,10 +186,15 @@ FPp.getValue = function getValue() {
 FPp.valueIsDuplicate = function () {
   const s = this.stack;
   const valueIndex = s.length - 1;
-  return s.lastIndexOf(s[valueIndex], valueIndex - 1) >= 0;
+  const value = s[valueIndex];
+  // Every other entry is a property name, which can't be the same as a node.
+  for (let i = valueIndex - 2; i >= 0; i -= 2) {
+    if (s[i] === value) return true;
+  }
+  return false;
 };
 
-function getNodeHelper(path: any, count: number) {
+function getNodeHelper(path: FastPathInstance, count: number) {
   const s = path.stack;
 
   for (let i = s.length - 1; i >= 0; i -= 2) {
@@ -237,65 +319,136 @@ FPp.map = function map(callback /*, name1, name2, ... */) {
 // even though it is not immediately followed by a `)`.
 FPp.hasParens = function () {
   const node = this.getNode();
+  return !!node && hasParensAround(this, node, null);
+};
 
-  const prevToken = this.getPrevToken(node);
-  if (!prevToken) {
+/** What path.hasParens answers for a node whose frame is in its stack. */
+export function hasParensAt(path: FastPathInstance, frame: Frame): boolean {
+  return hasParensAround(path, frame.node, frame);
+}
+
+function hasParensAround(
+  path: FastPathInstance,
+  node: any,
+  frame: Frame | null,
+): boolean {
+  const prevToken = path.getPrevToken(node);
+  if (!prevToken || prevToken.value !== "(") {
     return false;
   }
 
-  const nextToken = this.getNextToken(node);
+  const nextToken = path.getNextToken(node);
   if (!nextToken) {
     return false;
   }
 
-  if (prevToken.value === "(") {
-    if (nextToken.value === ")") {
-      // If the node preceded by a `(` token and followed by a `)` token,
-      // then of course it has parentheses.
-      return true;
-    }
-
-    // If this is one of the few Expression types that can't come first in
-    // the enclosing statement because of parsing ambiguities (namely,
-    // FunctionExpression, ObjectExpression, and ClassExpression) and
-    // this.firstInStatement() returns true, and the node would not need
-    // parentheses in an expression context because this.needsParens(true)
-    // returns false, then it just needs an opening parenthesis to resolve
-    // the parsing ambiguity that made it appear to need parentheses.
-    const justNeedsOpeningParen =
-      !this.canBeFirstInStatement() &&
-      this.firstInStatement() &&
-      !this.needsParens(true);
-
-    if (justNeedsOpeningParen) {
-      return true;
-    }
+  if (nextToken.value === ")") {
+    // If the node preceded by a `(` token and followed by a `)` token,
+    // then of course it has parentheses.
+    return !(
+      isFlowParameter(
+        node,
+        frame ? frame.parent?.node : path.getParentNode(),
+      ) && isFlowMethodParameterList(frame || path.frame())
+    );
   }
 
-  return false;
+  // If this is one of the few Expression types that can't come first in
+  // the enclosing statement because of parsing ambiguities (namely,
+  // FunctionExpression, ObjectExpression, ClassExpression, and DoExpression) and
+  // this.firstInStatement() returns true, and the node would not need
+  // parentheses in an expression context because this.needsParens(true)
+  // returns false, then it just needs an opening parenthesis to resolve
+  // the parsing ambiguity that made it appear to need parentheses.
+  if (!cannotBeFirstInStatement(node)) return false;
+  frame ||= path.frame()!;
+  return isFirstInStatement(path, frame) && !needsParensAt(path, frame, true);
+}
+
+// Is this node, or the parent that begins with it, a parameter of a Flow type?
+// Asking this first saves making the frames of a path just for its parentheses.
+function isFlowParameter(node: any, parent: any): boolean {
+  return (
+    node.type === "FunctionTypeParam" || parent?.type === "FunctionTypeParam"
+  );
+}
+
+// In `{ m(A): B }` and `declare function f(A): B`, the parentheses around `A`
+// are those of the parameter list. Unlike those of `(A) => B`, they never
+// group a type, so `A` has none of its own. This is about the frame of a node
+// that has parentheses directly around it.
+function isFlowMethodParameterList(frame: Frame | null) {
+  // The node is the parameter or its type, which begin together.
+  const param =
+    frame?.node.type === "FunctionTypeParam" ? frame : frame?.parent;
+  if (param?.node.type !== "FunctionTypeParam" || param.node.name) return false;
+  const functionType = param.parent;
+  const owner = functionType?.parent;
+  if (
+    functionType?.node.type !== "FunctionTypeAnnotation" ||
+    functionType.node.params[0] !== param.node ||
+    !(
+      n.ObjectTypeCallProperty.check(owner?.node) ||
+      isObjectTypeMethod(owner?.node) ||
+      n.DeclareFunction.check(owner?.parent?.parent?.node)
+    )
+  ) {
+    return false;
+  }
+  // Those of the list are the outermost of the parentheses that come before
+  // the first parameter. The token before them ends a name or type parameters,
+  // or separates two members. Where functionType.loc begins says nothing:
+  // Babel starts it at the name of a method.
+  const { loc } = frame!.node;
+  const index = util.indexOfTokenBefore(loc.tokens, loc.start.token);
+  return loc.tokens[util.indexOfTokenBefore(loc.tokens, index)]?.value !== "(";
+}
+
+// Like hasParens, but ignores parentheses that belong to the syntax of the
+// parent, such as those in `f(x)` and `if (x)`.
+FPp.hasGroupingParens = function () {
+  const node = this.getNode();
+  if (!node || !isBetweenParens(this, node)) return false;
+  const frame = this.frame()!;
+  const name = this.getName();
+  const field =
+    typeof name === "number" ? this.stack[this.stack.length - 4] : name;
+  return !parensBelongToParent(frame, field);
 };
 
-function isCommentToken(token: any) {
-  // The babel, babel-ts, typescript and flow parsers include comments in
-  // loc.tokens; esprima and acorn do not. Comment tokens carry a string type,
-  // whereas syntactic tokens carry a token-type object.
-  const type = token && token.type;
-  return type === "CommentLine" || type === "CommentBlock";
+/** What path.hasGroupingParens answers for a node further up its stack. */
+export function hasGroupingParensAt(
+  path: FastPathInstance,
+  frame: Frame,
+): boolean {
+  return (
+    isBetweenParens(path, frame.node) &&
+    !parensBelongToParent(frame, frame.field)
+  );
+}
+
+function parensBelongToParent(frame: Frame, field: any): boolean {
+  const parent = frame.parent?.node;
+  return (
+    (isFlowParameter(frame.node, parent) && isFlowMethodParameterList(frame)) ||
+    parentOwnsParens(parent, field)
+  );
+}
+
+function isBetweenParens(path: FastPathInstance, node: any): boolean {
+  return (
+    path.getPrevToken(node)?.value === "(" &&
+    path.getNextToken(node)?.value === ")"
+  );
 }
 
 FPp.getPrevToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.start.token > 0) {
-    let index = loc.start.token - 1;
-    // Comments are not syntax. Skip them so that a comment between a node and
-    // its opening parenthesis does not hide the parenthesis from hasParens.
-    while (index > 0 && isCommentToken(tokens[index])) {
-      index--;
-    }
-    const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    const token = tokens[util.indexOfTokenBefore(tokens, loc.start.token)];
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(rootLoc.start, token.loc.start) <= 0) {
@@ -308,15 +461,15 @@ FPp.getPrevToken = function (node) {
 
 FPp.getNextToken = function (node) {
   node = node || this.getNode();
-  const loc = node && node.loc;
+  const loc = node && (node.loc as util.TokenizedLoc | null | undefined);
   const tokens = loc && loc.tokens;
   if (tokens && loc.end.token < tokens.length) {
     let index = loc.end.token;
-    while (index < tokens.length - 1 && isCommentToken(tokens[index])) {
+    while (index < tokens.length - 1 && util.isCommentToken(tokens[index])) {
       index++;
     }
     const token = tokens[index];
-    if (token && !isCommentToken(token)) {
+    if (token && !util.isCommentToken(token)) {
       // Do not return tokens that fall outside the root subtree.
       const rootLoc = this.getRootValue().loc;
       if (util.comparePos(token.loc.end, rootLoc.end) <= 0) {
@@ -327,598 +480,41 @@ FPp.getNextToken = function (node) {
   return null;
 };
 
-// Inspired by require("ast-types").NodePath.prototype.needsParens, but
-// more efficient because we're iterating backwards through a stack.
+// Inspired by require("ast-types").NodePath.prototype.needsParens, but it
+// doesn't look up the path: everything about where the node is comes from its
+// frame.
 FPp.needsParens = function (assumeExpressionContext) {
-  const node = this.getNode();
+  // Most nodes are statements, or identifiers other than `let` and `async`,
+  // which never get parentheses wherever they are.
+  const s = this.stack;
+  if (neverNeedsParens(s[s.length - 1])) return false;
+
+  const frame = this.frame();
 
   // If the value of this path is some child of a Node and not a Node
   // itself, then it doesn't need parentheses. Only Node objects (in fact,
   // only Expression nodes) need parentheses.
-  if (this.getValue() !== node) {
+  if (!frame || this.getValue() !== frame.node) {
     return false;
   }
 
-  // This needs to come before `if (!parent) { return false }` because
-  // an object destructuring assignment requires parens for
-  // correctness even when it's the topmost expression.
-  if (
-    node.type === "AssignmentExpression" &&
-    node.left.type === "ObjectPattern"
-  ) {
-    return true;
-  }
-
-  const parent = this.getParentNode();
-
-  const name = this.getName();
-
-  // Only statements don't need parentheses.
-  if (n.Statement.check(node)) {
-    return false;
-  }
-
-  // Identifiers never need parentheses.
-  if (node.type === "Identifier") {
-    return false;
-  }
-
-  if (parent && parent.type === "ParenthesizedExpression") {
-    return false;
-  }
-
-  if (node.extra && node.extra.parenthesized) {
-    return true;
-  }
-
-  if (!parent) return false;
-
-  // Wrap e.g. `-1` in parentheses inside `(-1) ** 2`, and `await x` inside
-  // `(await x) ** 2`.
-  if (
-    (node.type === "UnaryExpression" || node.type === "AwaitExpression") &&
-    parent.type === "BinaryExpression" &&
-    name === "left" &&
-    parent.left === node &&
-    parent.operator === "**"
-  ) {
-    return true;
-  }
-
-  // The minimal pipeline proposal rejects `a |> await b`.
-  if (
-    node.type === "AwaitExpression" &&
-    parent.type === "BinaryExpression" &&
-    name === "right" &&
-    parent.right === node &&
-    parent.operator === "|>"
-  ) {
-    return true;
-  }
-
-  const isNewCallee =
-    parent.type === "NewExpression" &&
-    name === "callee" &&
-    parent.callee === node;
-
-  // The tag of a tagged template literal occupies a MemberExpression /
-  // CallExpression (LeftHandSideExpression) position, so a lower-precedence
-  // tag expression must be wrapped in parentheses, just like the callee of a
-  // call or new expression. Without this, e.g. the AST for `(a || b)`x``
-  // would print as `a || b`x``, which parses as `a || (b`x`)`. The same goes
-  // for the superclass of a class and the constructor in `new (A || B)(x)`,
-  // which would otherwise parse as `(new A) || B(x)`.
-  if (
-    isNewCallee ||
-    (parent.type === "TaggedTemplateExpression" &&
-      name === "tag" &&
-      parent.tag === node) ||
-    ((parent.type === "ClassDeclaration" ||
-      parent.type === "ClassExpression") &&
-      name === "superClass" &&
-      parent.superClass === node)
-  ) {
-    switch (node.type) {
-      case "UnaryExpression":
-      case "UpdateExpression":
-      case "BinaryExpression":
-      case "LogicalExpression":
-      case "ConditionalExpression":
-      case "AssignmentExpression":
-      case "AwaitExpression":
-      case "YieldExpression":
-      case "ArrowFunctionExpression":
-        return true;
-    }
-  }
-
-  // The operand of `await` or another unary operator is a UnaryExpression, so
-  // anything that binds more loosely than a unary operator must be wrapped in
-  // parentheses. Without them `await (a || b)` would print as `await a || b`,
-  // which parses as `(await a) || b`, and `await (() => x)` would print as a
-  // SyntaxError.
-  if (
-    (parent.type === "AwaitExpression" || parent.type === "UnaryExpression") &&
-    name === "argument" &&
-    parent.argument === node
-  ) {
-    switch (node.type) {
-      case "BinaryExpression":
-      case "LogicalExpression":
-      case "ConditionalExpression":
-      case "AssignmentExpression":
-      case "ArrowFunctionExpression":
-      case "YieldExpression":
-      case "TSAsExpression":
-      case "TSSatisfiesExpression":
-        return true;
-    }
-  }
-
-  // The operand of `as` / `satisfies` is a RelationalExpression, so anything
-  // that binds more loosely than a relational operator must be wrapped in
-  // parentheses. Without them `(a || b) as T` would print as `a || b as T`,
-  // which parses as `a || (b as T)`.
-  if (
-    (parent.type === "TSAsExpression" ||
-      parent.type === "TSSatisfiesExpression") &&
-    name === "expression" &&
-    parent.expression === node
-  ) {
-    switch (node.type) {
-      case "LogicalExpression":
-      case "ConditionalExpression":
-      case "AssignmentExpression":
-      case "YieldExpression":
-      case "ArrowFunctionExpression":
-        return true;
-
-      case "BinaryExpression":
-        return PRECEDENCE[node.operator] < PRECEDENCE["<"];
-    }
-  }
-
-  // The operand of a non-null assertion `x!` is a postfix operator applied to
-  // a LeftHandSideExpression, so every operator expression needs parentheses,
-  // just like the object of a member expression. Without them `(a || b)!`
-  // would print as `a || b!` and `(-a)!` as `-a!`, which parses as `-(a!)`.
-  if (
-    parent.type === "TSNonNullExpression" &&
-    name === "expression" &&
-    parent.expression === node
-  ) {
-    switch (node.type) {
-      case "UnaryExpression":
-      case "UpdateExpression":
-      case "AwaitExpression":
-      case "BinaryExpression":
-      case "LogicalExpression":
-      case "ConditionalExpression":
-      case "AssignmentExpression":
-      case "YieldExpression":
-      case "ArrowFunctionExpression":
-      case "TSAsExpression":
-      case "TSSatisfiesExpression":
-      case "TSTypeAssertion":
-        return true;
-    }
-  }
-
-  // The operand of an angle-bracket type assertion `<T>x` is a
-  // UnaryExpression, so binary operators and everything looser than them need
-  // parentheses, as does a trailing `as` / `satisfies`, which would otherwise
-  // apply to the whole assertion.
-  if (
-    parent.type === "TSTypeAssertion" &&
-    name === "expression" &&
-    parent.expression === node
-  ) {
-    switch (node.type) {
-      case "BinaryExpression":
-      case "LogicalExpression":
-      case "ConditionalExpression":
-      case "AssignmentExpression":
-      case "YieldExpression":
-      case "ArrowFunctionExpression":
-      case "TSAsExpression":
-      case "TSSatisfiesExpression":
-        return true;
-    }
-  }
-
-  switch (node.type) {
-    case "UnaryExpression":
-    case "SpreadElement":
-    case "SpreadProperty":
-      // `n.MemberExpression.check` also matches `OptionalMemberExpression`, so
-      // e.g. `(-a)?.b` is parenthesized just like `(-a).b`.
-      return (
-        n.MemberExpression.check(parent) &&
-        name === "object" &&
-        parent.object === node
-      );
-
-    case "AwaitExpression":
-    case "UpdateExpression":
-      // An UpdateExpression or AwaitExpression binds looser than a
-      // MemberExpression / CallExpression, so it needs parentheses in those
-      // positions, e.g. `(a++).b`, `(a++)()`, `new (a++)`. Without them the
-      // output is invalid syntax (`a++.b`) or changes meaning (`++a.b` parses
-      // as `++(a.b)`, `await a.b` as `await (a.b)`).
-      switch (parent.type) {
-        case "MemberExpression":
-        case "OptionalMemberExpression":
-          return name === "object" && parent.object === node;
-
-        case "CallExpression":
-        case "OptionalCallExpression":
-          return name === "callee" && parent.callee === node;
-
-        default:
-          return false;
-      }
-
-    case "BinaryExpression":
-    case "LogicalExpression":
-      switch (parent.type) {
-        // `OptionalCallExpression` / `OptionalMemberExpression` are the
-        // optional-chaining counterparts of `CallExpression` /
-        // `MemberExpression` and parenthesize their operands the same way.
-        case "CallExpression":
-        case "OptionalCallExpression":
-          return name === "callee" && parent.callee === node;
-
-        case "UnaryExpression":
-        case "SpreadElement":
-        case "SpreadProperty":
-          return true;
-
-        case "MemberExpression":
-        case "OptionalMemberExpression":
-          return name === "object" && parent.object === node;
-
-        case "BinaryExpression":
-        case "LogicalExpression": {
-          const po = parent.operator;
-          const pp = PRECEDENCE[po];
-          const no = node.operator;
-          const np = PRECEDENCE[no];
-
-          // `??` cannot be combined with `||` or `&&` without parentheses.
-          // The `CoalesceExpression` production only admits
-          // `BitwiseORExpression` operands, plus a nested
-          // `CoalesceExpression` on the left, so both `a || b ?? c` and
-          // `a ?? b || c` are SyntaxErrors. Comparing precedence only
-          // parenthesizes a `??` nested inside `||` or `&&`, never a `||`
-          // or `&&` nested inside `??`.
-          if (
-            (po === "??" && (no === "||" || no === "&&")) ||
-            (no === "??" && (po === "||" || po === "&&"))
-          ) {
-            return true;
-          }
-
-          if (pp > np) {
-            return true;
-          }
-
-          if (pp === np) {
-            // `**` is right-associative, so `a ** b ** c` parses as
-            // `a ** (b ** c)`: the left operand needs parentheses
-            // (e.g. `(a ** b) ** c`), the right operand does not. Every other
-            // binary/logical operator is left-associative, so the right
-            // operand needs parentheses (e.g. `a - (b - c)`).
-            if (po === "**") {
-              return name === "left";
-            }
-
-            if (name === "right") {
-              invariant(parent.right === node);
-              return true;
-            }
-          }
-
-          break;
-        }
-
-        default:
-          return false;
-      }
-
-      break;
-
-    case "SequenceExpression":
-      switch (parent.type) {
-        case "ReturnStatement":
-          return false;
-
-        case "ForStatement":
-          // Although parentheses wouldn't hurt around sequence expressions in
-          // the head of for loops, traditional style dictates that e.g. i++,
-          // j++ should not be wrapped with parentheses.
-          return false;
-
-        case "ExpressionStatement":
-          return name !== "expression";
-
-        default:
-          // Otherwise err on the side of overparenthesization, adding
-          // explicit exceptions above if this proves overzealous.
-          return true;
-      }
-
-    case "OptionalIndexedAccessType":
-      return node.optional && parent.type === "IndexedAccessType";
-
-    case "IntersectionTypeAnnotation":
-    case "UnionTypeAnnotation":
-      return parent.type === "NullableTypeAnnotation";
-
-    case "Literal":
-      return (
-        parent.type === "MemberExpression" &&
-        isNumber.check(node.value) &&
-        name === "object" &&
-        parent.object === node
-      );
-
-    // Babel 6 Literal split
-    case "NumericLiteral":
-      return (
-        parent.type === "MemberExpression" &&
-        name === "object" &&
-        parent.object === node
-      );
-
-    case "YieldExpression":
-    case "AssignmentExpression":
-    case "ConditionalExpression":
-      switch (parent.type) {
-        case "UnaryExpression":
-        case "SpreadElement":
-        case "SpreadProperty":
-        case "BinaryExpression":
-        case "LogicalExpression":
-          return true;
-
-        // Optional-chaining parents, e.g. `(a = b)?.c` like `(a = b).c`.
-        case "CallExpression":
-        case "OptionalCallExpression":
-          return name === "callee" && parent.callee === node;
-
-        case "ConditionalExpression":
-          return name === "test" && parent.test === node;
-
-        case "MemberExpression":
-        case "OptionalMemberExpression":
-          return name === "object" && parent.object === node;
-
-        default:
-          return false;
-      }
-
-    case "ArrowFunctionExpression":
-      if (parent.type === "UnaryExpression") {
-        return true;
-      }
-
-      if (parent.type === "ConditionalExpression") {
-        // Without parens, the conditional becomes the arrow's body.
-        return name === "test" && parent.test === node;
-      }
-
-      if (
-        n.CallExpression.check(parent) &&
-        name === "callee" &&
-        parent.callee === node
-      ) {
-        return true;
-      }
-
-      if (
-        n.MemberExpression.check(parent) &&
-        name === "object" &&
-        parent.object === node
-      ) {
-        return true;
-      }
-
-      if (
-        n.TSAsExpression &&
-        n.TSAsExpression.check(parent) &&
-        name === "expression" &&
-        parent.expression === node
-      ) {
-        return true;
-      }
-
-      return isBinary(parent);
-
-    case "ObjectExpression":
-      if (
-        parent.type === "ArrowFunctionExpression" &&
-        name === "body" &&
-        parent.body === node
-      ) {
-        return true;
-      }
-
-      break;
-
-    case "TSAsExpression":
-      if (
-        parent.type === "ArrowFunctionExpression" &&
-        name === "body" &&
-        parent.body === node &&
-        node.expression.type === "ObjectExpression"
-      ) {
-        return true;
-      }
-      break;
-
-    case "CallExpression":
-      if (
-        name === "declaration" &&
-        n.ExportDefaultDeclaration.check(parent) &&
-        n.FunctionExpression.check(node.callee)
-      ) {
-        return true;
-      }
-  }
-
-  if (isNewCallee) {
-    return containsCallExpression(node);
-  }
-
-  if (
-    assumeExpressionContext !== true &&
-    !this.canBeFirstInStatement() &&
-    this.firstInStatement()
-  ) {
-    return true;
-  }
-
-  return false;
+  return needsParensAt(this, frame, assumeExpressionContext);
 };
 
-function isBinary(node: any) {
-  return n.BinaryExpression.check(node) || n.LogicalExpression.check(node);
-}
-
-// @ts-ignore 'isUnaryLike' is declared but its value is never read. [6133]
-function isUnaryLike(node: any) {
-  return (
-    n.UnaryExpression.check(node) ||
-    // I considered making SpreadElement and SpreadProperty subtypes of
-    // UnaryExpression, but they're not really Expression nodes.
-    (n.SpreadElement && n.SpreadElement.check(node)) ||
-    (n.SpreadProperty && n.SpreadProperty.check(node))
-  );
-}
-
-function containsCallExpression(node: any): any {
-  if (n.CallExpression.check(node)) {
-    return true;
-  }
-
-  if (isArray.check(node)) {
-    return node.some(containsCallExpression);
-  }
-
-  if (n.Node.check(node)) {
-    return types.someField(node, (_name: any, child: any) =>
-      containsCallExpression(child),
-    );
-  }
-
-  return false;
-}
-
 FPp.canBeFirstInStatement = function () {
-  const node = this.getNode();
-
-  if (n.FunctionExpression.check(node)) {
-    return false;
-  }
-
-  if (n.ObjectExpression.check(node)) {
-    return false;
-  }
-
-  if (n.ClassExpression.check(node)) {
-    return false;
-  }
-
-  return true;
+  return !cannotBeFirstInStatement(this.getNode());
 };
 
 FPp.firstInStatement = function () {
-  const s = this.stack;
-  let parentName, parent;
-  let childName, child;
-
-  for (let i = s.length - 1; i >= 0; i -= 2) {
-    if (n.Node.check(s[i])) {
-      childName = parentName;
-      child = parent;
-      parentName = s[i - 1];
-      parent = s[i];
-    }
-
-    if (!parent || !child) {
-      continue;
-    }
-
-    if (
-      n.BlockStatement.check(parent) &&
-      parentName === "body" &&
-      childName === 0
-    ) {
-      invariant(parent.body[0] === child);
-      return true;
-    }
-
-    if (n.ExpressionStatement.check(parent) && childName === "expression") {
-      invariant(parent.expression === child);
-      return true;
-    }
-
-    if (n.AssignmentExpression.check(parent) && childName === "left") {
-      invariant(parent.left === child);
-      return true;
-    }
-
-    if (n.ArrowFunctionExpression.check(parent) && childName === "body") {
-      invariant(parent.body === child);
-      // A leading brace starts a block here. Function and class expressions
-      // can begin a concise body without parentheses.
-      return n.ObjectExpression.check(this.getNode());
-    }
-
-    // s[i + 1] and s[i + 2] represent the array between the parent
-    // SequenceExpression node and its child nodes
-    if (
-      n.SequenceExpression.check(parent) &&
-      s[i + 1] === "expressions" &&
-      childName === 0
-    ) {
-      invariant(parent.expressions[0] === child);
-      continue;
-    }
-
-    if (n.CallExpression.check(parent) && childName === "callee") {
-      invariant(parent.callee === child);
-      continue;
-    }
-
-    if (n.MemberExpression.check(parent) && childName === "object") {
-      invariant(parent.object === child);
-      continue;
-    }
-
-    if (n.ConditionalExpression.check(parent) && childName === "test") {
-      invariant(parent.test === child);
-      continue;
-    }
-
-    if (isBinary(parent) && childName === "left") {
-      invariant(parent.left === child);
-      continue;
-    }
-
-    if (
-      n.UnaryExpression.check(parent) &&
-      !parent.prefix &&
-      childName === "argument"
-    ) {
-      invariant(parent.argument === child);
-      continue;
-    }
-
-    return false;
-  }
-
-  return true;
+  const frame = this.frame();
+  return !frame || isFirstInStatement(this, frame);
 };
+
+// These used to be defined here.
+export {
+  functionTypeNeedsParens,
+  isArrowFunctionType,
+  isObjectTypeMethod,
+} from "./precedence";
 
 export default FastPath;

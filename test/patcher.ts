@@ -80,7 +80,7 @@ describe("patcher", function () {
       const lines = fromString(trickyCode).indent(indent);
       const file = parse(lines.toString());
       const reprinter = FastPath.from(file).call(
-        (bodyPath: any) => getReprinter(bodyPath),
+        (bodyPath) => getReprinter(bodyPath)!,
         "program",
         "body",
         0,
@@ -145,6 +145,22 @@ describe("patcher", function () {
       recast.print(inAST).code,
       "x in bar", // Instead of xin bar.
     );
+  });
+
+  it("should separate Unicode identifiers from adjacent keywords", function () {
+    for (const name of ["π", "𝑥", "e\u0301"]) {
+      const typeAST = parse('typeof"x"');
+      const unary = typeAST.program.body[0].expression;
+      n.UnaryExpression.assert(unary);
+      unary.argument = b.identifier(name);
+      assert.strictEqual(recast.print(typeAST).code, "typeof " + name);
+
+      const inAST = parse('"x"in obj');
+      const binary = inAST.program.body[0].expression;
+      n.BinaryExpression.assert(binary);
+      binary.left = b.identifier(name);
+      assert.strictEqual(recast.print(inAST).code, name + " in obj");
+    }
   });
 
   it("should not fuse a reprinted node with an adjacent + or -", function () {
@@ -279,6 +295,20 @@ describe("patcher", function () {
       "type T = (_?: number) => string;",
     );
   });
+
+  it("notices a change to a property that wasn't enumerable", () => {
+    const parser = {
+      parse(source: string) {
+        const ast = require("../parsers/esprima").parse(source);
+        const { expression } = ast.body[0];
+        Object.defineProperty(expression, "name", { enumerable: false });
+        return ast;
+      },
+    };
+    const ast = recast.parse("a;", { parser });
+    ast.program.body[0].expression.name = "b";
+    assert.strictEqual(recast.print(ast).code, "b;");
+  });
 });
 
 describe("parentheses of arrow function parameters", function () {
@@ -335,6 +365,152 @@ describe("parentheses of arrow function parameters", function () {
         addType,
         "export default ( props: Props )  =>  0;",
       );
+    });
+
+    it(
+      parserName + " adds them around a comment that breaks the line",
+      function () {
+        function makeAsync(fn: any) {
+          fn.async = true;
+        }
+
+        check(
+          ["const load = id => // cached", "  fetch(id);"].join(eol),
+          makeAsync,
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          ["load((", "  id", "  /* unused */", ") => 0);"].join(eol),
+          makeAsync,
+          ["load(async (", "  id", "  /* unused */", ") => 0);"].join(eol),
+        );
+        check(
+          "const load = async id => fetch(id);",
+          ({ params: [param] }) => {
+            param.comments = [b.commentLine(" cached", true)];
+          },
+          [
+            "const load = async (",
+            "  // cached",
+            "  id",
+            ") => fetch(id);",
+          ].join(eol),
+        );
+        check(
+          "const load = id /* cached */ => fetch(id);",
+          makeAsync,
+          "const load = async id /* cached */ => fetch(id);",
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments[0].value = " cached\n ";
+          },
+          ["load(async (", "  id /* cached", "   */", ") => id);"].join(eol),
+        );
+        check(
+          "load(async id /* cached */ => id);",
+          ({ params: [param] }) => {
+            param.comments.unshift(b.commentLine(" cached", true));
+          },
+          [
+            "load(async (",
+            "  // cached",
+            "  id /* cached */",
+            ") => id);",
+          ].join(eol),
+        );
+        check(
+          "load(async /* cached */ id => id);",
+          ({ params: [param] }) => {
+            // A copy of the comment, as made by a codemod.
+            const { type, value, leading, trailing } = param.comments[0];
+            param.comments = [{ type, value, leading, trailing }];
+          },
+          ["load(async (", "  /* cached */", "  id", ") => id);"].join(eol),
+        );
+      },
+    );
+  });
+});
+
+describe("exporting a class with decorators", function () {
+  function check(parserName: string, code: string, expected: string) {
+    const parser = require("../parsers/" + parserName);
+    const parse = () => recast.parse(code, { parser });
+
+    const named = parse();
+    named.program.body[0] = b.exportNamedDeclaration(named.program.body[0]);
+    assert.strictEqual(recast.print(named).code, expected);
+
+    const byDefault = parse();
+    byDefault.program.body[0] = b.exportDefaultDeclaration(
+      byDefault.program.body[0],
+    );
+    assert.strictEqual(
+      recast.print(byDefault).code,
+      expected.replace("export", "export default"),
+    );
+  }
+
+  ["babel", "babel-ts", "typescript"].forEach(function (parserName) {
+    it(parserName + " prints the decorators once", function () {
+      check(
+        parserName,
+        "@a\nclass A\n  extends B {\n  c = 1\n}",
+        "@a\nexport class A\n  extends B {\n  c = 1\n}",
+      );
+      check(
+        parserName,
+        "@a @b({ c: 1 }) class A {}",
+        "@a\n@b({ c: 1 })\nexport class A {}",
+      );
+    });
+
+    it(parserName + " prints the comments of the decorators once", function () {
+      check(
+        parserName,
+        "@a(/* 1 */ b)\n/* 2 */\n@c /* 3 */\nclass /* 4 */ A {}",
+        "@a(/* 1 */ b)\n/* 2 */\n@c /* 3 */\nexport class /* 4 */ A {}",
+      );
+    });
+
+    it(parserName + " prints a replaced decorator once", function () {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse("@a\n@b\nclass A {}", { parser });
+      const [node] = ast.program.body;
+      node.decorators[0] = b.decorator(b.identifier("c"));
+      ast.program.body[0] = b.exportNamedDeclaration(node);
+      assert.strictEqual(recast.print(ast).code, "@c\n@b\nexport class A {}");
+    });
+  });
+
+  it("keeps `abstract` between comments", function () {
+    check(
+      "typescript",
+      "@a /* 1 */\nabstract /* 2 */ class A {}",
+      "@a /* 1 */ /* 2 */\nexport abstract class A {}",
+    );
+  });
+
+  ["babel-ts", "typescript"].forEach(function (parserName) {
+    it(parserName + " keeps `abstract` apart from `class`", function () {
+      check(
+        parserName,
+        "@a\nabstract/* 1 */ class A {}",
+        "@a/* 1 */\nexport abstract class A {}",
+      );
+      check(
+        parserName,
+        "@a\nabstract/* 1 */class A {}",
+        "@a/* 1 */\nexport abstract class A {}",
+      );
+      check(parserName, "@a/* 1 */class A {}", "@a/* 1 */\nexport class A {}");
     });
   });
 });
@@ -485,6 +661,228 @@ describe("sibling children with shared source ranges", function () {
           assert.strictEqual(recast.print(ast).code, "({ foo: bar, x });");
         },
       );
+
+      it(parserName + " renames a shorthand property key", function () {
+        const ast = recast.parse("({ foo, x });", { parser });
+        ast.program.body[0].expression.properties[0].key.name = "bar";
+        assert.strictEqual(recast.print(ast).code, "({ bar: foo, x });");
+      });
+
+      it(
+        parserName + " renames a shorthand property with a default value",
+        function () {
+          const code = "const { foo = 1, x } = y;";
+          const parsePattern = () => {
+            const ast = recast.parse(code, { parser });
+            return { ast, pattern: ast.program.body[0].declarations[0].id };
+          };
+
+          const value = parsePattern();
+          value.pattern.properties[0].value.left.name = "bar";
+          assert.strictEqual(
+            recast.print(value.ast).code,
+            "const { foo: bar = 1, x } = y;",
+          );
+
+          const key = parsePattern();
+          key.pattern.properties[0].key.name = "bar";
+          assert.strictEqual(
+            recast.print(key.ast).code,
+            "const { bar: foo = 1, x } = y;",
+          );
+        },
+      );
     },
   );
+});
+
+describe("new expressions without arguments", function () {
+  ["esprima", "acorn", "babel", "typescript", "flow"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+      const id = b.identifier("b");
+
+      function check(
+        source: string,
+        wrap: (node: any) => any,
+        expected: string,
+      ) {
+        const ast = recast.parse(source, { parser });
+        const statement = ast.program.body[0];
+        statement.expression = wrap(statement.expression);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+
+      it(parserName + " adds the arguments when needed", function () {
+        const template = b.templateLiteral(
+          [b.templateElement({ cooked: "b", raw: "b" }, true)],
+          [],
+        );
+        check("new A;", (n) => b.memberExpression(n, id), "new A().b;");
+        check("new A.c;", (n) => b.memberExpression(n, id), "new A.c().b;");
+        check("new (a());", (n) => b.memberExpression(n, id), "new (a())().b;");
+        check("new A;", (n) => b.callExpression(n, [id]), "new A()(b);");
+        check(
+          "new new A();",
+          (n) => b.memberExpression(n, id),
+          "new new A()().b;",
+        );
+        check(
+          "new new A;",
+          (n) => b.newExpression(n.callee, [id]),
+          "new new A()(b);",
+        );
+        check(
+          "new A;",
+          (n) => b.taggedTemplateExpression(n, template),
+          "new A()`b`;",
+        );
+      });
+
+      it(parserName + " keeps the source otherwise", function () {
+        check("new A;", (n) => b.callExpression(id, [n]), "b(new A);");
+        check("new A( );", (n) => b.memberExpression(n, id), "new A( ).b;");
+        check("new new A;", (n) => n, "new new A;");
+        check(
+          "new new A().c;",
+          (n) =>
+            Object.assign(n, {
+              callee: Object.assign(n.callee, { property: id }),
+            }),
+          "new new A().b;",
+        );
+        check(
+          "(new A).c;",
+          (n) => Object.assign(n, { property: id }),
+          "(new A).b;",
+        );
+      });
+    },
+  );
+
+  it("adds the arguments before type arguments", function () {
+    const parser = require("../parsers/typescript");
+    const ast = recast.parse("new A;", { parser });
+    const statement = ast.program.body[0];
+    statement.expression = b.tsInstantiationExpression(
+      statement.expression,
+      b.tsTypeParameterInstantiation([b.tsStringKeyword()]),
+    );
+    assert.strictEqual(recast.print(ast).code, "new A()<string>;");
+  });
+});
+
+describe("functions of methods, getters and setters", function () {
+  const parsers = {
+    esprima: require("../parsers/esprima"),
+    acorn: require("../parsers/acorn"),
+    "flow-parser": {
+      parse: (source: string) =>
+        require("flow-parser").parse(source, {
+          tokens: true,
+          esproposal_decorators: true,
+        }),
+    },
+  };
+
+  function getMethod(ast: any) {
+    const [statement] = ast.program.body;
+    return (statement.body?.body || statement.expression.right.properties)[0];
+  }
+
+  function addParam(method: any) {
+    method.value.params.push(b.identifier("x"));
+  }
+
+  function addDefaultValue({ value: { params } }: any) {
+    params[0] = b.assignmentPattern(params[0], b.identifier("d"));
+  }
+
+  for (const [parserName, parser] of Object.entries(parsers)) {
+    function check(
+      source: string,
+      edit: (method: any) => void,
+      expected: string,
+    ) {
+      const ast = recast.parse(source, { parser });
+      edit(getMethod(ast));
+      const output = recast.print(ast).code;
+      assert.strictEqual(output, expected);
+      types.astNodesAreEquivalent.assert(
+        recast.parse(output, { parser }).program,
+        ast.program,
+      );
+    }
+
+    it(parserName + " adds a parameter to a method", function () {
+      for (const start of [
+        "class A { foo(a",
+        "class A { constructor(a",
+        "class A { static async foo(a",
+        "class A { *[foo](a",
+        "x = { foo(a",
+        "x = { async foo(a",
+      ]) {
+        check(start + ") { f( a ) } }", addParam, start + ", x) { f( a ) } }");
+      }
+    });
+
+    it(parserName + " adds a default value to a setter", function () {
+      for (const start of ["class A { set foo(a", "x = { set foo(a"]) {
+        check(
+          start + ") { f( a ) } }",
+          addDefaultValue,
+          start + " = d) { f( a ) } }",
+        );
+      }
+    });
+
+    it(parserName + " replaces the function of a getter", function () {
+      for (const start of ["class A { get foo() ", "x = { get foo() "]) {
+        check(
+          start + "{ return  1 } }",
+          (method) => {
+            method.value = b.functionExpression(null, [], b.blockStatement([]));
+          },
+          start + "{} }",
+        );
+      }
+    });
+
+    it(parserName + " prints a moved function as an expression", function () {
+      for (const source of [
+        "class A { foo() { return  1 } }",
+        "class A { get foo() { return  1 } }",
+        "x = { get foo() { return  1 } }",
+      ]) {
+        const { value } = getMethod(recast.parse(source, { parser }));
+        assert.strictEqual(
+          recast.print(b.returnStatement(value)).code,
+          "return function() { return  1 };",
+        );
+      }
+    });
+  }
+
+  it("keeps decorators, types and comments", function () {
+    for (const [source, expected] of [
+      [
+        "class A { @dec foo<T>(a: T): T { return  a } }",
+        "class A { @dec\nfoo<T>(a: T, x): T { return  a } }",
+      ],
+      [
+        "class A { foo /* b */ (a) /* c */ {} }",
+        "class A { foo/* b */ (a, x) /* c */ {} }",
+      ],
+      [
+        "class A { async foo( // b\n  a) {} }",
+        "class A { async foo(\n  // b\n  a,\n  x\n) {} }",
+      ],
+    ]) {
+      const ast = recast.parse(source, { parser: parsers["flow-parser"] });
+      addParam(getMethod(ast));
+      const { code } = recast.print(ast, { tabWidth: 2, lineTerminator: "\n" });
+      assert.strictEqual(code, expected);
+    }
+  });
 });

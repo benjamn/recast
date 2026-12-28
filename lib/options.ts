@@ -16,6 +16,17 @@ export interface TrailingCommaOptions {
   parameters?: boolean;
 }
 
+/** A parsed version 3 source map, such as the `.map` of a print result. */
+export interface InputSourceMap {
+  version: number | string;
+  sources: string[];
+  names: string[];
+  mappings: string;
+  file?: string;
+  sourceRoot?: string;
+  sourcesContent?: (string | null)[];
+}
+
 /**
  * All Recast API functions take second parameter with configuration options,
  * documented in options.js
@@ -52,7 +63,9 @@ export interface Options extends DeprecatedOptions {
   reuseWhitespace?: boolean;
 
   /**
-   * Override this option to use a different line terminator, e.g. \r\n.
+   * Override this option to use a different line terminator, e.g. \r\n. If
+   * you do not pass this option explicitly, the most common one of \n, \r\n
+   * and \r in the original code will be used, if there is one.
    * @default require("os").EOL || "\n"
    */
   lineTerminator?: string;
@@ -95,7 +108,7 @@ export interface Options extends DeprecatedOptions {
    * composed with the new source map.
    * @default null
    */
-  inputSourceMap?: string | null;
+  inputSourceMap?: InputSourceMap | null;
 
   /**
    * If you want esprima to generate .range information (recast only uses
@@ -118,6 +131,12 @@ export interface Options extends DeprecatedOptions {
    * @default 2020
    */
   ecmaVersion?: number | "latest";
+
+  /**
+   * Whether the parser should treat the input as a script or a module.
+   * @default "module"
+   */
+  sourceType?: "script" | "module";
 
   /**
    * If you want to override the quotes used in string literals, specify
@@ -162,6 +181,14 @@ export interface Options extends DeprecatedOptions {
   objectCurlySpacing?: boolean;
 
   /**
+   * Controls the printing of blank lines before and after object properties
+   * that span multiple lines. Existing blank lines between properties are
+   * kept by recast.print either way.
+   * @default true
+   */
+  blankLinesInObjects?: boolean;
+
+  /**
    * If you want parenthesis to wrap single-argument arrow function
    * parameter lists, pass true for this option.
    * @default false
@@ -202,10 +229,12 @@ const defaults: Options = {
   range: false,
   tolerant: true,
   ecmaVersion: 2020,
+  sourceType: "module",
   quote: null,
   trailingComma: false,
   arrayBracketSpacing: false,
   objectCurlySpacing: true,
+  blankLinesInObjects: true,
   arrowParensAlways: false,
   flowObjectCommas: true,
   tokens: true,
@@ -238,10 +267,12 @@ export function normalize(opts?: Options): NormalizedOptions {
     range: get("range"),
     tolerant: get("tolerant"),
     ecmaVersion: get("ecmaVersion"),
+    sourceType: get("sourceType") ?? defaults.sourceType,
     quote: get("quote"),
     trailingComma: get("trailingComma"),
     arrayBracketSpacing: get("arrayBracketSpacing"),
     objectCurlySpacing: get("objectCurlySpacing"),
+    blankLinesInObjects: !!get("blankLinesInObjects"),
     arrowParensAlways: get("arrowParensAlways"),
     flowObjectCommas: get("flowObjectCommas"),
     tokens: !!get("tokens"),

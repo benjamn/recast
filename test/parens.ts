@@ -3,9 +3,14 @@ import { parseExpression as parseBabelExpression } from "@babel/parser";
 import * as esprima from "esprima";
 import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
+import * as acorn from "../parsers/acorn";
+import * as babel from "../parsers/babel";
+import * as typescript from "../parsers/typescript";
 import * as types from "ast-types";
 import { EOL as eol } from "os";
 
+const acornParser = require("../parsers/acorn");
+const babelParser = require("../parsers/babel");
 const printer = new Printer();
 const { namedTypes: n, builders: b, NodePath } = types;
 
@@ -546,6 +551,19 @@ describe("parens", function () {
     check("(function (){})(), 0");
   });
 
+  it("should be added at the start of tagged templates and updates", function () {
+    check("({}).a`x`");
+    check("(function (){})`x`");
+    check("(class {}).a++");
+    check("({}).a--");
+    check("() => ({}).a`x`");
+    check("() => ({}).a++");
+    check("() => function (){}`x`");
+    check("a = {}.a`x`");
+    check("a = {}.a++");
+    check("++{}.a");
+  });
+
   it("issues #504 and #512", function () {
     check("() => ({})['foo']");
     check("() => ({ foo: 123 }[foo] + 2) * 3");
@@ -715,5 +733,291 @@ describe("parens", function () {
       ).code,
       "a?.b?.c",
     );
+  });
+
+  it("keeps parentheses that end an optional chain", function () {
+    // Prints the AST without the original source, for both AST formats.
+    function checkChain(code: string, parsers = [acornParser, babelParser]) {
+      parsers.forEach((parser) => {
+        const ast = parse(code, { parser });
+        types.visit(ast, {
+          visitNode(path) {
+            delete (path.node as any).extra;
+            this.traverse(path);
+          },
+        });
+        assert.strictEqual(printer.printGenerically(ast).code, code);
+      });
+    }
+
+    checkChain("(a?.b).c;");
+    checkChain("(a?.b)[c];");
+    checkChain("(a?.b)();");
+    checkChain("(a?.()).b;");
+    checkChain("(a?.b.c)();");
+    checkChain("(a?.b)?.c;", [acornParser]);
+
+    // Babel's parser rejects these two.
+    checkChain("new (a?.b)();", [acornParser]);
+    checkChain("(a?.b)`x`;", [acornParser]);
+
+    // Its AST for them can still be built.
+    const member = b.optionalMemberExpression(
+      b.identifier("a"),
+      b.identifier("b"),
+    );
+    const quasi = b.templateLiteral(
+      [b.templateElement({ cooked: "x", raw: "x" }, true)],
+      [],
+    );
+    assert.strictEqual(
+      printer.print(b.newExpression(member, [])).code,
+      "new (a?.b)()",
+    );
+    assert.strictEqual(
+      printer.print(b.taggedTemplateExpression(member, quasi)).code,
+      "(a?.b)`x`",
+    );
+
+    // No parentheses inside a chain, or where nothing continues it.
+    checkChain("a?.b.c;");
+    checkChain("a?.b.c();");
+    checkChain("a?.[b]?.(c).d;");
+    checkChain("!a?.b;");
+    checkChain("f(a?.b);");
+
+    // An object or function that starts a statement still needs them.
+    checkChain("({})?.a;");
+    checkChain("(function() {})?.();");
+
+    // The object is replaced in code that is otherwise kept as is.
+    const ast = parse("x.c( y );", { parser: acornParser });
+    ast.program.body[0].expression.callee.object = parse("a?.b", {
+      parser: acornParser,
+    }).program.body[0].expression;
+    assert.strictEqual(printer.print(ast).code, "(a?.b).c( y );");
+  });
+
+  it("parenthesizes unary expressions that are called", function () {
+    check("(!a)()");
+    check("(typeof a)(b)");
+    check("!a()");
+    check("(-a).b()");
+
+    const not = b.unaryExpression("!", b.identifier("a"));
+
+    assert.strictEqual(printer.print(b.callExpression(not, [])).code, "(!a)()");
+
+    assert.strictEqual(
+      printer.print(b.optionalCallExpression(not, [], true)).code,
+      "(!a)?.()",
+    );
+
+    assert.strictEqual(
+      printer.print(
+        b.unaryExpression("!", b.callExpression(b.identifier("a"), [])),
+      ).code,
+      "!a()",
+    );
+
+    // The callee is replaced in code that is otherwise kept as is.
+    const ast = parse("fn( x );");
+    ast.program.body[0].expression.callee = not;
+    assert.strictEqual(printer.print(ast).code, "(!a)( x );");
+  });
+
+  it("parenthesizes `in` expressions in `for` loop initializers", function () {
+    const parseAcorn = (code: string, extra?: Record<string, unknown>) =>
+      parse(code, {
+        parser: {
+          parse(source: string, options?: any) {
+            return acorn.parse(source, { ...options, ...extra });
+          },
+        },
+      });
+
+    function checkRoundTrip(
+      code: string,
+      parserObj: any = acorn,
+      extra?: Record<string, unknown>,
+    ) {
+      const parseWith = (src: string) =>
+        extra
+          ? parse(src, {
+              parser: {
+                parse(source: string, options?: any) {
+                  return parserObj.parse(source, { ...options, ...extra });
+                },
+              },
+            })
+          : parse(src, { parser: parserObj });
+
+      const ast = parseWith(code);
+      assert.strictEqual(printer.print(ast).code, code);
+
+      const generic = printer.printGenerically(ast).code;
+      assert.strictEqual(generic, code);
+      types.astNodesAreEquivalent.assert(
+        ast.program,
+        parseWith(generic).program,
+      );
+    }
+
+    // Expressions where `[~In]` requires parentheses around `in`.
+    checkRoundTrip("for ((a in b); ; ) {}");
+    checkRoundTrip("for (var x = (a in b); ; ) {}");
+    checkRoundTrip("for (let x = 1, y = (a in b); ; ) {}");
+    checkRoundTrip("for (var [x] = (a in b); ; ) {}");
+    checkRoundTrip("for (x = 1, (a in b); ; ) {}");
+    checkRoundTrip("for ((a in b), x = 1; ; ) {}");
+    checkRoundTrip("for (x = (a in b); ; ) {}");
+    checkRoundTrip("for (var x = y || (a in b); ; ) {}");
+    checkRoundTrip("for (var x = (a in b) && y; ; ) {}");
+    checkRoundTrip("for (var x = y ?? (a in b); ; ) {}");
+    checkRoundTrip("for (var x = (a in b) === true; ; ) {}");
+    checkRoundTrip("for (var x = (a in b) < c; ; ) {}");
+    checkRoundTrip("for (var x = (a in b) instanceof Boolean; ; ) {}");
+    checkRoundTrip("for (var x = (a in b) ? c : d; ; ) {}");
+    checkRoundTrip("for (var x = c ? d : (a in b); ; ) {}");
+    checkRoundTrip("for (let f = () => (a in b); ; ) {}");
+    checkRoundTrip(
+      ["function* g() {", "    for (yield (a in b); ; ) {}", "}"].join(eol),
+    );
+    checkRoundTrip("for (var x = (a in b) in c) {}", acorn, {
+      sourceType: "script",
+    });
+
+    // Positions that re-enable `[+In]` must not gain spurious parentheses.
+    checkRoundTrip("for (var x = c ? a in b : d; ; ) {}");
+    checkRoundTrip("for (; a in b; c in d) {}");
+    checkRoundTrip("for (var x in a in b) {}");
+    checkRoundTrip("for (foo(a in b); ; ) {}");
+    checkRoundTrip("for ([a in b]; ; ) {}");
+    checkRoundTrip("for (obj[a in b]; ; ) {}");
+    checkRoundTrip("for (`${a in b}`; ; ) {}");
+    checkRoundTrip("for (let [x = a in b] = arr; ; ) {}");
+    const blockArrow = parseAcorn(
+      "for (let f = () => { return a in b; }; ; ) {}",
+    );
+    const blockArrowGeneric = printer.printGenerically(blockArrow).code;
+    assert.ok(!blockArrowGeneric.includes("(a in b)"));
+    types.astNodesAreEquivalent.assert(
+      blockArrow.program,
+      parseAcorn(blockArrowGeneric).program,
+    );
+
+    // Ancestors that are already parenthesized re-enable `[+In]` inside them.
+    checkRoundTrip("for (var x = (a || b in c) && d; ; ) {}");
+    checkRoundTrip("for (var x = (1, a in b); ; ) {}");
+    checkRoundTrip("for (var x = ({} = a in b); ; ) {}");
+    checkRoundTrip("for (var x = (a in b in c); ; ) {}");
+
+    // Discretionary enclosing parentheses are preserved on reprint, stripped on
+    // prettyPrint (which then parenthesizes `in`), and re-added if moved out.
+    const discCode = "for (var x = (a && b in c); ; ) {}";
+    const discAst = parseAcorn(discCode);
+    assert.strictEqual(printer.print(discAst).code, discCode);
+    assert.strictEqual(
+      printer.printGenerically(discAst).code,
+      "for (var x = a && (b in c); ; ) {}",
+    );
+
+    // Editing a child inside discretionary enclosing parens keeps them as-is.
+    discAst.program.body[0].init.declarations[0].init.right.left.name = "z";
+    assert.strictEqual(
+      printer.print(discAst).code,
+      "for (var x = (a && z in c); ; ) {}",
+    );
+
+    // Moving the inner expression out of its discretionary parens into a new
+    // declarator must parenthesize `in` so the output remains valid.
+    const movedAst = parseAcorn(discCode);
+    const oldExpr = movedAst.program.body[0].init.declarations[0].init;
+    movedAst.program.body[0].init.declarations[0] = b.variableDeclarator(
+      b.identifier("y"),
+      oldExpr,
+    );
+    assert.strictEqual(
+      printer.print(movedAst).code,
+      "for (var y = a && (b in c); ; ) {}",
+    );
+
+    // Reprinting codemod edits across parsers (replace, mutate, move).
+    for (const p of [undefined, acorn, babel, typescript]) {
+      const opts = p ? { parser: p } : undefined;
+      const inExpr = b.binaryExpression(
+        "in",
+        b.identifier("a"),
+        b.identifier("b"),
+      );
+
+      const replaceAst = parse("for (var x = init; x; ) {}", opts);
+      replaceAst.program.body[0].init.declarations[0].init = inExpr;
+      assert.strictEqual(
+        printer.print(replaceAst).code,
+        "for (var x = (a in b); x; ) {}",
+      );
+
+      const mutateAst = parse("for (var x = a < b; x; ) {}", opts);
+      mutateAst.program.body[0].init.declarations[0].init.operator = "in";
+      assert.strictEqual(
+        printer.print(mutateAst).code,
+        "for (var x = (a in b); x; ) {}",
+      );
+
+      const moveAst = parse(
+        ["const check = a in b;", "for (var x = init; x; ) {}"].join(eol),
+        opts,
+      );
+      moveAst.program.body[1].init.declarations[0].init =
+        moveAst.program.body[0].declarations[0].init;
+      assert.strictEqual(
+        printer.print(moveAst).code,
+        ["const check = a in b;", "for (var x = (a in b); x; ) {}"].join(eol),
+      );
+    }
+
+    // TypeScript `as` and `satisfies` propagate `[~In]`.
+    for (const op of ["as", "satisfies"] as const) {
+      const tsAst = parse(`for (let x = init ${op} boolean; ; ) {}`, {
+        parser: typescript,
+      });
+      tsAst.program.body[0].init.declarations[0].init.expression =
+        b.binaryExpression("in", b.identifier("a"), b.identifier("b"));
+      assert.strictEqual(
+        printer.print(tsAst).code,
+        `for (let x = (a in b) ${op} boolean; ; ) {}`,
+      );
+    }
+
+    // Parenthesized `||` inside `as` already re-enables `[+In]`.
+    const tsShielded = b.forStatement(
+      b.variableDeclaration("let", [
+        b.variableDeclarator(
+          b.identifier("x"),
+          b.tsAsExpression(
+            b.logicalExpression(
+              "||",
+              b.identifier("y"),
+              b.binaryExpression("in", b.identifier("a"), b.identifier("b")),
+            ),
+            b.tsBooleanKeyword(),
+          ),
+        ),
+      ]),
+      null,
+      null,
+      b.blockStatement([]),
+    );
+    assert.strictEqual(
+      printer.print(tsShielded).code,
+      "for (let x = (y || a in b) as boolean; ; ) {}",
+    );
+
+    // Deep chains of `in` expressions must remain linear time both outside
+    // and inside a `for` loop initializer.
+    const deepIn = Array.from({ length: 30 }, (_, i) => "a" + i).join(" in ");
+    checkRoundTrip(`var x = ${deepIn};`);
+    checkRoundTrip(`for (var x = (${deepIn}); ; ) {}`);
   });
 });

@@ -3,7 +3,7 @@ name: PR title
 # With squash merges the PR title becomes the commit message on master,
 # which release-please reads to build the changelog and pick the version.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
