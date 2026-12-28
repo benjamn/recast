@@ -902,6 +902,85 @@ function runTestsForParser(parserId: any) {
     assert.strictEqual(printer.print(ast).code, code);
   });
 
+  pit("keeps the comments around and inside an exported value", function () {
+    [
+      "export default /* a */ b;",
+      "export default b /* a */;",
+      "export default // a" + eol + "b;",
+      "export default /* a */ `b`;",
+      "export default /* a */ [];",
+      "export default /* a */ b(c);",
+      "export default b(c) /* a */;",
+      "export default /* a */ {" + eol + "  // b" + eol + "};",
+      "export default [" + eol + "  // a" + eol + "];",
+      "export /* a */ const b = 1;",
+      "export {" + eol + "  // a" + eol + "};",
+    ].forEach(function (code) {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
+    });
+  });
+
+  pit("can add specifiers to an export with a comment", function () {
+    const [x, y] = [b.identifier("x"), b.identifier("y")];
+    const [specifierX, specifierY] = [x, y].map((id) =>
+      b.exportSpecifier.from({ local: id, exported: id }),
+    );
+    const code = ["export {", "  // a", "};"].join(eol);
+
+    [
+      [[specifierX], null, ["export {", "  // a", "  x", "};"]],
+      [
+        [specifierX, specifierY],
+        b.literal("b"),
+        ["export {", "  // a", "  x,", "  y", '} from "b";'],
+      ],
+      [
+        [b.exportNamespaceSpecifier(x)],
+        b.literal("b"),
+        ["export // a", '* as x from "b";'],
+      ],
+      [
+        [b.exportBatchSpecifier()],
+        b.literal("b"),
+        ["export // a", '* from "b";'],
+      ],
+    ].forEach(function ([specifiers, source, expected]: any) {
+      const ast = recast.parse(code, { parser });
+      ast.program.body[0].specifiers.push(...specifiers);
+      ast.program.body[0].source = source;
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 2 }).code,
+        expected.join(eol),
+      );
+    });
+  });
+
+  pit("can add a declaration to an export with a comment", function () {
+    const code = ["export {", "  // a", "};"].join(eol);
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].declaration = b.variableDeclaration("const", [
+      b.variableDeclarator(b.identifier("x"), b.literal(1)),
+    ]);
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["export // a", "const x = 1;"].join(eol),
+    );
+  });
+
+  pit("can add a property to an exported object with a comment", function () {
+    const ast = recast.parse("export default {" + eol + "  // a" + eol + "};", {
+      parser,
+    });
+    ast.program.body[0].declaration.properties.push(
+      b.property("init", b.identifier("b"), b.literal(1)),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["export default {", "  // a", "  b: 1", "};"].join(eol),
+    );
+  });
+
   pit("should be pretty-printable in illegal positions", function () {
     const code = [
       "var sum = function /*anonymous*/(/*...args*/) /*int*/ {",
@@ -1664,6 +1743,65 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  const templateComments = [
+    ["x = `${// a\na}`;", "x = `${// a\na}`;"],
+    ["x = `b${ // a\n  a\n}c`;", "x = `b${// a\na}c`;"],
+    ["x = `b${\n  a // a\n}c`;", "x = `b${// a\na}c`;"],
+    ["x = `b${/* a */ a}c`;", "x = `b${/* a */ a}c`;"],
+    ["x = `b${a /* a */}c`;", "x = `b${a /* a */}c`;"],
+    ["x = `${a /* a */}${/* b */ b}`;", "x = `${a /* a */}${/* b */ b}`;"],
+    ["x = `${a}${ // b\n  b}`;", "x = `${a}${// b\nb}`;"],
+    ["x = f`b${ // a\n  a}`;", "x = f`b${// a\na}`;"],
+  ];
+  if (parserName === "typescript") {
+    templateComments.push([
+      "type A = `b${ // a\n  string}c`;",
+      "type A = `b${// a\nstring}c`;",
+    ]);
+  }
+
+  templateComments.forEach(function ([code, expected]) {
+    pit("keeps comments out of the text in " + code, function () {
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(
+        recast.prettyPrint(ast).code,
+        expected.split("\n").join(eol),
+      );
+    });
+  });
+
+  // Esprima's positions of the text next to a comment are wrong, so printing an
+  // edited template with it still duplicates the ${ here.
+  if (parserName !== "esprima") {
+    pit("keeps comments out of the text of an edited template", function () {
+      const code = [
+        "x = css`",
+        "  color: ${ // the brand color",
+        "    brand",
+        "  };",
+        "`;",
+      ].join(eol);
+      const ast = recast.parse(code, { parser });
+      const { quasi } = ast.program.body[0].expression.right;
+      quasi.expressions.push(b.identifier("extra"));
+      quasi.quasis.push(b.templateElement({ cooked: "", raw: "" }, true));
+
+      const printed = recast.print(ast).code;
+      assert.ok(printed.includes("${// the brand color" + eol), printed);
+
+      const reparsed = recast.parse(printed, { parser }).program.body[0]
+        .expression.right.quasi;
+      assert.deepEqual(
+        reparsed.quasis.map((element: any) => element.value.raw),
+        ["\n  color: ", ";\n", ""],
+      );
+      assert.deepEqual(
+        reparsed.expressions.map((expression: any) => expression.name),
+        ["brand", "extra"],
+      );
+    });
+  }
+
   // These parentheses belong to the enclosing node and don't wrap the next one.
   const casesBeforeOtherParens = [
     ["function f /* f */ (a) {}", "function f /* f */(a) {}"],
@@ -1698,5 +1836,44 @@ function runTestsForParser(parserId: any) {
         expected.split("\n").join(eol),
       );
     });
+  });
+
+  pit("keeps comments in the default of a shorthand property", function () {
+    const code = [
+      "function load({",
+      "  onError /* a */ = /* b */ error => {",
+      "    // Never throw from here.",
+      "    log(error);",
+      "  }",
+      "}) {}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+
+    recast.types.visit(ast, {
+      visitArrowFunctionExpression(path) {
+        path
+          .get("body", "body")
+          .push(b.expressionStatement(b.identifier("done")));
+        return false;
+      },
+    });
+    assert.strictEqual(
+      recast.print(ast).code,
+      code.replace("log(error);", "log(error);" + eol + "    done;"),
+    );
+
+    assert.strictEqual(
+      recast.prettyPrint(recast.parse(code, { parser }), { tabWidth: 2 }).code,
+      [
+        "function load(",
+        "  {",
+        "    onError /* a */ = /* b */ error => {",
+        "      // Never throw from here.",
+        "      log(error);",
+        "    }",
+        "  }",
+        ") {}",
+      ].join(eol),
+    );
   });
 }

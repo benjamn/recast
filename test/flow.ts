@@ -672,6 +672,10 @@ describe("type syntax", function () {
       "enum E {}",
       "enum E {\n  ...\n}",
       "enum E {\n  // comment\n  A,\n}",
+      "enum E {\n  // comment\n}",
+      "enum E {\n  /* a */\n  // b\n}",
+      "enum E of string {\n  // comment\n}",
+      "enum E {\n  // comment\n  ...\n}",
       "export enum E {\n  A,\n}",
       "export default enum E {\n  A,\n}",
     ].map((source) => source.split("\n").join(eol));
