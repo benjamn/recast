@@ -257,7 +257,7 @@ function isNegativeLiteral({ type, value }: any): boolean {
   switch (type) {
     case "Literal":
     case "NumericLiteral":
-      return typeof value !== "string" && value < 0;
+      return typeof value !== "string" && (value < 0 || Object.is(value, -0));
     case "BigIntLiteral":
     case "DecimalLiteral":
       return String(value).startsWith("-");

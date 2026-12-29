@@ -3787,6 +3787,9 @@ function getPossibleRaw(
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
+  // Both raw-value comparisons and string conversion lose the sign of zero.
+  if (Object.is(value, -0)) return "-0";
+
   if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
     return extra.raw;
   }

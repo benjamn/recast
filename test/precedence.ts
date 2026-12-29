@@ -1128,8 +1128,18 @@ describe("operator precedence", function () {
     });
   });
 
+  it("preserves the sign when zero is changed in place", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse("1 / 0;", { parser });
+      ast.program.body[0].expression.right.value = -0;
+      assert.strictEqual(recast.print(ast).code, "1 / -0;");
+      assert.strictEqual(recast.prettyPrint(ast).code, "1 / -0;");
+    });
+  });
+
   it("parenthesizes negative numbers like unary expressions", function () {
     const literals: { [source: string]: () => any } = {
+      "-0": () => b.numericLiteral(-0),
       "-1": () => b.numericLiteral(-1),
       "-2": () => b.literal(-2),
       "-3n": () => b.bigIntLiteral("-3"),

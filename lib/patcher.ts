@@ -602,7 +602,7 @@ function findAnyReprints(
   const newNode = newPath.getValue();
   const oldNode = oldPath.getValue();
 
-  if (newNode === oldNode) return true;
+  if (Object.is(newNode, oldNode)) return true;
 
   if (isArray.check(newNode))
     return findArrayReprints(newPath, oldPath, reprints);
@@ -1064,7 +1064,7 @@ function findReprintsWithin(
     // be reused, so skip pushing it onto the paths.
     const newValue = newNode[k];
     const oldValue = oldNode[k];
-    if (newValue !== undefined && newValue === oldValue) {
+    if (newValue !== undefined && Object.is(newValue, oldValue)) {
       continue;
     }
 
