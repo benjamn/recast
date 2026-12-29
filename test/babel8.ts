@@ -188,6 +188,10 @@ describe("Babel 8", function () {
       "((A) extends B ? C : D) extends E ? F : G",
       "( /* ( */ A /* ) */ ) extends B ? C : D",
       "( // (\n\tA\n) extends B ? C : D",
+      "(\n  // (\n  A\n) extends B ? C : D",
+      "(\n\n\t/*\n ( */ (A) /* ) */\n) extends B ? C : D",
+      '(\n// "(\n"a(") extends B ? C : D',
+      "((\n// (\nA) extends B ? C : D\n) extends E ? F : G",
     ].forEach(function (type) {
       const code = `type T = ${type};`;
       const ast = recast.parse(code, { parser: parser8 });

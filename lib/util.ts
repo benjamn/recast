@@ -525,44 +525,23 @@ function fixConditionalType(node: any, lines: Lines) {
     return;
   }
 
-  // The check type can be another conditional type that starts too late.
-  const { checkType } = node;
-  fixConditionalType(checkType, lines);
-  if (!checkType.loc || comparePos(node.loc.start, checkType.loc.start) < 0) {
+  // The offset of the outermost parenthesis around the check type.
+  const parenStart = node.checkType.extra?.parenStart;
+  if (typeof parenStart !== "number" || node.start <= parenStart) {
     return;
   }
 
-  const options = {
-    reuseWhitespace: false,
-    useTabs: false,
-    lineTerminator: "\n",
-  };
-  const trivia = "(?:\\s|/\\*[^]*?\\*/|//[^\\n]*\\n)*";
-  const [closing] = lines
-    .sliceString(checkType.loc.end, node.extendsType.loc.start, options)
-    .match(new RegExp(`^(?:${trivia}\\))*`))!;
-  const count = closing
-    .replace(/\/\*[^]*?\*\/|\/\/[^\n]*\n/g, "")
-    .replace(/\s/g, "").length;
-  if (count === 0) {
-    return;
+  // The parser saw the source with this between the lines.
+  const eolLength = getLineTerminator().length;
+  let { line, column } = node.loc.start;
+  let distance = node.start - parenStart;
+  while (distance > column) {
+    distance -= column + eolLength;
+    column = lines.getLineLength(--line);
   }
 
-  // Find as many opening parentheses, which can be on earlier lines.
-  const opening = new RegExp(`(?:\\(${trivia}){${count}}$`);
-  const start = copyPos(checkType.loc.start);
-  for (let line = start.line; line > 0; --line) {
-    const match = lines
-      .sliceString({ line, column: 0 }, checkType.loc.start, options)
-      .match(opening);
-    if (match) {
-      for (let i = match[0].length; i > 0; --i) {
-        lines.prevPos(start);
-      }
-      node.loc.start = start;
-      return;
-    }
-  }
+  node.loc.start = { line, column: column - distance };
+  node.start = parenStart;
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {
