@@ -321,7 +321,7 @@ describe("TypeScript", function () {
 
     check(["declare namespace D3 {", "  export const f: number;", "}"]);
 
-    check(["declare function foo<K, V>(arg: T = getDefault()): R"]);
+    check(["declare function foo<K, V>(arg: T = getDefault()): R;"]);
 
     check([
       "class Animal {",
@@ -398,6 +398,34 @@ describe("TypeScript", function () {
     assert.strictEqual(
       recast.print(ast).code,
       "class A { [name: string]: number; size = 5; }",
+    );
+  });
+
+  it("prints a semicolon after declarations without a body", function () {
+    [
+      "function f(a: string): void;",
+      "declare function f(): string;",
+      "export function f(): string;",
+      'declare module "x";',
+      "export = f;",
+    ].forEach((statement) => {
+      const code = [statement, "(function() {})();"].join(eol);
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+  });
+
+  it("keeps the semicolon of a changed overload", function () {
+    const ast = recast.parse(
+      "declare module 'x' { function f(a: string): void; const c: 1; }",
+      { parser },
+    );
+    ast.program.body[0].body.body[0].params.push(
+      recast.types.builders.identifier("b"),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      "declare module 'x' { function f(a: string, b): void; const c: 1; }",
     );
   });
 

@@ -264,6 +264,7 @@ describe("type syntax", function () {
     // Declare
     check("declare var A: string;");
 
+    check("declare module.exports: number;", flowParserParseOptions);
     check("declare function foo(c: C): void;");
     check("declare function foo(c: C, b: B): void;");
     check("declare function foo(c: (e: Event) => void, b: B): void;");
