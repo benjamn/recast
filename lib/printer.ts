@@ -219,6 +219,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     const path = FastPath.from(ast);
     path.changes = new Map();
+    path.commentCache = new WeakMap();
     const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
@@ -257,6 +258,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const path = FastPath.from(ast);
+    path.commentCache = new WeakMap();
     const oldReuseWhitespace = config.reuseWhitespace;
 
     // Do not reuse whitespace (or anything else, for that matter)

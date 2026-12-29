@@ -4,6 +4,7 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
+import type { Frame } from "./precedence";
 import type { PrintFunction, ReprintFunction } from "./printer";
 import { Lines, concat } from "./lines";
 import {
@@ -35,11 +36,76 @@ const childNodesCache = new WeakMap<Node, Node[]>();
 // retaining parent nodes or introducing cycles in the copied AST.
 const nonExpressionParens = new WeakSet<Token>();
 
-function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
-  if (!comment.value.startsWith("*") || !/@type\b/.test(comment.value)) {
-    return;
+function isTypeComment(comment: { type: string; value: string }) {
+  return (
+    (comment.type === "Block" || comment.type === "CommentBlock") &&
+    comment.value.startsWith("*") &&
+    /@type\b/.test(comment.value)
+  );
+}
+
+interface CastSourceIndex {
+  nonParen: number[];
+  nonExpression: number[];
+}
+
+// Frames belong to the current print and include newly built ancestors. Cache
+// the inherited answer so unannotated trees need no repeated ancestor scans.
+function hasLeadingTypeComment(path: FastPathInstance) {
+  const pending: Frame[] = [];
+  let found = false;
+  for (let frame = path.frame(); frame; frame = frame.parent) {
+    if (frame.hasTypeCommentAncestor !== undefined) {
+      found = frame.hasTypeCommentAncestor;
+      break;
+    }
+    pending.push(frame);
+    if (
+      (frame.node.comments || []).some(
+        (comment: { leading?: boolean; type: string; value: string }) =>
+          comment.leading && isTypeComment(comment),
+      )
+    ) {
+      found = true;
+      break;
+    }
   }
+  pending.forEach((frame) => {
+    frame.hasTypeCommentAncestor = found;
+  });
+  return found;
+}
+
+function getCastSourceIndex(
+  path: FastPathInstance,
+  tokens: Token[],
+  lines: Lines,
+): CastSourceIndex {
+  const cache = path.commentCache || (path.commentCache = new WeakMap());
+  let index = cache.get(tokens) as CastSourceIndex | undefined;
+  if (index) return index;
+
+  index = { nonParen: [0], nonExpression: [0] };
+  tokens.forEach((token, i) => {
+    const isOpen =
+      token.value === "(" &&
+      lines.sliceString(token.loc.start, token.loc.end) === "(";
+    index!.nonParen.push(
+      index!.nonParen[i] + Number(!isOpen && !isCommentToken(token)),
+    );
+    index!.nonExpression.push(
+      index!.nonExpression[i] + Number(nonExpressionParens.has(token)),
+    );
+  });
+  cache.set(tokens, index);
+  return index;
+}
+
+function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
   const owner = getParensOwner(comment);
+  const ownerLoc =
+    owner?.loc || declarationLocs.get(owner) || comment.enclosingNode?.loc;
+  if (!ownerLoc) return;
   let after;
   switch (owner?.type) {
     case "CallExpression":
@@ -53,16 +119,29 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
       break;
     case "IfStatement":
     case "ImportExpression":
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "CatchClause":
     case "WhileStatement":
     case "WithStatement":
     case "SwitchStatement":
-      after = owner.loc?.start;
+      after = ownerLoc.start;
       break;
     case "DoWhileStatement":
       after = owner.body.loc?.end;
       break;
     default:
-      return;
+      if (!n.Function.check(owner)) return;
+      after =
+        owner.id?.loc?.end ||
+        (owner as any).key?.loc?.end ||
+        comment.enclosingNode?.key?.loc?.end ||
+        ownerLoc.start;
+      for (const field of ["typeArguments", "typeParameters"]) {
+        const end = (owner as any)[field]?.loc?.end;
+        if (end && (!after || comparePos(after, end) < 0)) after = end;
+      }
   }
   if (after) {
     let low = 0;
@@ -74,7 +153,8 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
     }
     for (let index = low; index < tokens.length; ++index) {
       const token = tokens[index];
-      if (comparePos(token.loc.end, owner.loc.end) > 0) break;
+      if (comparePos(token.loc.end, ownerLoc.end) > 0) break;
+      if (n.ArrowFunctionExpression.check(owner) && token.value === "=>") break;
       if (
         token.value === "(" &&
         comment.loc.lines?.sliceString(token.loc.start, token.loc.end) === "("
@@ -492,7 +572,15 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   if (indexOfFirstLeadingComment) {
     const { enclosingNode } = tiesToBreak[indexOfFirstLeadingComment - 1];
 
-    if (enclosingNode?.type === "CallExpression") {
+    if (
+      enclosingNode?.type === "CallExpression" &&
+      !lines
+        .sliceString(
+          tiesToBreak[indexOfFirstLeadingComment - 1].loc.end,
+          fn.loc!.start,
+        )
+        .includes(")")
+    ) {
       --indexOfFirstLeadingComment;
     }
   }
@@ -711,9 +799,15 @@ function getCastBoundary(path: FastPathInstance) {
   const value = path.getValue();
   const loc = value?.loc as (TokenizedLoc & { lines?: Lines }) | undefined;
   const tokens = loc?.tokens;
-  if (!tokens || !isExpressionPosition(path)) {
+  if (
+    !tokens ||
+    !loc.lines ||
+    !isExpressionPosition(path) ||
+    !hasLeadingTypeComment(path)
+  ) {
     return;
   }
+  const index = getCastSourceIndex(path, tokens, loc.lines);
 
   let before = loc.start.token - 1;
   let after = loc.end.token;
@@ -728,7 +822,7 @@ function getCastBoundary(path: FastPathInstance) {
   }
 
   let owner = value;
-  let depth = 0;
+  let parentIndex = path.stack.length - 3;
   while (owner) {
     let annotation: ParsedComment | undefined;
     const comments = types.getFieldValue(owner, "comments") || [];
@@ -740,12 +834,13 @@ function getCastBoundary(path: FastPathInstance) {
         comparePos(comment.loc.end, open.loc.start) <= 0
       ) {
         if (
-          (comment.type === "Block" || comment.type === "CommentBlock") &&
-          comment.value.startsWith("*") &&
-          /@type\b/.test(comment.value) &&
-          !tokens
-            .slice((comment.loc as TokenizedLoc).end.token, before + 1)
-            .some((token) => nonExpressionParens.has(token))
+          isTypeComment(comment) &&
+          !(Number.isInteger((comment.loc as TokenizedLoc).end.token)
+            ? index.nonExpression[before + 1] -
+              index.nonExpression[(comment.loc as TokenizedLoc).end.token]
+            : tokens
+                .slice((comment.loc as TokenizedLoc).end.token, before + 1)
+                .some((token) => nonExpressionParens.has(token)))
         ) {
           annotation = comment;
         }
@@ -785,16 +880,22 @@ function getCastBoundary(path: FastPathInstance) {
     // Parsers can attach the comment on `((value)).prop` to the member
     // expression. Follow only ancestors beginning at the same run of opening
     // parentheses; a callee or another token starts a different expression.
-    owner = path.getParentNode(depth++);
+    owner = undefined;
+    for (; parentIndex >= 0; parentIndex -= 2) {
+      const parent = path.stack[parentIndex];
+      if (n.Node.check(parent)) {
+        owner = parent;
+        parentIndex -= 2;
+        break;
+      }
+    }
     const start = owner?.loc?.start?.token;
     if (
       owner?.loc?.tokens !== tokens ||
       !Number.isInteger(start) ||
       start < 0 ||
       start > before ||
-      tokens
-        .slice(start, before + 1)
-        .some((token) => !isParen(token, "(") && !isCommentToken(token))
+      index.nonParen[before + 1] - index.nonParen[start]
     ) {
       return;
     }

@@ -647,6 +647,8 @@ export interface Frame {
   insideParens: boolean | undefined;
   /** isUnchanged, in ./patcher: true if it or a node above is known to be. */
   unchanged: boolean | undefined;
+  /** A leading type comment on this node or an ancestor, in this print. */
+  hasTypeCommentAncestor?: boolean;
 }
 
 function rootFrame(node: any, depth: number): Frame {

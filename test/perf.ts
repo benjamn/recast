@@ -99,3 +99,38 @@ describe("parse token scanning", function () {
     );
   });
 });
+
+describe("printing parenthesized expressions", function () {
+  function tokenLookupsPerToken(depth: number) {
+    let expression = "a";
+    for (let i = 0; i < depth; ++i) expression = `(${expression} + b)`;
+    let lookups = 0;
+    const ast = recast.parse(expression + ";", {
+      parser: {
+        parse(source: string) {
+          const ast: any = babelParser.parse(source);
+          ast.tokens = new Proxy(ast.tokens, {
+            get(tokens, key, receiver) {
+              if (typeof key === "string" && key >= "0" && key <= "9")
+                lookups++;
+              return Reflect.get(tokens, key, receiver);
+            },
+          });
+          return ast;
+        },
+      },
+    });
+    lookups = 0;
+    recast.prettyPrint(ast);
+    return lookups / ast.tokens.length;
+  }
+
+  it("does not repeatedly scan opening prefixes without casts", function () {
+    const small = tokenLookupsPerToken(30);
+    const large = tokenLookupsPerToken(120);
+    assert.ok(
+      large < 50 && large <= Math.max(1, small) * 1.5,
+      `token lookups per token grew from ${small} to ${large}`,
+    );
+  });
+});

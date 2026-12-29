@@ -8,6 +8,7 @@ import { fromString } from "../lib/lines";
 import { parse } from "../lib/parser";
 import * as flowParser from "../parsers/flow";
 import FastPath from "../lib/fast-path";
+import { Printer } from "../lib/printer";
 import { EOL as eol } from "os";
 
 const code = [
@@ -824,6 +825,128 @@ describe("cast-parentheses", function () {
 });
 
 describe("JSDoc cast boundaries", function () {
+  ["esprima", "acorn", "babel", "babel-ts", "flow", "typescript"].forEach(
+    function (parserName) {
+      const parser = require("../parsers/" + parserName);
+
+      it(parserName + " keeps a for header distinct from a cast", function () {
+        const ast = recast.parse(
+          "for /** @type {number} */ ((value); false; ) {}",
+          { parser },
+        );
+        assert.strictEqual(
+          recast.prettyPrint(ast).code,
+          "for (/** @type {number} */ value; false; ) {}",
+        );
+      });
+
+      it(
+        parserName + " does not transplant parameter delimiters as a cast",
+        function () {
+          const ast = recast.parse(
+            "const fn = function /** @type {number} */ (value) {};",
+            { parser },
+          );
+          const parameter = ast.program.body[0].declarations[0].init.params[0];
+          assert.strictEqual(
+            recast.prettyPrint(b.expressionStatement(parameter)).code,
+            "/** @type {number} */ value;",
+          );
+        },
+      );
+
+      it(
+        parserName + " keeps a callee's inside comment before its cast closes",
+        function () {
+          const source =
+            "const result = /** @type {Function} */ (value /* inside */)(arg);";
+          const ast = recast.parse(source, { parser });
+          assert.strictEqual(recast.prettyPrint(ast).code, source);
+          ast.program.body[0].declarations[0].init.arguments.push(
+            b.identifier("other"),
+          );
+          assert.strictEqual(
+            recast.print(ast).code,
+            source.replace("(arg)", "(arg, other)"),
+          );
+        },
+      );
+
+      it(
+        parserName + " rechecks edited annotations on every print",
+        function () {
+          const ast = recast.parse("const result = /* note */ (value);", {
+            parser,
+          });
+          const value = ast.program.body[0].declarations[0].init;
+          const printer = new Printer();
+          assert.strictEqual(
+            printer.printGenerically(ast).code,
+            "const result = /* note */ value;",
+          );
+          value.comments[0].value = "* @type {number} ";
+          assert.strictEqual(
+            printer.printGenerically(ast).code,
+            "const result = /** @type {number} */ (value);",
+          );
+          const replacement = b.commentBlock(" note ", true, false);
+          replacement.loc = value.comments[0].loc;
+          value.comments[0] = replacement;
+          assert.strictEqual(
+            printer.printGenerically(ast).code,
+            "const result = /* note */ value;",
+          );
+        },
+      );
+
+      it(
+        parserName + " keeps casts in arrow bodies with bare parameters",
+        function () {
+          for (const parameter of [
+            "value",
+            "(value)",
+            "async value",
+            "async (value)",
+          ]) {
+            const ast = recast.parse(
+              `const fn = ${parameter} => /** @type {number} */ ((value));`,
+              { parser },
+            );
+            assert.match(
+              recast.prettyPrint(ast).code,
+              /=> \/\*\* @type \{number\} \*\/\s*\(value\)/,
+            );
+          }
+        },
+      );
+
+      it(
+        parserName + " recognizes casts on newly built ancestors",
+        function () {
+          const ast = recast.parse("const result = /* note */ (value).prop;", {
+            parser,
+          });
+          const declaration = ast.program.body[0].declarations[0];
+          const previous = declaration.init;
+          const member = b.memberExpression(
+            previous.object,
+            b.identifier("other"),
+            false,
+          );
+          member.loc = previous.loc;
+          const comment = b.commentBlock("* @type {Object} ", true, false);
+          comment.loc = previous.comments[0].loc;
+          member.comments = [comment];
+          declaration.init = member;
+          const expected =
+            "const result = /** @type {Object} */ (value).other;";
+          assert.strictEqual(recast.print(ast).code, expected);
+          assert.strictEqual(recast.prettyPrint(ast).code, expected);
+        },
+      );
+    },
+  );
+
   it("keeps a multiline type annotation outside its parentheses", function () {
     const ast = recast.parse(
       "const result = /**\n * @type {number}\n */ (value);",

@@ -42,6 +42,11 @@ export interface FastPathInstance {
    */
   changes: Map<any, any> | null;
   /**
+   * Source-comment indexes shared by paths within one print operation.
+   * @internal
+   */
+  commentCache: WeakMap<object, unknown> | null;
+  /**
    * The frame of the node that getNode() returns, if there is one.
    * @internal
    */
@@ -86,6 +91,7 @@ const FastPath = function FastPath(this: FastPathInstance, value: unknown) {
   this.held = 0;
   this.sure = 0;
   this.changes = null;
+  this.commentCache = null;
 } as unknown as FastPathConstructor;
 
 const FPp: FastPathInstance = FastPath.prototype;
@@ -109,6 +115,7 @@ FastPath.from = function (obj) {
     copy.held = 0;
     copy.sure = 0;
     copy.changes = null;
+    copy.commentCache = null;
     return copy;
   }
 
@@ -125,6 +132,7 @@ FPp.copy = function copy() {
   copy.held = 0;
   copy.sure = this.held < this.sure ? this.held : this.sure;
   copy.changes = this.changes;
+  copy.commentCache = this.commentCache;
   return copy;
 };
 
