@@ -14,7 +14,11 @@ function getParser(babel: any) {
     parse: (source: string) =>
       babel.parse(source, {
         sourceType: "module",
-        plugins: ["typescript"],
+        plugins: [
+          "typescript",
+          "sourcePhaseImports",
+          "deferredImportEvaluation",
+        ],
         tokens: true,
       }),
   };
@@ -122,6 +126,26 @@ describe("Babel 8", function () {
       b.tsMappedType.from({ key: id("K"), constraint: ref("B") }),
       "{\n  [K in B]\n}",
     );
+  });
+
+  Object.entries(versions).forEach(function ([version, babel]) {
+    it(`prints changed import phases parsed by ${version}`, function () {
+      const parser = getParser(babel);
+
+      const check = (code: string, phase: string | null, expected: string) => {
+        assert.strictEqual(recast.prettyPrint(parser.parse(code)).code, code);
+        const ast = recast.parse(code, { parser });
+        const [statement] = ast.program.body;
+        (statement.expression || statement).phase = phase;
+        assert.strictEqual(recast.print(ast).code, expected);
+      };
+
+      check('import source a from "b";', null, 'import a from "b";');
+      check('import a from "b";', "source", 'import source a from "b";');
+      check('import defer * as a from "b";', null, 'import * as a from "b";');
+      check('import.source("a");', "defer", 'import.defer("a");');
+      check('import.defer("a", b);', null, 'import("a", b);');
+    });
   });
 
   it("keeps comments in enums", function () {
