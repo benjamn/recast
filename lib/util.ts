@@ -527,21 +527,26 @@ function fixConditionalType(node: any, lines: Lines) {
 
   // The offset of the outermost parenthesis around the check type.
   const parenStart = node.checkType.extra?.parenStart;
-  if (typeof parenStart !== "number" || node.start <= parenStart) {
+  if (typeof parenStart !== "number") {
     return;
+  }
+
+  // Conditional types can start too late themselves, so count back from the
+  // first type that isn't one.
+  let first = node.checkType;
+  while (first.type === "TSConditionalType") {
+    first = first.checkType;
   }
 
   // The parser saw the source with this between the lines.
   const eolLength = getLineTerminator().length;
-  let { line, column } = node.loc.start;
-  let distance = node.start - parenStart;
+  let { line, column } = first.loc.start;
+  let distance = first.start - parenStart;
   while (distance > column) {
     distance -= column + eolLength;
     column = lines.getLineLength(--line);
   }
-
   node.loc.start = { line, column: column - distance };
-  node.start = parenStart;
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {
