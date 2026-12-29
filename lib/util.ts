@@ -245,7 +245,7 @@ function fixFlowPredicate(node: any, lines: Lines) {
       useTabs: false,
       lineTerminator: "\n",
     })
-    .match(/^(?:(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\))*/)!;
+    .match(/^(?:(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n)*\))*/)!;
   for (let i = closing.length; i > 0; --i) {
     lines.nextPos(end);
   }

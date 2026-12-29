@@ -781,6 +781,15 @@ describe("type syntax", function () {
           remove,
           "function f(x): ( A ) { return !!x; }",
         );
+        // Took hours when a match could span several comments.
+        const comments = " /* c */".repeat(40);
+        checkChange(
+          `function f(x): boolean${comments} %checks { return !!x; }`,
+          (fun) => {
+            fun.id.name = "g";
+          },
+          `function g(x): boolean${comments} %checks { return !!x; }`,
+        );
         const comment = parse(
           `function f(x): boolean // c${eol}  %checks { return !!x; }`,
           options,
