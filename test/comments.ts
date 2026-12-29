@@ -79,6 +79,130 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit(
+    "keeps a separated line comment when the preceding statement is removed",
+    function () {
+      for (const beforeGap of [
+        ["a();"],
+        ["a(); // first", "  // continued", "  // still continued"],
+      ]) {
+        const source = [...beforeGap, "", "  // keep with b", "b();"].join(eol);
+        const ast = recast.parse(source, { parser });
+        assert.strictEqual(recast.print(ast).code, source);
+        const [first, second] = ast.program.body;
+        assert.deepStrictEqual(
+          first.comments?.map((comment: any) => comment.value.trim()) || [],
+          beforeGap.length === 1
+            ? []
+            : ["first", "continued", "still continued"],
+        );
+        assert.deepStrictEqual(
+          second.comments?.map((comment: any) => [
+            comment.value.trim(),
+            comment.leading,
+            comment.trailing,
+          ]),
+          [["keep with b", true, false]],
+        );
+
+        ast.program.body.shift();
+        assert.strictEqual(
+          recast.print(ast).code,
+          ["// keep with b", "b();"].join(eol),
+        );
+      }
+    },
+  );
+
+  pit("keeps separated line comments in nested statement lists", function () {
+    for (const [sourceLines, expectedLines, getStatements] of [
+      [
+        ["function fn() {", "  a(); // A", "", "    // B", "  b();", "}"],
+        ["function fn() {", "  // B", "  b();", "}"],
+        (ast: any) => ast.program.body[0].body.body,
+      ],
+      [
+        [
+          "switch (x) {",
+          "  case 1:",
+          "    a(); // A",
+          "",
+          "      // B",
+          "    b();",
+          "}",
+        ],
+        ["switch (x) {", "  case 1:", "    // B", "    b();", "}"],
+        (ast: any) => ast.program.body[0].cases[0].consequent,
+      ],
+    ] as const) {
+      const source = sourceLines.join(eol);
+      const ast = recast.parse(source, { parser });
+      const statements = getStatements(ast);
+      assert.strictEqual(recast.print(ast).code, source);
+      assert.deepStrictEqual(
+        statements.map((stmt: any) =>
+          stmt.comments?.map((comment: any) => [
+            comment.value.trim(),
+            comment.leading,
+            comment.trailing,
+          ]),
+        ),
+        [[["A", false, true]], [["B", true, false]]],
+      );
+      statements.shift();
+      assert.strictEqual(recast.print(ast).code, expectedLines.join(eol));
+    }
+  });
+
+  pit(
+    "keeps call-argument comment associations across a blank line",
+    function () {
+      for (const beforeGap of [
+        ["f(a // inline A", "  ,"],
+        ["f(a, // inline A"],
+        ["f(a, // inline A", "     // continuation A"],
+      ]) {
+        const source = [...beforeGap, "", "       // leading B", "  b);"].join(
+          eol,
+        );
+        const firstLabels = beforeGap
+          .filter((line) => line.includes("//"))
+          .map((line) => line.split("//")[1].trim());
+        for (const index of [0, 1]) {
+          const ast = recast.parse(source, { parser });
+          const args = ast.program.body[0].expression.arguments;
+          assert.strictEqual(recast.print(ast).code, source);
+          assert.deepStrictEqual(
+            args.map((arg: any) =>
+              arg.comments?.map((comment: any) => [
+                comment.value.trim(),
+                comment.leading,
+                comment.trailing,
+              ]),
+            ),
+            [
+              firstLabels.map((label) => [label, false, true]),
+              [["leading B", true, false]],
+            ],
+          );
+
+          args.splice(index, 1);
+          assert.strictEqual(
+            recast.print(ast).code,
+            (index === 0
+              ? ["f(// leading B", "b);"]
+              : [
+                  "f(// inline A",
+                  ...firstLabels.slice(1).map((label) => "// " + label),
+                  "a);",
+                ]
+            ).join(eol),
+          );
+        }
+      }
+    },
+  );
+
   const trailing = [
     "Foo.prototype = {",
     "// Copyright (c) 2013 Ben Newman <bn@cs.stanford.edu>",
