@@ -380,6 +380,10 @@ describe("TypeScript", function () {
       "static #size!: number;",
       "abstract override getSize(): number;",
       "static readonly [name: string]: number;",
+      "private static accessor size = 5;",
+      "protected override accessor size!: number;",
+      "abstract accessor size: number;",
+      "accessor #size: number = 0;",
     ].forEach((member) => {
       it(`prints ${member}`, function () {
         const code = ["abstract class A extends B {", `  ${member}`, "}"].join(
@@ -389,6 +393,26 @@ describe("TypeScript", function () {
         assert.strictEqual(recast.prettyPrint(ast, { tabWidth: 2 }).code, code);
       });
     });
+  });
+
+  it("reprints a changed accessor field", function () {
+    const code = [
+      "class Counter {",
+      "  @observable   accessor count: number = 0;",
+      "  accessor    label = 'none';",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].body.body[0].value = types.builders.numericLiteral(1);
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class Counter {",
+        "  @observable   accessor count: number = 1;",
+        "  accessor    label = 'none';",
+        "}",
+      ].join(eol),
+    );
   });
 
   it("keeps the semicolon after a changed index signature of a class", function () {
