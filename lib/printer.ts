@@ -689,7 +689,13 @@ function genericPrintNoParens(
     // whose callee has type Import.
     // https://github.com/benjamn/ast-types/pull/365#issuecomment-605214486
     case "ImportExpression":
-      parts.push("import(", path.call(print, "source"));
+      parts.push("import");
+
+      if (n.phase) {
+        parts.push(".", n.phase);
+      }
+
+      parts.push("(", path.call(print, "source"));
 
       if (n.options) {
         parts.push(", ", path.call(print, "options"));
@@ -703,6 +709,10 @@ function genericPrintNoParens(
 
       if (n.importKind && n.importKind !== "value") {
         parts.push(n.importKind + " ");
+      }
+
+      if (n.phase) {
+        parts.push(n.phase + " ");
       }
 
       if (n.specifiers && n.specifiers.length > 0) {
