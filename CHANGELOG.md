@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.4](https://github.com/benjamn/recast/compare/v0.25.3...v0.25.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **comments:** retain separated leading comments between statements ([#1593](https://github.com/benjamn/recast/issues/1593)) ([3e78bf6](https://github.com/benjamn/recast/commit/3e78bf65650d7c5aca17a0814d9d721fe06ddfc9))
+* keep U+2028 and U+2029 in string and template literals ([#1571](https://github.com/benjamn/recast/issues/1571)) ([70868b2](https://github.com/benjamn/recast/commit/70868b2710a2f7854c8cb035c6ee881960b56b03))
+* **parser:** parse accessor fields with the TypeScript and Flow parsers ([#1599](https://github.com/benjamn/recast/issues/1599)) ([b2a341d](https://github.com/benjamn/recast/commit/b2a341d068a347a3f2f07cee916131488b0eab21))
+* **patcher:** keep the formatting of declarations whose kind changes ([#1595](https://github.com/benjamn/recast/issues/1595)) ([1d26ba3](https://github.com/benjamn/recast/commit/1d26ba376aef2357b297e91479f9560310f1a47e))
+* **printer:** decide parentheses by precedence instead of special cases ([#1578](https://github.com/benjamn/recast/issues/1578)) ([3c87982](https://github.com/benjamn/recast/commit/3c87982f1f8f533e0d2e9409f5dcf269610d59f5))
+* **printer:** expand shorthand properties when their key becomes computed ([#1598](https://github.com/benjamn/recast/issues/1598)) ([e051130](https://github.com/benjamn/recast/commit/e05113051ffd6244922031d8a199cee33930a52e))
+* **printer:** print the phase of `import defer` and `import source` ([#1596](https://github.com/benjamn/recast/issues/1596)) ([57267cf](https://github.com/benjamn/recast/commit/57267cfc1f6be4218b9e765782e7234883bd957d))
+* **printer:** print the semicolon of `export =` and functions without a body ([#1600](https://github.com/benjamn/recast/issues/1600)) ([67ff133](https://github.com/benjamn/recast/commit/67ff133cfff1942ef8d491cb06e3e528ffbf070b))
+
 ## [0.25.3](https://github.com/benjamn/recast/compare/v0.25.2...v0.25.3) (2026-12-28)
 
 

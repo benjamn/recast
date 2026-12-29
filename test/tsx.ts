@@ -21,4 +21,8 @@ describe("Babel TSX Compatibility", function () {
     check(["const id = <T,>(value: T) => value;"]);
     check(["const id = <", "  // type", "  T,", ">(value: T) => value;"]);
   });
+
+  it("should parse and print accessor fields", function () {
+    check(["class A {", "  @observable", "  accessor count: number = 0;", "}"]);
+  });
 });

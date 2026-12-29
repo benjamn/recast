@@ -46,6 +46,7 @@ import {
   wouldTakeArrow,
 } from "./precedence";
 import type { Frame } from "./precedence";
+import { isInLoopHead } from "./comments";
 import type { ReprintFunction } from "./printer";
 const { Statement } = types.namedTypes;
 const isObject = types.builtInTypes.object;
@@ -769,7 +770,9 @@ function isInUnchangedPlace(
     const isSame = Object.keys(oldNode).every(
       (key) =>
         (typeof oldNode[key] === "object" && oldNode[key] !== null) ||
-        oldNode[key] === newNode[key],
+        oldNode[key] === newNode[key] ||
+        // The kind of a declaration doesn't matter to the code in it.
+        (key === "kind" && oldNode.type === "VariableDeclaration"),
     );
     if (!isSame) return false;
     return (
@@ -1068,6 +1071,13 @@ function findReprintsWithin(
       continue;
     }
 
+    if (k === "kind" && oldNode.type === "VariableDeclaration") {
+      if (!findKindReprint(newPath, oldPath, reprints)) {
+        return false;
+      }
+      continue;
+    }
+
     // types.getFieldValue only differs from a plain property read when the
     // value is undefined (it may then return the field's default).
     newPath.stack.push(
@@ -1142,6 +1152,57 @@ function findReprintsWithin(
   }
 
   return true;
+}
+
+// The keyword of a variable declaration is not a node, but its token has a
+// location, so a new kind can be patched in without reprinting the declaration.
+function findKindReprint(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
+  const { kind } = newPath.getValue();
+  const oldNode = oldPath.getValue();
+  const token = oldPath.getPrevToken(oldNode.declarations[0]);
+
+  // The two tokens of `await using` can't be replaced as one.
+  if (!token || token.value !== oldNode.kind || !isString.check(kind)) {
+    return false;
+  }
+
+  // A declaration has no semicolon in the head of a loop, so let the printer
+  // remove or add it if the declaration moved into or out of one.
+  if (isInLoopHead(newPath) !== wasInLoopHead(oldNode)) {
+    return false;
+  }
+
+  // Before a line break, `using` is an identifier instead of a keyword.
+  if (
+    kind.endsWith("using") &&
+    token.loc.end.line !== oldNode.declarations[0].loc.start.line
+  ) {
+    return false;
+  }
+
+  const kindPath = newPath.copy();
+  kindPath.stack.push("kind", kind);
+  reprints.push({ oldPath: new FastPath(token), newPath: kindPath });
+
+  return true;
+}
+
+// Whether the source of a variable declaration comes from the head of a loop.
+function wasInLoopHead({ loc }: any) {
+  // An exported declaration has no location of its own.
+  if (!loc) {
+    return false;
+  }
+
+  let index = loc.start.token - 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index--;
+  }
+  return loc.tokens[index]?.value === "(";
 }
 
 // Returns the first token between yield and the code of its argument, or the

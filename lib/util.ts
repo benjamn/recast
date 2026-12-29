@@ -571,6 +571,7 @@ export function isShorthandSpecifier(node: any) {
 export function isShorthandProperty(node: any) {
   if (
     !node.shorthand ||
+    node.computed ||
     (node.type !== "Property" && node.type !== "ObjectProperty")
   ) {
     return false;

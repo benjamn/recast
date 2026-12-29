@@ -512,6 +512,8 @@ function genericPrintNoParens(
 
       if (n.body) {
         parts.push(" ", path.call(print, "body"));
+      } else if (n.type === "TSDeclareFunction") {
+        parts.push(";");
       }
 
       return concat(parts);
@@ -656,7 +658,7 @@ function genericPrintNoParens(
       return path.call(print, "id");
 
     case "TSExportAssignment":
-      return concat(["export = ", path.call(print, "expression")]);
+      return concat(["export = ", path.call(print, "expression"), ";"]);
 
     case "ExportDeclaration":
     case "ExportDefaultDeclaration":
@@ -697,7 +699,13 @@ function genericPrintNoParens(
     // whose callee has type Import.
     // https://github.com/benjamn/ast-types/pull/365#issuecomment-605214486
     case "ImportExpression":
-      parts.push("import(", path.call(print, "source"));
+      parts.push("import");
+
+      if (n.phase) {
+        parts.push(".", n.phase);
+      }
+
+      parts.push("(", path.call(print, "source"));
 
       if (n.options) {
         parts.push(", ", path.call(print, "options"));
@@ -711,6 +719,10 @@ function genericPrintNoParens(
 
       if (n.importKind && n.importKind !== "value") {
         parts.push(n.importKind + " ");
+      }
+
+      if (n.phase) {
+        parts.push(n.phase + " ");
       }
 
       if (n.specifiers && n.specifiers.length > 0) {
@@ -1156,10 +1168,7 @@ function genericPrintNoParens(
       return concat([path.call(print, "value"), ";"]);
 
     case "DirectiveLiteral": // Babel 6
-      return fromString(
-        getPossibleRaw(n) || nodeStr(n.value, options),
-        options,
-      );
+      return fromVerbatimString(getPossibleRaw(n) || nodeStr(n.value, options));
 
     case "InterpreterDirective":
       return fromString(`#!${n.value}\n`, options);
@@ -1934,6 +1943,7 @@ function genericPrintNoParens(
       return printFlowDeclaration(path, [
         "module.exports",
         path.call(print, "typeAnnotation"),
+        ";",
       ]);
 
     case "DeclareVariable":
@@ -2871,6 +2881,8 @@ function genericPrintNoParens(
         // before it, so its parent has to print it.
         parts.push(n.body.type === "TSModuleDeclaration" ? "." : " ");
         parts.push(path.call(print, "body"));
+      } else {
+        parts.push(";");
       }
 
       return concat(parts);
