@@ -669,6 +669,27 @@ describe("sibling children with shared source ranges", function () {
       });
 
       it(
+        parserName + " expands a shorthand property made computed",
+        function () {
+          const ast = recast.parse("({ foo, x });", { parser });
+          ast.program.body[0].expression.properties[0].computed = true;
+          assert.strictEqual(recast.print(ast).code, "({ [foo]: foo, x });");
+        },
+      );
+
+      it(
+        parserName + " keeps a computed key with a default value",
+        function () {
+          const ast = recast.parse("({ foo = 1, x } = y);", { parser });
+          ast.program.body[0].expression.left.properties[0].computed = true;
+          assert.strictEqual(
+            recast.print(ast).code,
+            "({ [foo]: foo = 1, x } = y);",
+          );
+        },
+      );
+
+      it(
         parserName + " renames a shorthand property with a default value",
         function () {
           const code = "const { foo = 1, x } = y;";
