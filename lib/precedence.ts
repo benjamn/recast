@@ -142,6 +142,7 @@ const PRIMARY_TYPES = [
   "NullLiteral",
   "ObjectExpression",
   "ParenthesizedExpression",
+  "PrivateIdentifier",
   "PrivateName",
   "RecordExpression",
   "RegExpLiteral",

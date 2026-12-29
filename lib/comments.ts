@@ -357,6 +357,11 @@ function canHaveModifiers(node: any) {
     case "ClassProperty":
     case "ClassPrivateProperty":
     case "ClassAccessorProperty":
+    case "PropertyDefinition":
+    case "AccessorProperty":
+    case "TSAbstractMethodDefinition":
+    case "TSAbstractPropertyDefinition":
+    case "TSAbstractAccessorProperty":
     case "TSDeclareMethod":
       return !node.computed;
     default:
