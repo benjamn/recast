@@ -15,7 +15,6 @@ import {
   canOmitFunctionTypeParens,
   comparePos,
   copyPos,
-  getLastChildStatement,
   getParentExportDeclaration,
   hasDefiniteAssertion,
   hasDefiniteToken,
@@ -449,10 +448,12 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
       }
 
       // Where code follows on the same line, keep it out of the comment.
+      // Past the end of origLoc, that code isn't part of what is printed here.
       const next = lines.skipSpaces(loc.end);
       if (
         next?.line === loc.end.line &&
-        endsWithLineComment(newNode, needToPrintNewPathWithComments)
+        comparePos(next, origLoc.end) < 0 &&
+        endsWithLineComment(newNode, newLines)
       ) {
         const indent = lines.getIndentAt(oldNode.loc.start.line);
         patcher.replace(
@@ -482,15 +483,23 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   };
 }
 
-// Whether the code of a node ends with a //-style comment, which only happens
-// after statements. The comment can also belong to a statement at its end.
-function endsWithLineComment(node: any, includeComments: boolean): boolean {
-  if (!Statement.check(node)) return false;
-  const comments: any[] = (includeComments && node.comments) || [];
-  const last = comments.filter((comment) => comment.trailing).pop();
-  if (last) return last.type === "Line" || last.type === "CommentLine";
-  const child = getLastChildStatement(node);
-  return !!child && endsWithLineComment((node as any)[child], true);
+// Whether what was printed for a node ends in one of its //-style comments.
+// Many kinds of nodes can end in the comment of a node within them.
+function endsWithLineComment(node: any, lines: Lines) {
+  const lastLine = lines.slice({ line: lines.length, column: 0 }).toString();
+  let found = false;
+  if (lastLine.includes("//")) {
+    types.visit(node, {
+      visitComment(path) {
+        const { type, value } = path.value;
+        found ||=
+          (type === "Line" || type === "CommentLine") &&
+          lastLine.includes("//" + value.trimEnd());
+        return false;
+      },
+    });
+  }
+  return found;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {

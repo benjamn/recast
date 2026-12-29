@@ -2038,6 +2038,45 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps code out of a line comment within a new node", function () {
+    const comment = () => [b.commentLine(" why", false, true)];
+    const fn = b.functionDeclaration(
+      b.identifier("f"),
+      [],
+      b.blockStatement([]),
+    );
+    fn.comments = comment();
+    const declarator = b.variableDeclarator(b.identifier("a"), b.literal(1));
+    const declaration = b.variableDeclaration("const", [declarator]);
+    declaration.comments = comment();
+
+    for (const node of [fn, declaration]) {
+      const ast = recast.parse("var x; export { x }; z();", { parser });
+      ast.program.body[1] = b.exportNamedDeclaration(node);
+      const { code } = recast.print(ast, { lineTerminator: "\n" });
+      assert.ok(/\/\/ why;?\nz\(\);$/.test(code), code);
+    }
+
+    const statement = b.expressionStatement(b.identifier("w"));
+    statement.comments = comment();
+    const ast = recast.parse("switch (x) { case 1: y(); case 2: z() }", {
+      parser,
+    });
+    ast.program.body[0].cases[0] = b.switchCase(b.literal(3), [statement]);
+    const { code } = recast.print(ast, { lineTerminator: "\n" });
+    assert.ok(/\/\/ why\n\s*case 2: z\(\)/.test(code), code);
+  });
+
+  pit("prints a statement alone after adding a line comment", function () {
+    const ast = recast.parse("if (x) y(); z();", { parser });
+    const [statement] = ast.program.body;
+    statement.consequent.comments = [b.commentLine(" why", false, true)];
+    assert.strictEqual(
+      recast.print(statement, { lineTerminator: "\n" }).code,
+      "if (x) y();// why",
+    );
+  });
+
   pit("keeps code out of a line comment added to a statement", function () {
     const ast = recast.parse("if (x) { y() }", { parser });
     const [statement] = ast.program.body[0].consequent.body;
