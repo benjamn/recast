@@ -504,6 +504,8 @@ function genericPrintNoParens(
 
       if (n.body) {
         parts.push(" ", path.call(print, "body"));
+      } else if (n.type === "TSDeclareFunction") {
+        parts.push(";");
       }
 
       return concat(parts);
@@ -648,7 +650,7 @@ function genericPrintNoParens(
       return path.call(print, "id");
 
     case "TSExportAssignment":
-      return concat(["export = ", path.call(print, "expression")]);
+      return concat(["export = ", path.call(print, "expression"), ";"]);
 
     case "ExportDeclaration":
     case "ExportDefaultDeclaration":
@@ -1936,6 +1938,7 @@ function genericPrintNoParens(
       return printFlowDeclaration(path, [
         "module.exports",
         path.call(print, "typeAnnotation"),
+        ";",
       ]);
 
     case "DeclareVariable":
@@ -2873,6 +2876,8 @@ function genericPrintNoParens(
         // before it, so its parent has to print it.
         parts.push(n.body.type === "TSModuleDeclaration" ? "." : " ");
         parts.push(path.call(print, "body"));
+      } else {
+        parts.push(";");
       }
 
       return concat(parts);
