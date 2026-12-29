@@ -2000,4 +2000,51 @@ function runTestsForParser(parserId: any) {
       ].join(eol),
     );
   });
+
+  pit("keeps code on the same line out of new line comments", function () {
+    const other = "foo(a); // why" + eol + "bar();";
+    const getOther = () => recast.parse(other, { parser }).program.body[0];
+    const getBody = (program: any) => {
+      const [{ consequent, expression }] = program.body;
+      return (consequent || expression.arguments[0].body).body;
+    };
+
+    for (const [source, getStatements, expected] of [
+      ["y(); z();", (program: any) => program.body, "foo(a); // why\nz();"],
+      ["  if (x) { y() }", getBody, "  if (x) { foo(a); // why\n  }"],
+      [
+        "f(function () { y(); });",
+        getBody,
+        "f(function () { foo(a); // why\n});",
+      ],
+      [
+        "if (x) { y(); /* o */ z() }",
+        getBody,
+        "if (x) { foo(a); // why\n/* o */ z() }",
+      ],
+      ["if (x) {\n  y(); // old\n}", getBody, "if (x) {\n  foo(a); // why\n}"],
+    ] as const) {
+      const ast = recast.parse(source, { parser });
+      getStatements(ast.program)[0] = getOther();
+      const { code } = recast.print(ast, { lineTerminator: "\n" });
+      assert.strictEqual(code, expected);
+    }
+
+    const ast = recast.parse("if (x) y(); else z();", { parser });
+    ast.program.body[0].consequent = getOther();
+    assert.strictEqual(
+      recast.print(ast, { lineTerminator: "\n" }).code,
+      "if (x) foo(a); // why\nelse z();",
+    );
+  });
+
+  pit("keeps code out of a line comment added to a statement", function () {
+    const ast = recast.parse("if (x) { y() }", { parser });
+    const [statement] = ast.program.body[0].consequent.body;
+    statement.comments = [b.commentLine(" new", false, true)];
+    assert.strictEqual(
+      recast.print(ast, { lineTerminator: "\n" }).code,
+      "if (x) { y();// new\n}",
+    );
+  });
 }

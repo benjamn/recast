@@ -15,6 +15,7 @@ import {
   canOmitFunctionTypeParens,
   comparePos,
   copyPos,
+  getLastChildStatement,
   getParentExportDeclaration,
   hasDefiniteAssertion,
   hasDefiniteToken,
@@ -447,6 +448,20 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
+      // Where code follows on the same line, keep it out of the comment.
+      const next = lines.skipSpaces(loc.end);
+      if (
+        next?.line === loc.end.line &&
+        endsWithLineComment(newNode, needToPrintNewPathWithComments)
+      ) {
+        const indent = lines.getIndentAt(oldNode.loc.start.line);
+        patcher.replace(
+          { start: oldNode.loc.start, end: next },
+          linesModule.concat([newLines, "\n", " ".repeat(indent)]),
+        );
+        return;
+      }
+
       patcher.replace(oldNode.loc, newLines);
     });
 
@@ -465,6 +480,17 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     return patchedLines;
   };
+}
+
+// Whether the code of a node ends with a //-style comment, which only happens
+// after statements. The comment can also belong to a statement at its end.
+function endsWithLineComment(node: any, includeComments: boolean): boolean {
+  if (!Statement.check(node)) return false;
+  const comments: any[] = (includeComments && node.comments) || [];
+  const last = comments.filter((comment) => comment.trailing).pop();
+  if (last) return last.type === "Line" || last.type === "CommentLine";
+  const child = getLastChildStatement(node);
+  return !!child && endsWithLineComment((node as any)[child], true);
 }
 
 function isUnparenthesizedThrowArgument(path: any) {
