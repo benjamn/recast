@@ -1123,7 +1123,7 @@ function genericPrintNoParens(
 
     case "RegExpLiteral": // Babel 6 Literal split
       return fromString(
-        getPossibleRaw(n) || `/${n.pattern}/${n.flags || ""}`,
+        `/${getRegExpSource(n.pattern, n.flags)}/${n.flags || ""}`,
         options,
       );
 
@@ -3777,12 +3777,22 @@ function swapQuotes(str: string) {
   return str.replace(/['"]/g, (m) => (m === '"' ? "'" : '"'));
 }
 
+// The pattern as it can stand between slashes. The source of a RegExp escapes
+// the "/" and line breaks of a built pattern and is "(?:)" for an empty one.
+function getRegExpSource(pattern: string, flags?: string): string {
+  try {
+    return new RegExp(pattern, flags).source;
+  } catch {
+    // Syntax this version of Node.js doesn't know.
+    return pattern || "(?:)";
+  }
+}
+
 function getPossibleRaw(
   node:
     | types.namedTypes.Literal
     | types.namedTypes.NumericLiteral
     | types.namedTypes.StringLiteral
-    | types.namedTypes.RegExpLiteral
     | types.namedTypes.BigIntLiteral
     | types.namedTypes.DecimalLiteral,
 ): string | void {
