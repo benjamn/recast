@@ -113,6 +113,27 @@ describe("ESTree class members", function () {
     );
   });
 
+  it("keeps the comments in methods without a body", function () {
+    const code = "class A {\n  a(/* b */): void;\n  a /* c */(b: C): void;\n}";
+    const parser = {
+      parse(source: string) {
+        const ast = parsers["typescript-eslint"].parse(source, {
+          comment: true,
+          loc: true,
+          range: true,
+          tokens: true,
+        });
+        // Other parsers leave out empty lists of decorators.
+        ast.body[0].body.body.forEach((method: any) => {
+          delete method.decorators;
+        });
+        return ast;
+      },
+    };
+    const ast = recast.parse(code, { parser });
+    assert.strictEqual(recast.prettyPrint(ast, options).code, code);
+  });
+
   it("prints nodes made by builders", function () {
     const check = (node: any, code: string) =>
       assert.strictEqual(recast.prettyPrint(node, options).code, code);
@@ -133,5 +154,42 @@ describe("ESTree class members", function () {
       "abstract a(b): string;",
     );
     check(b.methodDefinition("method", a, value), "a(b): string;");
+  });
+});
+
+// typescript-eslint also has the nodes below in deprecated properties, as
+// copies that are not enumerable.
+describe("Comments in nodes that typescript-eslint has twice", function () {
+  const parser = parsers["typescript-eslint"];
+
+  it("are kept in enums", function () {
+    const code = "enum A {\n  // b\n  B = 1,\n  /* c */ C = 2\n}";
+    const ast = recast.parse(code, { parser });
+    assert.strictEqual(recast.prettyPrint(ast, options).code, code);
+
+    const { members } = ast.program.body[0].body;
+    members.push(b.tsEnumMember(b.identifier("D")));
+    assert.strictEqual(
+      recast.print(ast, options).code,
+      code.replace("\n}", ",\n  D\n}"),
+    );
+  });
+
+  it("are kept in mapped types", function () {
+    const code = "type A = {\n  [/* b */ B in /* c */ C]: D;\n};";
+    const ast = recast.parse(code, { parser });
+    assert.strictEqual(recast.prettyPrint(ast, options).code, code);
+
+    ast.program.body[0].typeAnnotation.readonly = true;
+    assert.strictEqual(
+      recast.print(ast, options).code,
+      code.replace("[", "readonly ["),
+    );
+  });
+
+  it("are kept in import types", function () {
+    const code = 'type A = import(/* b */ "b").B<C>;';
+    const ast = recast.parse(code, { parser });
+    assert.strictEqual(recast.prettyPrint(ast, options).code, code);
   });
 });
