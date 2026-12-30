@@ -621,31 +621,23 @@ function separateFromRestOfLine(
     return newLines;
   }
 
-  // In `if (a) b(); /* c */`, the comment can belong to either statement.
-  const comments: any[] = [];
   let last = node;
   for (let next = node; next; next = getLastStatement(next)) {
     last = next;
-    const trailing = (next.comments || []).filter((c: any) => c.trailing);
-    comments.push(...trailing.reverse());
   }
 
-  // Find the end of the code before these comments, starting from the last one.
+  // Find the end of the code before the trailing comments, which can belong to
+  // any of the nodes that end here, as in `if (a) b(); /* c */`.
+  const comments = getAllComments(node);
   const text = newLines.toString({ lineTerminator: "\n" });
+  const lastLineStart = text.trimEnd().lastIndexOf("\n") + 1;
   let code = text.trimEnd();
   let endsWithLineComment = false;
-  for (const { type, value } of comments) {
-    const isLine = type === "Line" || type === "CommentLine";
-    const start = isLine
-      ? code.length - `//${value}`.trimEnd().length
-      : code.lastIndexOf(`/*${value.split("\n", 1)[0].trimEnd()}`);
-    if (
-      start >= 0 &&
-      (isLine ? code.startsWith("//", start) : code.endsWith("*/"))
-    ) {
-      endsWithLineComment ||= isLine;
-      code = code.slice(0, start).trimEnd();
-    }
+  let comment = findLastComment(code, comments);
+  while (comment) {
+    endsWithLineComment ||= comment.isLine && comment.start >= lastLineStart;
+    code = code.slice(0, comment.start).trimEnd();
+    comment = findLastComment(code, comments);
   }
 
   const parts: (string | Lines)[] = [newLines];
@@ -672,6 +664,56 @@ function separateFromRestOfLine(
     parts.push("\n");
   }
   return parts.length > 1 ? linesModule.concat(parts) : newLines;
+}
+
+// Returns the comments of this node and of all nodes in it. Unlike types.visit,
+// this does not add any missing fields to the nodes.
+function getAllComments(value: any, result: Comment[] = []) {
+  if (isArray.check(value)) {
+    value.forEach((item) => getAllComments(item, result));
+  } else if (types.namedTypes.Node.check(value)) {
+    result.push(...((value as any).comments || []));
+    for (const name of types.getFieldNames(value)) {
+      if (name !== "comments") {
+        getAllComments((value as any)[name], result);
+      }
+    }
+  }
+  return result;
+}
+
+// Returns the comment that the printed code ends with, if any. Comments can
+// contain the text of others, as in `/* a /* b */`, so the longest one counts.
+function findLastComment(code: string, comments: Comment[]) {
+  let result: { start: number; isLine: boolean } | null = null;
+  for (const { type, value } of comments as any[]) {
+    const isLine = type === "Line" || type === "CommentLine";
+    const [first, ...below] = (isLine ? `//${value}` : `/*${value}*/`)
+      .split(/\r\n|[\n\r\u2028\u2029]/)
+      .map((line) => line.trim());
+
+    // The lines below the first one may have been indented differently.
+    let rest = code;
+    const matches = below.reverse().every((line) => {
+      const lineStart = rest.lastIndexOf("\n") + 1;
+      const isSame = lineStart > 0 && rest.slice(lineStart).trim() === line;
+      rest = rest.slice(0, Math.max(lineStart - 1, 0));
+      return isSame;
+    });
+
+    rest = rest.trimEnd();
+    const start = rest.length - first.length;
+    if (
+      matches &&
+      rest.endsWith(first) &&
+      // The regular expression `/\//` doesn't end with an empty comment.
+      rest[start - 1] !== "\\" &&
+      !(result && result.start <= start)
+    ) {
+      result = { start, isLine };
+    }
+  }
+  return result;
 }
 
 // Returns the statement or declaration that this one ends with, if any.

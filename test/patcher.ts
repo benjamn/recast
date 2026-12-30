@@ -1108,6 +1108,17 @@ describe("statements moved within a line", function () {
       (program) => swap(program.body[0].body),
       "{ b(); // c\n [0].forEach(a);\n }",
     ],
+    // Comments can contain the text of others.
+    [
+      "{ [0].forEach(a); b() /* c\n/* c */ }",
+      (program) => swap(program.body[0].body),
+      "{ b(); /* c\n/* c */ [0].forEach(a); }",
+    ],
+    [
+      "{ a(); b = function () { //\n } || /\\// // c\n }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { //\n } || /\\//; // c\n a();\n }",
+    ],
     // The comment is moved together with the line break after it.
     [
       "{ a(); /* c */\nb() }",
@@ -1126,6 +1137,15 @@ describe("statements moved within a line", function () {
         ? "if (o) if (y) c(); else d();/* c*/ else if (x) a(); else b();"
         : "if (o) if (y) c(); else d();// c\n else if (x) a(); else b();",
     ]),
+    // The comment belongs to the body of the function.
+    [
+      "function f() {} function g() {}",
+      ({ body }) => {
+        body[1].body.comments = [b.commentLine(" c", false, true)];
+        swap(body);
+      },
+      "function g() {}// c\n function f() {}",
+    ],
     // Nothing is needed here.
     [
       "{\n  a(); // c\n  b()\n}",
