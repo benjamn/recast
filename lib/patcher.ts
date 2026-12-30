@@ -504,7 +504,7 @@ function endsWithLineComment(node: any, lines: Lines) {
           // that of a string, for example.
           found ||=
             index >= 0 &&
-            /^;*(\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
+            /^(;|\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
         }
         return false;
       },

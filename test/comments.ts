@@ -2049,12 +2049,14 @@ function runTestsForParser(parserId: any) {
     const declarator = b.variableDeclarator(b.identifier("a"), b.literal(1));
     const declaration = b.variableDeclaration("const", [declarator]);
     declaration.comments = comment();
+    const commented = b.variableDeclaration("const", [declarator]);
+    commented.comments = [...comment(), b.commentBlock(" o ", false, true)];
 
-    for (const node of [fn, declaration]) {
+    for (const node of [fn, declaration, commented]) {
       const ast = recast.parse("var x; export { x }; z();", { parser });
       ast.program.body[1] = b.exportNamedDeclaration(node);
       const { code } = recast.print(ast, { lineTerminator: "\n" });
-      assert.ok(/\/\/ why;?\nz\(\);$/.test(code), code);
+      assert.ok(/\/\/ why(\/\* o \*\/)?;?\nz\(\);$/.test(code), code);
     }
 
     const statement = b.expressionStatement(b.identifier("w"));
