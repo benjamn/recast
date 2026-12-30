@@ -268,6 +268,18 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// The source of the `this` parameter of a Flow function type starts with the
+// word this, which is not in its node, so it can't be used for another
+// parameter, or the other way around.
+function canReuseFunctionTypeParam(path: FastPathInstance, orig: any) {
+  const typeLoc = orig.typeAnnotation?.loc;
+  const wasThis =
+    !orig.name &&
+    Boolean(typeLoc) &&
+    comparePos(orig.loc.start, typeLoc.start) < 0;
+  return wasThis === (path.getName() === "this");
+}
+
 // Leave decorators and their comments out of the source of a class, along with
 // the spaces after them. Where they sat between two tokens, as in
 // `abstract/* 1 */class`, a single space keeps those tokens apart.
@@ -321,6 +333,13 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
     !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (
+    types.namedTypes.FunctionTypeParam.check(node) &&
+    !canReuseFunctionTypeParam(path, orig)
   ) {
     return;
   }
