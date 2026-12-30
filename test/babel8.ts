@@ -182,6 +182,21 @@ describe("Babel 8", function () {
   });
 
   // Babel 8 leaves these parentheses out of the .loc of the conditional type.
+  Object.entries(versions).forEach(function ([version, babel]) {
+    it(`adds no parentheses before < after types parsed by ${version}`, function () {
+      [
+        "a as `b${C}` < d;",
+        "a satisfies `b${C}` << d;",
+        "a as (() => `b${C}`) < d;",
+        "a as (() => B) < d;",
+        "a as (B | C) <= d;",
+      ].forEach(function (code) {
+        const ast = recast.parse(code, { parser: getParser(babel) });
+        assert.strictEqual(recast.prettyPrint(ast).code, code);
+      });
+    });
+  });
+
   it("keeps the parentheses at the start of conditional types", function () {
     [
       "(() => A) extends B ? C : D",

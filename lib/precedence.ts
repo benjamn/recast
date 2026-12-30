@@ -1479,6 +1479,10 @@ export function endsWithUnsafeBareNew(path: FastPathInstance): boolean {
 }
 
 function endsWithTypeName(type: any): boolean {
+  if (keepsParens(type)) {
+    return false;
+  }
+
   switch (type.type) {
     case "TSTypeAnnotation":
     case "TSTypeOperator":
@@ -1502,6 +1506,7 @@ function endsWithTypeName(type: any): boolean {
     case "TSLiteralType":
     case "TSMappedType":
     case "TSParenthesizedType":
+    case "TSTemplateLiteralType":
     case "TSThisType":
     case "TSTupleType":
     case "TSTypeLiteral":
