@@ -190,6 +190,42 @@ describe("patcher", function () {
     );
   });
 
+  it("strips the indentation of nodes moved out of a chain", function () {
+    const work = ["    .then(function() {", "        work();", "    });"];
+    const move = (from: any, to: any) => {
+      to.expression.arguments[0] = from.expression.arguments[0];
+    };
+
+    // Between files.
+    const source = parse(["source", ...work].join(eol));
+    const target = parse(["target", "    .then(callback);"].join(eol));
+    move(source.program.body[0], target.program.body[0]);
+    assert.strictEqual(
+      recast.print(target).code,
+      ["target", ...work].join(eol),
+    );
+
+    // Between statements, also when the target is not in a chain.
+    const file = parse(
+      ["source", ...work, "a", "    .then(b);", "c(d);"].join(eol),
+    );
+    const [from, chain, call] = file.program.body;
+    move(from, chain);
+    move(from, call);
+    assert.strictEqual(
+      recast.print(file).code,
+      [
+        "source",
+        ...work,
+        "a",
+        ...work,
+        "c(function() {",
+        "    work();",
+        "});",
+      ].join(eol),
+    );
+  });
+
   it("does not indent bodies like the end of a wrapped header", function () {
     const check = (lines: string[], expected: string[], parser?: any) => {
       const ast = parse(lines.join(eol), parser && { parser });
@@ -274,6 +310,11 @@ describe("patcher", function () {
       require("../parsers/flow"),
     );
 
+    check(
+      ["if (a &&", "    b", "    ) var x = {};"],
+      ["if (a &&", "    b", "    ) var x = {", "    a: 1", "};"],
+    );
+
     // The brackets in a string or template do not count.
     check(
       ["foo", "    .bar(')', `)${a})`, {});"],
@@ -289,6 +330,18 @@ describe("patcher", function () {
         "        b: 2,",
         "        a: 1",
         "    }, function() {",
+        "        return;",
+        "    });",
+      ],
+    );
+    check(
+      ["foo", "    .bar({", "        b: 2", "    } ).then(() => {});"],
+      [
+        "foo",
+        "    .bar({",
+        "        b: 2,",
+        "        a: 1",
+        "    } ).then(() => {",
         "        return;",
         "    });",
       ],

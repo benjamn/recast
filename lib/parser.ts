@@ -244,9 +244,15 @@ const TCp: TreeCopierType = TreeCopier.prototype;
 function findContinuations(lines: Lines, tokens: util.Token[]) {
   const continuations = new Map<number, number>();
   const openLines: number[] = [];
-  let leading: util.Token["loc"]["end"] | null = null;
+  // The line that so far has nothing but closing brackets.
+  let closingLine = 0;
 
   for (const { type, value, loc } of tokens) {
+    const { line, column } = loc.start;
+    const isFirst = column === lines.getIndentAt(line);
+    const isLeading = isFirst || line === closingLine;
+    closingLine = 0;
+
     // The value of a string or template token can be punctuation as well.
     if (
       (type !== "Punctuator" && (type as any)?.label !== value) ||
@@ -255,8 +261,6 @@ function findContinuations(lines: Lines, tokens: util.Token[]) {
       continue;
     }
 
-    const { line, column } = loc.start;
-    const isFirst = column === lines.getIndentAt(line);
     if (isFirst) {
       continuations.set(line, Infinity);
     }
@@ -265,8 +269,8 @@ function findContinuations(lines: Lines, tokens: util.Token[]) {
       openLines.push(line);
     } else if (value === ")" || value === "]" || value === "}") {
       const openLine = openLines.pop();
-      if (isFirst || (leading?.line === line && leading.column === column)) {
-        leading = loc.end;
+      if (isLeading) {
+        closingLine = line;
       } else if (
         openLine !== undefined &&
         openLine < line &&
@@ -366,7 +370,7 @@ TCp.copy = function (node) {
       // agrees with it. A body or nested statement is indented like the node
       // it belongs to.
       const { line, column } = loc.start;
-      if (type.endsWith("Statement")) {
+      if (n.Statement.check(node as any)) {
         this.bodyLine = line;
       }
       const lineIndent = this.lines.getIndentAt(line);

@@ -467,12 +467,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     // Recall that origLoc is the .loc of an ancestor node that is
     // guaranteed to contain all the reprinted nodes and comments.
-    const indent =
-      replacedLoc?.lines === orig.loc.lines &&
-      replacedLoc.indentLine === orig.loc.indentLine
-        ? replacedLoc.tailIndent
-        : orig.loc.indent;
-    const patchedLines = patcher.get(origLoc).indentTail(-indent);
+    const patchedLines = patcher.get(origLoc).indentTail(-getIndent(orig.loc));
 
     if (!avoidRootParens && path.needsParens()) {
       const pairs = needsTwoPairsOfParens(path) ? 2 : 1;
@@ -485,6 +480,24 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     return patchedLines;
   };
+}
+
+// The indentation to strip from the source at loc before it is reused.
+function getIndent(loc: any): number {
+  if (!replacedLoc) return loc.indent;
+
+  if (
+    loc.lines !== replacedLoc.lines ||
+    comparePos(loc.start, replacedLoc.start) < 0 ||
+    comparePos(replacedLoc.end, loc.end) < 0
+  ) {
+    // The node was moved here from somewhere else.
+    return loc.tailIndent ?? loc.indent;
+  }
+
+  return loc.indentLine === replacedLoc.indentLine
+    ? (replacedLoc.tailIndent ?? loc.indent)
+    : loc.indent;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {
