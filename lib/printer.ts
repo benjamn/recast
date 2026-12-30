@@ -2278,7 +2278,18 @@ function genericPrintNoParens(
           parts.push(isExtends ? "extends " : ": ", path.call(print, "bound"));
         } else if (n.usesExtendsBound) {
           // The source of the wrapper may start with a colon.
-          parts.push("extends ", path.call(print, "bound", "typeAnnotation"));
+          parts.push(
+            path.call(
+              (boundPath: any) =>
+                printComments(boundPath, (p: any) =>
+                  // The comments are printed with this function too.
+                  p.getValue() === n.bound
+                    ? concat(["extends ", p.call(print, "typeAnnotation")])
+                    : print(p),
+                ),
+              "bound",
+            ),
+          );
         } else {
           parts.push(path.call(print, "bound"));
         }

@@ -540,6 +540,18 @@ describe("type syntax", function () {
       );
     });
 
+    it("keeps the comments of a flagged bound that had a colon", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T /* keep */: B> {}", { parser });
+      const [param] = ast.program.body[0].typeParameters.params;
+      param.name = "New";
+      param.usesExtendsBound = true;
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<New /* keep */extends B> {}",
+      );
+    });
+
     it("keeps `extends` when the new bound has a `loc` from another tool", () => {
       const parser = require("../parsers/babel");
       const ast = parse("class A<T extends B, U> {}", { parser });
