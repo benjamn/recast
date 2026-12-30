@@ -1962,6 +1962,54 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  pit("keeps the label of a jump that has a comment", function () {
+    const code = [
+      "outer: for (const row of rows) {",
+      "  for (const cell of row) {",
+      "    if (cell) continue outer // next row",
+      "    ;[cell].forEach(use)",
+      "    break outer // done",
+      "    ;",
+      "  }",
+      "}",
+    ].join(eol);
+
+    assert.strictEqual(
+      recast.prettyPrint(recast.parse(code, { parser }), { tabWidth: 2 }).code,
+      [
+        "outer:",
+        "for (const row of rows) {",
+        "  for (const cell of row) {",
+        "    if (cell) // next row",
+        "    continue outer;",
+        "",
+        "    [cell].forEach(use);",
+        "",
+        "    // done",
+        "    break outer;",
+        "  }",
+        "}",
+      ].join(eol),
+    );
+  });
+
+  pit("keeps the label of a jump that gets a line comment", function () {
+    const ast = recast.parse("a: for (;;) { break a; }", { parser });
+    recast.types.visit(ast, {
+      visitBreakStatement(path) {
+        path.node.label!.comments = [b.commentLine(" done", true, false)];
+        return false;
+      },
+    });
+    const { code } = recast.print(ast);
+    recast.types.visit(recast.parse(code, { parser }), {
+      visitBreakStatement(path) {
+        assert.strictEqual(path.node.label?.name, "a", code);
+        return false;
+      },
+    });
+  });
+
   pit("keeps comments in the default of a shorthand property", function () {
     const code = [
       "function load({",

@@ -3,7 +3,9 @@ import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
+const BreakStatement = types.namedTypes.BreakStatement;
 const Comment = types.namedTypes.Comment;
+const ContinueStatement = types.namedTypes.ContinueStatement;
 const Expression = types.namedTypes.Expression;
 const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
@@ -1131,6 +1133,16 @@ function findReprintsWithin(
   if (
     reprints.length > originalReprintCount &&
     ReturnStatement.check(newPath.getNode())
+  ) {
+    return false;
+  }
+
+  // A new comment on the label of a break or continue has the same problem.
+  if (
+    (BreakStatement.check(newNode) || ContinueStatement.check(newNode)) &&
+    newNode.label &&
+    oldNode.label &&
+    hasNewComments(newNode.label, oldNode.label)
   ) {
     return false;
   }
