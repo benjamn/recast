@@ -436,7 +436,9 @@ TCp.findTokenRange = function (loc) {
   // *after* loc.start, we need to rewind this.startTokenIndex first.
   while (this.startTokenIndex > 0) {
     const token = loc.tokens[this.startTokenIndex];
-    if (util.comparePos(loc.start, token.loc.start) < 0) {
+    // There is no token at this index after a comment at the end of the file,
+    // which starts after the last token.
+    if (!token || util.comparePos(loc.start, token.loc.start) < 0) {
       --this.startTokenIndex;
     } else break;
   }

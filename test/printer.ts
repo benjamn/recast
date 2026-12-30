@@ -2844,6 +2844,74 @@ describe("printer", function () {
     );
   });
 
+  describe("Babel regular expression literals", function () {
+    const options = { parser: require("../parsers/babel") };
+
+    it("prints a built literal with flags", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      ast.program.body[0].declarations[0].init = b.regExpLiteral(
+        "widget",
+        "gi",
+      );
+      assert.strictEqual(recast.print(ast).code, "const matcher = /widget/gi;");
+    });
+
+    it("prints a built literal without flags", function () {
+      assert.strictEqual(
+        recast.print(b.regExpLiteral("widget", "")).code,
+        "/widget/",
+      );
+    });
+
+    it("prints an empty pattern as a regular expression", function () {
+      assert.strictEqual(recast.print(b.regExpLiteral("", "")).code, "/(?:)/");
+    });
+
+    it("escapes slashes and line breaks in a built pattern", function () {
+      assert.strictEqual(
+        recast.print(b.regExpLiteral("a/b\n[/]", "g")).code,
+        String.raw`/a\/b\n[/]/g`,
+      );
+    });
+
+    it("prints a pattern that this Node.js version can't compile", function () {
+      const literal = b.regExpLiteral("a", "g");
+      literal.pattern = "(?<=a)(?unknown:b)";
+      assert.strictEqual(recast.print(literal).code, "/(?<=a)(?unknown:b)/g");
+    });
+
+    it("reprints a changed pattern", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      const literal = ast.program.body[0].declarations[0].init;
+      // An AST producer may cache the RegExp alongside its raw spelling.
+      literal.extra.rawValue = literal.value = /old/i;
+      literal.pattern = "widget";
+      const expected = "const matcher = /widget/i;";
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    });
+
+    it("reprints changed flags", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      const literal = ast.program.body[0].declarations[0].init;
+      literal.extra.rawValue = literal.value = /old/i;
+      literal.flags = "gi";
+      const expected = "const matcher = /old/gi;";
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    });
+
+    it("preserves the source spelling of unchanged literals", function () {
+      const code = [
+        String.raw`/a\/\x62/ig;`,
+        "/[/]/;",
+        "/[[a-z]--[aeiou]]/v;",
+        String.raw`/\n\r\u2028\u2029/;`,
+      ].join(eol);
+      assert.strictEqual(recast.prettyPrint(parse(code, options)).code, code);
+    });
+  });
+
   it("prints flow tuple type annotations correctly, respecting array options", function () {
     const code = [
       "type MyTupleType = [",

@@ -737,8 +737,14 @@ describe("type syntax", function () {
     "declare export { a } from 'a';",
     "declare export opaque type A;",
     "declare export opaque type A: string;",
+    "declare export var a: string;",
+    "declare export const a: string;",
     "declare opaque type A;",
     "declare type A = string;",
+    "declare var a: string;",
+    "declare var a: string, b: number;",
+    "declare let a: string;",
+    "declare const a: string;",
     "type A = string;",
   ].forEach((source) => {
     it(`prints ${source}`, () => {

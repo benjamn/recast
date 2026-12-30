@@ -420,8 +420,7 @@ describe("operator precedence", function () {
       },
     };
     // The printer cannot print these nodes of flow-parser yet.
-    const unprintable =
-      /"type":"(DeclareVariable|PropertyDefinition|TupleType\w*Element)"/;
+    const unprintable = /"type":"(PropertyDefinition|TupleType\w*Element)"/;
 
     // What each parser reads in a piece of code, or null if it can't.
     const meanings = new Map<string, string | null>();
