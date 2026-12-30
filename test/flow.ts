@@ -446,6 +446,88 @@ describe("type syntax", function () {
     });
   });
 
+  describe("type parameter bounds after `extends`", () => {
+    const { genericTypeAnnotation, identifier, typeAnnotation } =
+      types.builders;
+
+    Object.entries({
+      babel: require("../parsers/babel"),
+      "flow-parser": require("flow-parser"),
+    }).forEach(([name, parser]) => {
+      function edit(source: string, change: (params: any[]) => void) {
+        const ast = parse(source, { parser });
+        change(ast.program.body[0].typeParameters.params);
+        const { code } = new Printer().print(ast);
+        parse(code, { parser }); // It must be valid, too.
+        return code;
+      }
+
+      [
+        "class A<T extends B, U: C> {}",
+        "class A<T: B, U extends C> {}",
+        "class A<+T extends B=C> {}",
+        "class A<T extends () => void> {}",
+        "class A<T extends /* b */ B> {}",
+        "type A = <T extends B>(a: T) => T;",
+        "declare function f<T extends B>(a: T): T;",
+      ].forEach((source) => {
+        it(`[${name}] prints ${source}`, () => {
+          const ast = parse(source, { parser });
+          assert.strictEqual(printer.printGenerically(ast).code, source);
+        });
+      });
+
+      it(`[${name}] keeps them when the type parameter is renamed`, () => {
+        [
+          ["class A<T extends B, U> {}", "class A<New extends B, U> {}"],
+          ["class A<+T extends B> {}", "class A<+New extends B> {}"],
+          ["class A<T: B, U> {}", "class A<New: B, U> {}"],
+        ].forEach(([source, expected]) => {
+          const code = edit(source, ([param]) => (param.name = "New"));
+          assert.strictEqual(code, expected);
+        });
+      });
+
+      it(`[${name}] keeps \`extends\` when the bound is replaced`, () => {
+        const type = genericTypeAnnotation(identifier("New"), null);
+        const replaceBound = (param: any) => {
+          const isWrapped = param.bound.type === "TypeAnnotation";
+          param.bound = isWrapped ? typeAnnotation(type) : type;
+        };
+        [
+          ["class A<T extends B, U> {}", "class A<T extends New, U> {}"],
+          ["class A<T: B, U> {}", "class A<T: New, U> {}"],
+        ].forEach(([source, expected]) => {
+          const code = edit(source, ([param]) => replaceBound(param));
+          assert.strictEqual(code, expected);
+
+          const renamed = edit(source, ([param]) => {
+            replaceBound(param);
+            param.name = "V";
+          });
+          assert.strictEqual(renamed, expected.replace("<T", "<V"));
+        });
+      });
+    });
+
+    it("keeps the syntax of a bound moved to another type parameter", () => {
+      const parser = require("../parsers/babel");
+      [
+        [
+          "class A<T: B, U extends C> {}",
+          "class A<New extends C, U extends C> {}",
+        ],
+        ["class A<T extends B, U: C> {}", "class A<New: C, U: C> {}"],
+      ].forEach(([source, expected]) => {
+        const ast = parse(source, { parser });
+        const [first, second] = ast.program.body[0].typeParameters.params;
+        first.name = "New";
+        first.bound = second.bound;
+        assert.strictEqual(new Printer().print(ast).code, expected);
+      });
+    });
+  });
+
   it("can pretty-print [Optional]IndexedAccessType AST nodes", () => {
     check("type A = Obj?.['a'];", flowParserParseOptions);
     check("type B = Array<string>?.[number];", flowParserParseOptions);

@@ -1817,7 +1817,7 @@ function genericPrintNoParens(
       if (n.typeAnnotation) {
         // In `declare function f(): void`, the type follows the name directly.
         if (!namedTypes.DeclareFunction.check(path.getParentNode(1))) {
-          parts.push(": ");
+          parts.push(hasExtendsBound(path.getParentNode()) ? "extends " : ": ");
         }
         parts.push(path.call(print, "typeAnnotation"));
         return concat(parts);
@@ -2271,11 +2271,13 @@ function genericPrintNoParens(
       parts.push(path.call(print, "name"));
 
       if (n.bound) {
+        const isExtends = hasExtendsBound(n);
+        if (isExtends) parts.push(" ");
         // flow-parser doesn't wrap the bound in a TypeAnnotation.
-        parts.push(
-          namedTypes.TypeAnnotation.check(n.bound) ? "" : ": ",
-          path.call(print, "bound"),
-        );
+        if (!namedTypes.TypeAnnotation.check(n.bound)) {
+          parts.push(isExtends ? "extends " : ": ");
+        }
+        parts.push(path.call(print, "bound"));
       }
 
       if (n["default"]) {
@@ -3800,6 +3802,18 @@ function getPossibleRaw(
       return raw;
     }
   }
+}
+
+// Whether a Flow type parameter is written as `T extends A`. Newer versions of
+// Flow reject `T: A`. flow-parser sets a flag. With Babel, only the source of the
+// bound tells them apart, or that of the bound it replaced if it is new.
+function hasExtendsBound(param: any): boolean {
+  if (param?.type !== "TypeParameter" || !param.bound) return false;
+  if (param.usesExtendsBound) return true;
+  if (!namedTypes.TypeAnnotation.check(param.bound)) return false;
+  const { original, loc: ownLoc }: any = param.bound;
+  const loc = original?.loc || ownLoc || param.original?.bound?.loc;
+  return loc?.lines?.charAt(loc.start) === "e";
 }
 
 function jsSafeStringify(str: string) {
