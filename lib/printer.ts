@@ -2273,11 +2273,15 @@ function genericPrintNoParens(
       if (n.bound) {
         const isExtends = hasExtendsBound(n);
         if (isExtends) parts.push(" ");
-        // flow-parser doesn't wrap the bound in a TypeAnnotation.
         if (!namedTypes.TypeAnnotation.check(n.bound)) {
-          parts.push(isExtends ? "extends " : ": ");
+          // flow-parser doesn't wrap the bound in a TypeAnnotation.
+          parts.push(isExtends ? "extends " : ": ", path.call(print, "bound"));
+        } else if (n.usesExtendsBound) {
+          // The source of the wrapper may start with a colon.
+          parts.push("extends ", path.call(print, "bound", "typeAnnotation"));
+        } else {
+          parts.push(path.call(print, "bound"));
         }
-        parts.push(path.call(print, "bound"));
       }
 
       if (n["default"]) {
@@ -3812,8 +3816,11 @@ function hasExtendsBound(param: any): boolean {
   if (param.usesExtendsBound) return true;
   if (!namedTypes.TypeAnnotation.check(param.bound)) return false;
   const { original, loc: ownLoc }: any = param.bound;
-  const loc = original?.loc || ownLoc || param.original?.bound?.loc;
-  return loc?.lines?.charAt(loc.start) === "e";
+  // A new bound can have a `loc` from another tool, without `lines`.
+  const loc = [original?.loc, ownLoc, param.original?.bound?.loc].find(
+    (loc) => loc?.lines,
+  );
+  return loc?.lines.charAt(loc.start) === "e";
 }
 
 function jsSafeStringify(str: string) {

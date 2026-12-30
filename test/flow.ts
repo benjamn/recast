@@ -526,6 +526,36 @@ describe("type syntax", function () {
         assert.strictEqual(new Printer().print(ast).code, expected);
       });
     });
+
+    it("prints `extends` for a flagged parameter whose bound had a colon", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T: B, U> {}", { parser });
+      const { params } = ast.program.body[0].typeParameters;
+      params[0].name = "New";
+      params[0].usesExtendsBound = true;
+      params[1] = { ...params[0], name: "V", original: null };
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<New extends B, V extends B> {}",
+      );
+    });
+
+    it("keeps `extends` when the new bound has a `loc` from another tool", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T extends B, U> {}", { parser });
+      const [param] = ast.program.body[0].typeParameters.params;
+      param.bound = typeAnnotation(
+        genericTypeAnnotation(identifier("New"), null),
+      );
+      param.bound.loc = {
+        start: { line: 1, column: 0 },
+        end: { line: 1, column: 5 },
+      } as any;
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<T extends New, U> {}",
+      );
+    });
   });
 
   it("can pretty-print [Optional]IndexedAccessType AST nodes", () => {
