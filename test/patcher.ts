@@ -1066,3 +1066,74 @@ describe("functions of methods, getters and setters", function () {
     }
   });
 });
+
+describe("statements moved within a line", function () {
+  const swap = (list: any[]) => list.reverse();
+  const cases: [string, (program: any) => void, string][] = [
+    [
+      "function f() { a(); b() }",
+      (program) => swap(program.body[0].body.body),
+      "function f() { b(); a(); }",
+    ],
+    [
+      "{ var f = function() {}; var x = 1 }",
+      (program) => swap(program.body[0].body),
+      "{ var x = 1; var f = function() {}; }",
+    ],
+    [
+      "{ if (x) { a() } if (y) b() }",
+      (program) => swap(program.body[0].body),
+      "{ if (y) b(); if (x) { a() } }",
+    ],
+    [
+      "if (x) a(); else b()",
+      ({ body: [node] }) => {
+        [node.consequent, node.alternate] = [node.alternate, node.consequent];
+      },
+      "if (x) b(); else a();",
+    ],
+    [
+      "{ a(); /* c */ b() /* d */ }",
+      (program) => swap(program.body[0].body),
+      "{ /* c */ b() /* d */; a(); }",
+    ],
+    [
+      "{ a(); // c\n b() }",
+      (program) => swap(program.body[0].body),
+      "{ b()\n a(); // c\n }",
+    ],
+    // Nothing is needed here.
+    [
+      "{\n  a(); // c\n  b()\n}",
+      (program) => swap(program.body[0].body),
+      "{\n  b()\n  a(); // c\n}",
+    ],
+    [
+      "for (var i of x) ; for (var j of y) ;",
+      ({ body: [first, second] }) => {
+        [first.left, second.left] = [second.left, first.left];
+      },
+      "for (var j of x) ; for (var i of y) ;",
+    ],
+  ];
+
+  for (const parserName of ["acorn", "babel", "flow", "typescript"]) {
+    it(`keeps them apart with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      for (const [source, change, expected] of cases) {
+        const ast = recast.parse(source, { parser });
+        change(ast.program);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+    });
+  }
+
+  it("keeps class members apart", function () {
+    for (const parserName of ["babel", "flow", "typescript"]) {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse("class A { a = 1; b = 2 }", { parser });
+      swap(ast.program.body[0].body.body);
+      assert.strictEqual(recast.print(ast).code, "class A { b = 2; a = 1; }");
+    }
+  });
+});

@@ -448,6 +448,17 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
+      const separator = getMissingSeparator(
+        lines,
+        loc.end,
+        reprint.newPath,
+        newLines,
+        needToPrintNewPathWithComments ? print : null,
+      );
+      if (separator) {
+        newLines = linesModule.concat([newLines, separator]);
+      }
+
       patcher.replace(oldNode.loc, newLines);
     });
 
@@ -568,6 +579,91 @@ function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
     charAfterOldLoc &&
     riskyAdjoiningCharExp.test(charAfterOldLoc)
   );
+}
+
+// A statement or class member that was at the end of a line or block may have no
+// semicolon, or a //-style comment after it. If it is moved to the place of one
+// with more code after it on the same line, as in `{ a(); b() }`, this returns
+// what has to be added in between. The print function is only needed if
+// newLines include the comments of the node.
+function getMissingSeparator(
+  oldLines: Lines,
+  oldEnd: Pos,
+  newPath: FastPathInstance,
+  newLines: Lines,
+  print: ReprintFunction | null,
+) {
+  const node = newPath.getValue();
+  if (!Statement.check(node) || isInLoopHead(newPath)) {
+    return "";
+  }
+
+  const restOfLine = oldLines
+    .sliceString(oldEnd, {
+      line: oldEnd.line,
+      column: oldLines.getLineLength(oldEnd.line),
+    })
+    .replace(/^(\s|\/\*.*?\*\/)+/, "");
+  if (restOfLine === "" || restOfLine.startsWith("//")) {
+    return "";
+  }
+
+  const lastComment =
+    print && (node as any).comments?.filter((c: any) => c.trailing).pop();
+  if (lastComment && /^(Comment)?Line$/.test(lastComment.type)) {
+    return "\n";
+  }
+
+  if (/^([;}]|\/\*)/.test(restOfLine) || !endsWithSemicolon(node)) {
+    return "";
+  }
+
+  const code =
+    print && lastComment
+      ? print(newPath, { includeComments: false })
+      : newLines;
+  return code.toString().trimEnd().endsWith(";") ? "" : ";";
+}
+
+// Returns true if this statement or class member ends with a semicolon, which
+// can only be left out before a line break or the end of a block.
+function endsWithSemicolon(node: any): boolean {
+  switch (node?.type) {
+    case "ExpressionStatement":
+    case "VariableDeclaration":
+    case "ReturnStatement":
+    case "ThrowStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+    case "DebuggerStatement":
+    case "ImportDeclaration":
+    case "ExportAllDeclaration":
+    case "ClassProperty":
+    case "ClassPrivateProperty":
+    case "ClassAccessorProperty":
+    case "TypeAlias":
+    case "TSTypeAliasDeclaration":
+      return true;
+    case "ExportNamedDeclaration":
+      return !node.declaration || endsWithSemicolon(node.declaration);
+    case "ExportDefaultDeclaration":
+      return (
+        Expression.check(node.declaration) ||
+        endsWithSemicolon(node.declaration)
+      );
+    case "IfStatement":
+      return endsWithSemicolon(node.alternate || node.consequent);
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return endsWithSemicolon(node.body);
+    default:
+      return false;
+  }
 }
 
 function findReprints(newPath: FastPathInstance, reprints: Reprint[]) {
