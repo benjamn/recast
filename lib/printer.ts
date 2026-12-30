@@ -1939,7 +1939,15 @@ function genericPrintNoParens(
       ]);
 
     case "DeclareVariable":
-      return printFlowDeclaration(path, ["var ", path.call(print, "id"), ";"]);
+      return printFlowDeclaration(path, [
+        n.kind || "var",
+        " ",
+        // flow-parser stores the variables like those of a VariableDeclaration.
+        n.declarations
+          ? fromString(", ").join(path.map(print, "declarations"))
+          : path.call(print, "id"),
+        ";",
+      ]);
 
     case "DeclareExportDeclaration":
       return concat(["declare ", printExportDeclaration(path, options, print)]);
