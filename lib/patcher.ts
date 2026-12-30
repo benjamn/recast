@@ -5,6 +5,7 @@ const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
 const Comment = types.namedTypes.Comment;
 const Expression = types.namedTypes.Expression;
+const FlowType = types.namedTypes.FlowType;
 const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
@@ -448,16 +449,13 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
-      const separator = getMissingSeparator(
+      newLines = separateFromRestOfLine(
         lines,
         loc.end,
         reprint.newPath,
         newLines,
-        needToPrintNewPathWithComments ? print : null,
+        innerReprints,
       );
-      if (separator) {
-        newLines = linesModule.concat([newLines, separator]);
-      }
 
       patcher.replace(oldNode.loc, newLines);
     });
@@ -583,52 +581,126 @@ function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
 
 // A statement or class member that was at the end of a line or block may have no
 // semicolon, or a //-style comment after it. If it is moved to the place of one
-// with more code after it on the same line, as in `{ a(); b() }`, this returns
-// what has to be added in between. The print function is only needed if
-// newLines include the comments of the node.
-function getMissingSeparator(
+// with more code after it on the same line, as in `{ a(); b() }`, this adds what
+// is missing in between.
+function separateFromRestOfLine(
   oldLines: Lines,
   oldEnd: Pos,
   newPath: FastPathInstance,
   newLines: Lines,
-  print: ReprintFunction | null,
+  reprints: Reprint[],
 ) {
-  const node = newPath.getValue();
-  if (!Statement.check(node) || isInLoopHead(newPath)) {
-    return "";
+  const node: any = newPath.getValue();
+  if (
+    !(Statement.check(node) || node.type === "Directive") ||
+    isInLoopHead(newPath)
+  ) {
+    return newLines;
+  }
+
+  const next = oldLines.skipSpaces(oldEnd);
+  if (!next || next.line !== oldEnd.line) {
+    return newLines;
   }
 
   const restOfLine = oldLines
-    .sliceString(oldEnd, {
-      line: oldEnd.line,
-      column: oldLines.getLineLength(oldEnd.line),
+    .sliceString(next, {
+      line: next.line,
+      column: oldLines.getLineLength(next.line),
     })
     .replace(/^(\s|\/\*.*?\*\/)+/, "");
-  if (restOfLine === "" || restOfLine.startsWith("//")) {
-    return "";
+  if (
+    (restOfLine === "" || restOfLine.startsWith("//")) &&
+    // If these comments belong to a node that is replaced as well, the line
+    // break after them is deleted together with them.
+    !reprints.some(
+      ({ oldPath }) =>
+        comparePos(getLocWithComments(oldPath.getValue()).start, next) === 0,
+    )
+  ) {
+    return newLines;
   }
 
-  const lastComment =
-    print && (node as any).comments?.filter((c: any) => c.trailing).pop();
-  if (lastComment && /^(Comment)?Line$/.test(lastComment.type)) {
-    return "\n";
+  // In `if (a) b(); /* c */`, the comment can belong to either statement.
+  const comments: any[] = [];
+  let last = node;
+  for (let next = node; next; next = getLastStatement(next)) {
+    last = next;
+    const trailing = (next.comments || []).filter((c: any) => c.trailing);
+    comments.push(...trailing.reverse());
   }
 
-  if (/^([;}]|\/\*)/.test(restOfLine) || !endsWithSemicolon(node)) {
-    return "";
+  // Find the end of the code before these comments, starting from the last one.
+  const text = newLines.toString({ lineTerminator: "\n" });
+  let code = text.trimEnd();
+  let endsWithLineComment = false;
+  for (const { type, value } of comments) {
+    const isLine = type === "Line" || type === "CommentLine";
+    const start = isLine
+      ? code.length - `//${value}`.trimEnd().length
+      : code.lastIndexOf(`/*${value.split("\n", 1)[0].trimEnd()}`);
+    if (
+      start >= 0 &&
+      (isLine ? code.startsWith("//", start) : code.endsWith("*/"))
+    ) {
+      endsWithLineComment ||= isLine;
+      code = code.slice(0, start).trimEnd();
+    }
   }
 
-  const code =
-    print && lastComment
-      ? print(newPath, { includeComments: false })
-      : newLines;
-  return code.toString().trimEnd().endsWith(";") ? "" : ";";
+  const parts: (string | Lines)[] = [newLines];
+  if (
+    needsSemicolon(last) &&
+    !code.endsWith(";") &&
+    !/^[;,}]/.test(restOfLine)
+  ) {
+    const [restOfCodeLine, ...linesBelow] = text.slice(code.length).split("\n");
+    const line = newLines.length - linesBelow.length;
+    const codeEnd = {
+      line,
+      column: newLines.getLineLength(line) - restOfCodeLine.length,
+    };
+    parts.splice(
+      0,
+      1,
+      newLines.slice(newLines.firstPos(), codeEnd),
+      ";",
+      newLines.slice(codeEnd),
+    );
+  }
+  if (endsWithLineComment && newLines.getLineLength(newLines.length) > 0) {
+    parts.push("\n");
+  }
+  return parts.length > 1 ? linesModule.concat(parts) : newLines;
 }
 
-// Returns true if this statement or class member ends with a semicolon, which
-// can only be left out before a line break or the end of a block.
-function endsWithSemicolon(node: any): boolean {
-  switch (node?.type) {
+// Returns the statement or declaration that this one ends with, if any.
+function getLastStatement(node: any) {
+  switch (node.type) {
+    case "IfStatement":
+      return node.alternate || node.consequent;
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "ForAwaitStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "LabeledStatement":
+      return node.body;
+    case "ExportNamedDeclaration":
+    case "ExportDefaultDeclaration":
+    case "DeclareExportDeclaration":
+      return node.declaration;
+    default:
+      return null;
+  }
+}
+
+// Returns true if the semicolon at the end of this node can only be left out
+// before a line break or the end of a block.
+function needsSemicolon(node: any) {
+  switch (node.type) {
+    case "Directive":
     case "ExpressionStatement":
     case "VariableDeclaration":
     case "ReturnStatement":
@@ -637,32 +709,33 @@ function endsWithSemicolon(node: any): boolean {
     case "ContinueStatement":
     case "DebuggerStatement":
     case "ImportDeclaration":
+    case "ExportNamedDeclaration":
     case "ExportAllDeclaration":
     case "ClassProperty":
     case "ClassPrivateProperty":
     case "ClassAccessorProperty":
     case "TypeAlias":
+    case "OpaqueType":
+    case "DeclareVariable":
+    case "DeclareFunction":
+    case "DeclareTypeAlias":
+    case "DeclareOpaqueType":
+    case "DeclareModuleExports":
+    case "DeclareExportDeclaration":
+    case "DeclareExportAllDeclaration":
     case "TSTypeAliasDeclaration":
+    case "TSDeclareFunction":
+    case "TSDeclareMethod":
+    case "TSIndexSignature":
+    case "TSImportEqualsDeclaration":
+    case "TSExportAssignment":
+    case "TSNamespaceExportDeclaration":
       return true;
-    case "ExportNamedDeclaration":
-      return !node.declaration || endsWithSemicolon(node.declaration);
-    case "ExportDefaultDeclaration":
-      return (
-        Expression.check(node.declaration) ||
-        endsWithSemicolon(node.declaration)
-      );
-    case "IfStatement":
-      return endsWithSemicolon(node.alternate || node.consequent);
-    case "ForStatement":
-    case "ForInStatement":
-    case "ForOfStatement":
-    case "ForAwaitStatement":
-    case "WhileStatement":
-    case "WithStatement":
-    case "LabeledStatement":
-      return endsWithSemicolon(node.body);
+    case "TSModuleDeclaration":
+      return !node.body;
     default:
-      return false;
+      // What follows `export default`.
+      return Expression.check(node) || FlowType.check(node);
   }
 }
 

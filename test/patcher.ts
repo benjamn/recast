@@ -1095,13 +1095,37 @@ describe("statements moved within a line", function () {
     [
       "{ a(); /* c */ b() /* d */ }",
       (program) => swap(program.body[0].body),
-      "{ /* c */ b() /* d */; a(); }",
+      "{ /* c */ b(); /* d */ a(); }",
     ],
     [
       "{ a(); // c\n b() }",
       (program) => swap(program.body[0].body),
       "{ b()\n a(); // c\n }",
     ],
+    // The semicolon goes before the comment, and is needed after it as well.
+    [
+      "{ [0].forEach(a); b() // c\n }",
+      (program) => swap(program.body[0].body),
+      "{ b(); // c\n [0].forEach(a);\n }",
+    ],
+    // The comment is moved together with the line break after it.
+    [
+      "{ a(); /* c */\nb() }",
+      (program) => swap(program.body[0].body),
+      "{ /* c */\nb(); a(); }",
+    ],
+    // The comments belong to d(), not to the statement that is moved.
+    ...["Block", "Line"].map((type): (typeof cases)[number] => [
+      "if (o) if (x) a(); else b(); else if (y) c(); else d();",
+      ({ body: [node] }) => {
+        const comment = type === "Block" ? b.commentBlock : b.commentLine;
+        node.alternate.alternate.comments = [comment(" c", false, true)];
+        [node.consequent, node.alternate] = [node.alternate, node.consequent];
+      },
+      type === "Block"
+        ? "if (o) if (y) c(); else d();/* c*/ else if (x) a(); else b();"
+        : "if (o) if (y) c(); else d();// c\n else if (x) a(); else b();",
+    ]),
     // Nothing is needed here.
     [
       "{\n  a(); // c\n  b()\n}",
@@ -1128,12 +1152,64 @@ describe("statements moved within a line", function () {
     });
   }
 
-  it("keeps class members apart", function () {
-    for (const parserName of ["babel", "flow", "typescript"]) {
-      const parser = require("../parsers/" + parserName);
-      const ast = recast.parse("class A { a = 1; b = 2 }", { parser });
-      swap(ast.program.body[0].body.body);
-      assert.strictEqual(recast.print(ast).code, "class A { b = 2; a = 1; }");
-    }
-  });
+  const membersAndDeclarations: [string, string, string[]][] = [
+    ['"a"; "b"', '"b"; "a";', ["babel", "flow", "typescript"]],
+    [
+      "class A { a = 1; b = 2 }",
+      "class A { b = 2; a = 1; }",
+      ["babel", "flow", "typescript"],
+    ],
+    [
+      "abstract class A { abstract a(): void; abstract b(): void }",
+      "abstract class A { abstract b(): void; abstract a(): void; }",
+      ["typescript"],
+    ],
+    [
+      "class A { [a: string]: 1; static [b: number]: 2 }",
+      "class A { static [b: number]: 2; [a: string]: 1; }",
+      ["typescript"],
+    ],
+    [
+      "declare function a(): void; declare function b(): void",
+      "declare function b(): void; declare function a(): void;",
+      ["flow", "typescript"],
+    ],
+    [
+      "import a = x.a; import b = x.b",
+      "import b = x.b; import a = x.a;",
+      ["typescript"],
+    ],
+    [
+      'declare module "a"; declare module "b"',
+      'declare module "b"; declare module "a";',
+      ["typescript"],
+    ],
+    [
+      "declare var a: number; declare var b: string",
+      "declare var b: string; declare var a: number;",
+      ["flow"],
+    ],
+    [
+      "opaque type A = number; opaque type B = string",
+      "opaque type B = string; opaque type A = number;",
+      ["flow"],
+    ],
+  ];
+
+  for (const [source, expected, parserNames] of membersAndDeclarations) {
+    it(`keeps them apart in ${source}`, function () {
+      for (const parserName of parserNames) {
+        const parser = require("../parsers/" + parserName);
+        const ast = recast.parse(source, { parser });
+        const { program } = ast;
+        const list = program.directives?.length
+          ? program.directives
+          : program.body.length > 1
+            ? program.body
+            : program.body[0].body.body;
+        swap(list);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+    });
+  }
 });
