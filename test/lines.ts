@@ -491,6 +491,20 @@ describe("lines", function () {
     );
   });
 
+  it("GuessUseTabs", function () {
+    const guess = (...lines: string[]) =>
+      fromString(lines.join(eol), { tabWidth: 4 }).guessUseTabs();
+
+    assert.strictEqual(guess("a"), false);
+    assert.strictEqual(guess("{", "\ta", "}"), true);
+    assert.strictEqual(guess("{", "  a", "}"), false);
+    assert.strictEqual(guess("{", "\ta", "  b", "}"), false);
+    assert.strictEqual(guess("{", "\ta", "\t  b", "  c", "}"), true);
+    // Neither comments nor blank lines count.
+    assert.strictEqual(guess("/*", " * a", " * b", " */", "{", "\tc"), true);
+    assert.strictEqual(guess("{", "\t", "\t\t", "  a", "}"), false);
+  });
+
   it("GuessTabWidth", function GuessTabWidthTest(done) {
     let lines;
     lines = fromString(

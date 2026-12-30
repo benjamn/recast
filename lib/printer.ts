@@ -87,6 +87,25 @@ PRp.toString = function () {
 
 const emptyPrintResult = new PrintResult("");
 
+// Finds the original source of the given node, or else that of the first node
+// or comment in it that has one.
+function findSourceLines(
+  value: any,
+  seen: Set<object> = new Set(),
+): Lines | null {
+  if (!value || typeof value !== "object" || seen.has(value)) return null;
+  if (value.loc?.lines) return value.loc.lines;
+  seen.add(value);
+
+  for (const key of Object.keys(value)) {
+    if (key === "loc" || key === "tokens") continue;
+    const lines = findSourceLines(value[key], seen);
+    if (lines) return lines;
+  }
+
+  return null;
+}
+
 interface PrinterType {
   print(ast: any): PrintResultType;
   printGenerically(ast: any): PrintResultType;
@@ -100,6 +119,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   invariant(this instanceof Printer);
 
   const explicitTabWidth = userConfig && userConfig.tabWidth;
+  const explicitUseTabs = userConfig?.useTabs;
   const explicitLineTerminator = userConfig?.lineTerminator;
   const config = normalizeOptions(userConfig);
 
@@ -108,13 +128,35 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   // can be confused by) config.sourceFileName, so we null it out.
   config.sourceFileName = null;
 
-  // The original source of the first node or comment we print that has one.
-  // This is usually the source of the root node, unless the root node is new.
+  const { tabWidth: defaultTabWidth, useTabs: defaultUseTabs } = config;
+
+  // The original source of the first node or comment that has one. This is
+  // usually the source of the root node, unless the root node is new.
   let sourceLines: Lines | null = null;
 
-  function rememberSource(path: FastPathInstance) {
-    // Comments are not nodes, so path.getNode() would skip them.
-    sourceLines ??= path.getValue()?.loc?.lines ?? null;
+  // Whether the output is indented with tabs because the original source is.
+  let keepTabs = false;
+
+  function useSourceOf(path: FastPathInstance) {
+    sourceLines = findSourceLines(path.getValue());
+    keepTabs = false;
+    config.tabWidth = defaultTabWidth;
+    config.useTabs = defaultUseTabs;
+  }
+
+  // Unless told otherwise, indent with tabs if the original source does. The
+  // reused lines count a tab as sourceLines.tabWidth columns, so any other
+  // width would change their indentation.
+  function useTabsOfSource() {
+    if (
+      sourceLines?.tabWidth &&
+      (explicitUseTabs ?? true) &&
+      sourceLines.guessUseTabs()
+    ) {
+      keepTabs = true;
+      config.tabWidth = sourceLines.tabWidth;
+      config.useTabs = true;
+    }
   }
 
   // Unless told otherwise, use the same line terminator as the original
@@ -155,9 +197,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     const oldTabWidth = config.tabWidth;
 
-    rememberSource(path);
-
-    if (!explicitTabWidth) {
+    if (!explicitTabWidth && !keepTabs) {
       const loc = path.getNode().loc;
       if (loc && loc.lines && loc.lines.guessTabWidth) {
         config.tabWidth = loc.lines.guessTabWidth();
@@ -208,10 +248,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       return emptyPrintResult;
     }
 
-    sourceLines = null;
-
     const path = FastPath.from(ast);
     path.changes = new Map();
+    useSourceOf(path);
+    useTabsOfSource();
+
     const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
@@ -234,8 +275,6 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
       return printComments(path, (path) => {
-        rememberSource(path);
-
         return genericPrint(
           path,
           config,
@@ -249,13 +288,13 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const path = FastPath.from(ast);
+    useSourceOf(path);
+
     const oldReuseWhitespace = config.reuseWhitespace;
 
     // Do not reuse whitespace (or anything else, for that matter)
     // when printing generically.
     config.reuseWhitespace = false;
-
-    sourceLines = null;
 
     // TODO Allow printing of comments?
     const pr = new PrintResult(linesToString(printGenerically(path)));

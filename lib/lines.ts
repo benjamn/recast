@@ -19,6 +19,10 @@ type LineInfo = {
   readonly line: string;
   readonly indent: number;
   readonly locked: boolean;
+  // Whether the whitespace at the start of this line is part of the value of a
+  // literal in the original source. Other locked lines are often new code, such
+  // as that in the expressions of a template literal.
+  readonly verbatim?: boolean;
   readonly sliceStart: number;
   readonly sliceEnd: number;
   // The U+2028 or U+2029 before this line, if it follows one.
@@ -34,6 +38,7 @@ export class Lines {
   public readonly name: string | null;
   private mappings: Mapping[] = [];
   private cachedTabWidth: number | void = void 0;
+  private cachedUseTabs: boolean | void = void 0;
 
   constructor(
     private infos: LineInfo[],
@@ -41,6 +46,9 @@ export class Lines {
     // The most common one of \n, \r\n and \r in the string that these lines
     // were created from, or null if it had none of them.
     public readonly lineTerminator: string | null = null,
+    // The number of columns that a tab counts for in the indentation of these
+    // lines, or null if they were not created from a string that may have tabs.
+    public readonly tabWidth: number | null = null,
   ) {
     invariant(infos.length > 0);
     this.length = infos.length;
@@ -292,7 +300,11 @@ export class Lines {
   // this is only for use by the parser, before the Lines are shared.
   lockIndentation(firstLine: number, lastLine: number) {
     for (let line = firstLine; line <= lastLine; ++line) {
-      this.infos[line - 1] = { ...this.infos[line - 1], locked: true };
+      this.infos[line - 1] = {
+        ...this.infos[line - 1],
+        locked: true,
+        verbatim: true,
+      };
     }
   }
 
@@ -342,6 +354,32 @@ export class Lines {
     }
 
     return (this.cachedTabWidth = result);
+  }
+
+  // Whether more lines are indented with tabs than with spaces.
+  guessUseTabs() {
+    if (typeof this.cachedUseTabs === "boolean") {
+      return this.cachedUseTabs;
+    }
+
+    let balance = 0;
+
+    for (const { line, locked, sliceStart, sliceEnd } of this.infos) {
+      // The whitespace in a template literal or a continued string is not
+      // indentation, and whitespace-only lines are often left over.
+      if (locked || isOnlyWhitespace(line.slice(sliceStart, sliceEnd))) {
+        continue;
+      }
+
+      if (line[0] === "\t") {
+        ++balance;
+      } else if (line.startsWith("  ")) {
+        // A single space is most likely the one before the * of a comment.
+        --balance;
+      }
+    }
+
+    return (this.cachedUseTabs = balance > 0);
   }
 
   // Determine if the list of lines has a first line that starts with a //
@@ -627,9 +665,9 @@ export class Lines {
 
       const before = info.line.slice(0, info.sliceStart);
       if (
-        reuseWhitespace &&
         isOnlyWhitespace(before) &&
-        countSpaces(before, tabWidth) === indent
+        (info.verbatim ||
+          (reuseWhitespace && countSpaces(before, tabWidth) === indent))
       ) {
         // Reuse original spaces if the indentation is correct.
         parts.push(info.line.slice(0, info.sliceEnd));
@@ -901,6 +939,7 @@ export function fromString(string: string | Lines, options?: Options): Lines {
     }),
     options?.sourceFileName,
     strings.length > 1 ? guessLineTerminator(string) : null,
+    tabWidth,
   );
 
   if (cacheable) fromStringCache[string] = lines;
@@ -1002,6 +1041,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
     // Cutting into the start of a line unlocks its indentation, but
     // trimming only the end of the line does not.
     locked: keepsLineStart && info.locked,
+    verbatim: keepsLineStart && info.verbatim,
     sliceStart: sliceStart,
     sliceEnd: sliceEnd,
     separator: info.separator,
