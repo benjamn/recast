@@ -284,6 +284,17 @@ function findContinuations(lines: Lines, tokens: util.Token[]) {
   return continuations;
 }
 
+function endsWithBraceOnOwnLine({ type, body, loc }: any, lines: Lines) {
+  return (
+    loc.end.line > loc.start.line &&
+    (type === "ObjectExpression" ||
+      type === "ClassExpression" ||
+      type === "BlockStatement" ||
+      body?.type === "BlockStatement") &&
+    lines.getIndentAt(loc.end.line) === loc.end.column - 1
+  );
+}
+
 const originalProperty: PropertyDescriptor = {
   configurable: false,
   enumerable: false,
@@ -374,7 +385,10 @@ TCp.copy = function (node) {
         this.bodyLine = line;
       }
       const lineIndent = this.lines.getIndentAt(line);
-      if (
+      if (endsWithBraceOnOwnLine(node, this.lines)) {
+        // The other lines of the node are indented relative to its last one.
+        this.tailIndent = loc.end.column - 1;
+      } else if (
         line !== this.bodyLine &&
         column < (this.continuations.get(line) ?? 0) &&
         lineIndent === this.lines.getIndentAt(loc.end.line)

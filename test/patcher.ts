@@ -243,6 +243,29 @@ describe("patcher", function () {
       ["target", ...work].join(eol),
     );
 
+    // The same callback, changed and printed by itself or in place.
+    const appended = parse(
+      ["source(a,", "    b, function() {", "        work();", "    });"].join(
+        eol,
+      ),
+    );
+    const last = appended.program.body[0].expression.arguments[2];
+    last.body.body.push(b.returnStatement(null));
+    assert.strictEqual(
+      recast.print(last, { tabWidth: 4 }).code,
+      ["function() {", "    work();", "    return;", "}"].join(eol),
+    );
+    assert.strictEqual(
+      recast.print(appended, { tabWidth: 4 }).code,
+      [
+        "source(a,",
+        "    b, function() {",
+        "        work();",
+        "        return;",
+        "    });",
+      ].join(eol),
+    );
+
     // Printed by itself, unchanged and changed.
     const chained = parse(["source", ...work].join(eol));
     const callback = chained.program.body[0].expression.arguments[0];

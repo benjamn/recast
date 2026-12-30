@@ -483,9 +483,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 }
 
 // The indentation to strip from the source of a node before it is reused.
-function getIndent(node: any): number {
-  const { type, loc } = node;
-
+function getIndent({ type, loc }: any): number {
   // The indentation of a comment is always its own, see TreeCopier.
   if (/^(Comment)?(Block|Line)$/.test(type)) return loc.indent;
 
@@ -496,26 +494,12 @@ function getIndent(node: any): number {
     comparePos(replacedLoc.end, loc.end) < 0
   ) {
     // The node is printed by itself, or was moved here from somewhere else.
-    return getClosingIndent(node) ?? loc.tailIndent ?? loc.indent;
+    return loc.tailIndent ?? loc.indent;
   }
 
   return loc.indentLine === replacedLoc.indentLine
     ? (replacedLoc.tailIndent ?? loc.indent)
     : loc.indent;
-}
-
-// The indentation of the brace that closes a node, if it starts a line. The other
-// lines of the node are indented relative to it.
-function getClosingIndent({ type, body, loc }: any): number | null {
-  const { lines, start, end } = loc;
-  return end.line > start.line &&
-    (type === "ObjectExpression" ||
-      type === "ClassExpression" ||
-      type === "BlockStatement" ||
-      body?.type === "BlockStatement") &&
-    lines.getIndentAt(end.line) === end.column - 1
-    ? end.column - 1
-    : null;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {
