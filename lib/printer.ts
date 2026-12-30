@@ -3852,16 +3852,16 @@ function jsxAttributeStr(path: any, options: any) {
   let str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
   // The parser sees expanded indentation. Recover literal whitespace from the source.
   const loc = node.original?.loc;
-  if (raw && loc?.lines && raw.includes("\n")) {
+  if (raw && loc?.lines && /[\r\n]/.test(raw)) {
     // Esprima reports multiline JSX strings as ending on the first line.
-    const parts = raw.split("\n");
+    const parts = raw.split(/\r\n?|\n/);
     const end = {
       line: loc.start.line + parts.length - 1,
       column: parts[parts.length - 1].length,
     };
     if (end.line <= loc.lines.length) {
       const source = loc.lines.sliceString(loc.start, end, {
-        lineTerminator: "\n",
+        lineTerminator: loc.lines.lineTerminator ?? "\n",
       });
       if (
         /[^\S \n]/.test(source) &&

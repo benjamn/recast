@@ -525,6 +525,10 @@ for (const { title, parser } of [
       }
 
       check(printer.printGenerically(ast).code, "one\n\ttwo");
+      for (const text of ["one\r\ttwo", "one\r\n\ttwo"]) {
+        const { ast } = parseElement('<b title="' + text + '" />');
+        check(printer.printGenerically(ast).code, text);
+      }
       const original = parseElement('<b title="one\n\u00a0two" />');
       check(printer.printGenerically(original.ast).code, "one\n\u00a0two");
       const edited = parseElement('<b title="old" />');
