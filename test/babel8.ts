@@ -1,4 +1,5 @@
 import assert from "assert";
+import { execFileSync } from "child_process";
 import * as types from "ast-types";
 import fs from "fs";
 import path from "path";
@@ -206,6 +207,27 @@ describe("Babel 8", function () {
         `declare type U = ${type};`,
       );
     });
+  });
+
+  it("finds those parentheses with the line endings of Windows", function () {
+    // The default line terminator is read when recast is loaded.
+    const script = `
+      Object.defineProperty(require("os"), "EOL", { value: "\\r\\n" });
+      const recast = require(${JSON.stringify(require.resolve("../main"))});
+      const { parse } = require(${JSON.stringify(require.resolve("babel-parser-8"))});
+      const parser = {
+        parse: (code) => parse(code, { plugins: ["typescript"], tokens: true }),
+      };
+      const results = ["\\n", "\\r\\n", "\\u2028", "// \\\\\\u2029"].map((space) => {
+        const code = "type T = (" + space + "A) extends B ? C : D;";
+        const ast = recast.parse(code, { parser });
+        const type = ast.program.body[0].typeAnnotation.original;
+        return type.loc.start.line + ":" + type.loc.start.column;
+      });
+      console.log(results.join());
+    `;
+    const output = execFileSync(process.execPath, ["-e", script]);
+    assert.strictEqual(output.toString().trim(), "1:9,1:9,1:9,1:9");
   });
 
   describe("prints @babel/parser TypeScript test fixtures like Babel 7", function () {

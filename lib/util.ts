@@ -538,15 +538,17 @@ function fixConditionalType(node: any, lines: Lines) {
     first = first.checkType;
   }
 
-  // The parser saw the source with this between the lines.
-  const eolLength = getLineTerminator().length;
-  let { line, column } = first.loc.start;
-  let distance = first.start - parenStart;
-  while (distance > column) {
-    distance -= column + eolLength;
-    column = lines.getLineLength(--line);
-  }
-  node.loc.start = { line, column: column - distance };
+  // Measure the source as the parser saw it (see toParserInput).
+  const { start } = first.loc;
+  const options = { reuseWhitespace: false, useTabs: false };
+  const distance = first.start - parenStart;
+  let line = start.line + 1;
+  let length: number;
+  do {
+    const lineStart = { line: --line, column: 0 };
+    length = lines.sliceString(lineStart, start, options, true).length;
+  } while (length < distance);
+  node.loc.start = { line, column: length - distance };
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {
