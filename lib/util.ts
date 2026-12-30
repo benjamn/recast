@@ -220,12 +220,43 @@ function expandLoc(
   }
 }
 
+const flowTrivia = String.raw`\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n`;
+const colonBeforePredicate = new RegExp(`^:(?:${flowTrivia})*`);
+const closingParens = new RegExp(`^(?:(?:${flowTrivia})*\\))*`);
+
+// Get the position after the text that matches the pattern at the start.
+function skipMatch(lines: Lines, start: Pos, end: Pos, pattern: RegExp) {
+  const pos = copyPos(start);
+  const match = lines
+    .sliceString(start, end, {
+      reuseWhitespace: false,
+      useTabs: false,
+      lineTerminator: "\n",
+    })
+    .match(pattern);
+  for (let i = match ? match[0].length : 0; i > 0; --i) {
+    lines.nextPos(pos);
+  }
+  return pos;
+}
+
+// Without a return type, flow-parser includes the colon in the .loc of the
+// predicate. Start it after the colon, like Babel, because it is printed anyway.
+//
 // Babel includes the predicate of a function in the .loc of its return type, and
 // for `declare function` in the .loc of the name and its type. End them after
 // the type, so that reusing their source doesn't print the predicate twice.
 function fixFlowPredicate(node: any, lines: Lines) {
-  const start = node.predicate.loc?.start;
-  if (!start) return;
+  const predicateLoc = node.predicate.loc;
+  if (!predicateLoc) return;
+
+  const start = skipMatch(
+    lines,
+    predicateLoc.start,
+    predicateLoc.end,
+    colonBeforePredicate,
+  );
+  predicateLoc.start = start;
 
   let nodes = [node.returnType];
   let type = node.returnType?.typeAnnotation;
@@ -238,17 +269,7 @@ function fixFlowPredicate(node: any, lines: Lines) {
   if (!type?.loc) return;
 
   // The .loc of a type leaves out the parentheses around it.
-  const end = copyPos(type.loc.end);
-  const [closing] = lines
-    .sliceString(end, start, {
-      reuseWhitespace: false,
-      useTabs: false,
-      lineTerminator: "\n",
-    })
-    .match(/^(?:(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n)*\))*/)!;
-  for (let i = closing.length; i > 0; --i) {
-    lines.nextPos(end);
-  }
+  const end = skipMatch(lines, type.loc.end, start, closingParens);
 
   nodes.forEach(function (child) {
     if (child?.loc && comparePos(child.loc.end, start) > 0) {

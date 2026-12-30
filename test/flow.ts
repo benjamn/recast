@@ -730,8 +730,10 @@ describe("type syntax", function () {
       );
       check("const f = (x): boolean %checks => !!x;", options);
     });
-    check(`function f(x): %checks {${eol}  return !!x;${eol}}`, babelFlow);
-    check("const f = (x): %checks => !!x;", babelFlow);
+    [flowParserParseOptions, babelFlow].forEach((options) => {
+      check(`function f(x): %checks {${eol}  return !!x;${eol}}`, options);
+      check("const f = (x): %checks => !!x;", options);
+    });
   });
 
   it("reprints functions with predicates", () => {
@@ -774,6 +776,25 @@ describe("type syntax", function () {
             );
           },
           "function f(x): boolean %checks { return !!x; }",
+        );
+
+        const addParameter = (fun: any) => {
+          fun.params.push({ type: "Identifier", name: "y" });
+        };
+        checkChange(
+          "function f(x): %checks { return !!x; }",
+          addParameter,
+          "function f(x, y): %checks { return !!x; }",
+        );
+        checkChange(
+          "function f(x)  : /* c: */ %checks { return !!x; }",
+          addParameter,
+          "function f(x, y): /* c: */ %checks { return !!x; }",
+        );
+        checkChange(
+          "(x): %checks => !!x;",
+          (statement) => addParameter(statement.expression),
+          "(x, y): %checks => !!x;",
         );
 
         checkChange(
