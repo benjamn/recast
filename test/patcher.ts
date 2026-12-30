@@ -225,6 +225,24 @@ describe("patcher", function () {
       ].join(eol),
     );
 
+    // From the middle of a line that does not continue a chain.
+    const wrapped = parse(
+      [
+        "source(a,",
+        "    b, function() {",
+        "        work();",
+        "    });",
+        "target",
+        "    .then(callback);",
+      ].join(eol),
+    );
+    const [wrappedCall, wrappedTarget] = wrapped.program.body;
+    wrappedTarget.expression.arguments[0] = wrappedCall.expression.arguments[2];
+    assert.strictEqual(
+      recast.print(wrapped).code.split(eol).slice(4).join(eol),
+      ["target", ...work].join(eol),
+    );
+
     // Printed by itself, unchanged and changed.
     const chained = parse(["source", ...work].join(eol));
     const callback = chained.program.body[0].expression.arguments[0];
@@ -349,6 +367,11 @@ describe("patcher", function () {
     check(
       ["if (a &&", "    b", "    ) var x = {};"],
       ["if (a &&", "    b", "    ) var x = {", "    a: 1", "};"],
+    );
+
+    check(
+      ["switch (a", "    ) { case 1: foo({}); }"],
+      ["switch (a", "    ) { case 1: foo({", "    a: 1", "}); }"],
     );
 
     // The brackets in a string or template do not count.

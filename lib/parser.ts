@@ -370,7 +370,7 @@ TCp.copy = function (node) {
       // agrees with it. A body or nested statement is indented like the node
       // it belongs to.
       const { line, column } = loc.start;
-      if (n.Statement.check(node as any)) {
+      if (n.Statement.check(node as any) || type === "SwitchCase") {
         this.bodyLine = line;
       }
       const lineIndent = this.lines.getIndentAt(line);
