@@ -17,6 +17,7 @@ export function parse(source: string, options?: Partial<Options>) {
 
   const sourceWithoutTabs = lines.toParserInput({
     tabWidth: options.tabWidth,
+    lineTerminator: lines.lineTerminator ?? util.getLineTerminator(),
     reuseWhitespace: false,
     useTabs: false,
   });

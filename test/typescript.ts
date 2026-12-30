@@ -1105,7 +1105,7 @@ describe("TypeScript", function () {
     ].forEach(function ([code, expected]) {
       const ast = recast.parse(code, { parser });
       const output = recast.prettyPrint(ast, { tabWidth: 2 }).code;
-      assert.strictEqual(output, expected.split("\n").join(eol));
+      assert.strictEqual(output, expected);
       recast.parse(output, { parser });
     });
   });
@@ -1117,7 +1117,7 @@ describe("TypeScript", function () {
     ast.program.body[0].superClass = null;
     assert.strictEqual(
       recast.print(ast).code,
-      ["class A<T> // one", " {", "  a = 1;", "}"].join(eol),
+      ["class A<T> // one", " {", "  a = 1;", "}"].join("\n"),
     );
   });
 
