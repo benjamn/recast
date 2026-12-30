@@ -1385,16 +1385,10 @@ function genericPrintNoParens(
     }
 
     case "BreakStatement":
-      parts.push("break");
-      if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
-      return concat(parts);
+      return printJump("break", path, print);
 
     case "ContinueStatement":
-      parts.push("continue");
-      if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
-      return concat(parts);
+      return printJump("continue", path, print);
 
     case "LabeledStatement":
       return concat([
@@ -3754,6 +3748,35 @@ function endsWithSemicolon(node: any): boolean {
     default:
       return false;
   }
+}
+
+function printJump(
+  keyword: string,
+  path: FastPathInstance,
+  print: PrintFunction,
+) {
+  const { label } = path.getValue();
+  if (!label) return fromString(keyword + ";");
+
+  const labelLines = path.call(print, "label");
+  if (!hasLineBreakBeforeCode(labelLines)) {
+    return concat([keyword, " ", labelLines, ";"]);
+  }
+
+  // A line break directly after the keyword would end the statement without
+  // its label, so the comments go before the whole statement.
+  const comments = path.call(
+    (labelPath) => labelPath.map(print, "comments"),
+    "label",
+  );
+  return concat([
+    fromString("\n").join(comments),
+    "\n",
+    keyword,
+    " ",
+    label.name,
+    ";",
+  ]);
 }
 
 // Whether the comments at the start of the code contain a line break or are
