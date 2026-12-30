@@ -117,12 +117,15 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
         if (end && (!after || comparePos(after, end) < 0)) after = end;
       }
       break;
+    case "CatchClause":
+      if (!owner.param) return;
+      after = ownerLoc.start;
+      break;
     case "IfStatement":
     case "ImportExpression":
     case "ForStatement":
     case "ForInStatement":
     case "ForOfStatement":
-    case "CatchClause":
     case "WhileStatement":
     case "WithStatement":
     case "SwitchStatement":
@@ -136,7 +139,10 @@ function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
       after =
         owner.id?.loc?.end ||
         (owner as any).key?.loc?.end ||
-        comment.enclosingNode?.key?.loc?.end ||
+        ((comment.enclosingNode?.method ||
+          comment.enclosingNode?.kind === "get" ||
+          comment.enclosingNode?.kind === "set") &&
+          comment.enclosingNode.key?.loc?.end) ||
         ownerLoc.start;
       for (const field of ["typeArguments", "typeParameters"]) {
         const end = (owner as any)[field]?.loc?.end;
@@ -795,7 +801,7 @@ function isExpressionPosition(path: FastPathInstance) {
 
 // Use the operand's source tokens, which remain available when it is moved
 // under a builder-created root without a location.
-function getCastBoundary(path: FastPathInstance) {
+function getCastBoundaries(path: FastPathInstance) {
   const value = path.getValue();
   const loc = value?.loc as (TokenizedLoc & { lines?: Lines }) | undefined;
   const tokens = loc?.tokens;
@@ -821,65 +827,23 @@ function getCastBoundary(path: FastPathInstance) {
     return;
   }
 
+  const annotations: ParsedComment[] = [];
   let owner = value;
   let parentIndex = path.stack.length - 3;
   while (owner) {
-    let annotation: ParsedComment | undefined;
     const comments = types.getFieldValue(owner, "comments") || [];
     comments.forEach(function (comment: ParsedComment) {
       if (
         comment.leading &&
-        comment.loc &&
-        comment.loc.lines === loc.lines &&
-        comparePos(comment.loc.end, open.loc.start) <= 0
+        comment.loc?.lines === loc.lines &&
+        isTypeComment(comment)
       ) {
-        if (
-          isTypeComment(comment) &&
-          !(Number.isInteger((comment.loc as TokenizedLoc).end.token)
-            ? index.nonExpression[before + 1] -
-              index.nonExpression[(comment.loc as TokenizedLoc).end.token]
-            : tokens
-                .slice((comment.loc as TokenizedLoc).end.token, before + 1)
-                .some((token) => nonExpressionParens.has(token)))
-        ) {
-          annotation = comment;
-        }
+        annotations.push(comment);
       }
     });
-    if (annotation) {
-      let first = before;
-      let last = after;
-      // Emit one pair, but classify comments against the whole redundant
-      // grouping envelope owned by this annotation.
-      while (first > 0 && last + 1 < tokens.length) {
-        let previous = first - 1;
-        let next = last + 1;
-        while (previous >= 0 && isCommentToken(tokens[previous])) --previous;
-        while (next < tokens.length && isCommentToken(tokens[next])) ++next;
-        const outerOpen = tokens[previous];
-        const outerClose = tokens[next];
-        if (
-          !isParen(outerOpen, "(") ||
-          !isParen(outerClose, ")") ||
-          nonExpressionParens.has(outerOpen) ||
-          comparePos(annotation.loc.end, outerOpen.loc.start) > 0
-        ) {
-          break;
-        }
-        first = previous;
-        last = next;
-      }
-      return {
-        owner,
-        open: tokens[first],
-        close: tokens[last],
-        lines: loc.lines,
-      };
-    }
 
-    // Parsers can attach the comment on `((value)).prop` to the member
-    // expression. Follow only ancestors beginning at the same run of opening
-    // parentheses; a callee or another token starts a different expression.
+    // Parsers can attach an annotation to a member expression rather than
+    // its operand. Follow only ancestors beginning at the same opening run.
     owner = undefined;
     for (; parentIndex >= 0; parentIndex -= 2) {
       const parent = path.stack[parentIndex];
@@ -897,10 +861,54 @@ function getCastBoundary(path: FastPathInstance) {
       start > before ||
       index.nonParen[before + 1] - index.nonParen[start]
     ) {
-      return;
+      break;
     }
   }
-  return;
+
+  const boundaries: {
+    open: Token;
+    close: Token;
+    lines: Lines;
+    annotation: ParsedComment;
+  }[] = [];
+  while (isParen(tokens[before], "(") && isParen(tokens[after], ")")) {
+    if (nonExpressionParens.has(tokens[before])) break;
+    let annotation: ParsedComment | undefined;
+    annotations.forEach((comment) => {
+      const end = (comment.loc as TokenizedLoc).end.token;
+      if (
+        comparePos(comment.loc.end, tokens[before].loc.start) <= 0 &&
+        (!annotation || comparePos(annotation.loc.end, comment.loc.end) < 0) &&
+        !(Number.isInteger(end)
+          ? index.nonExpression[before + 1] - index.nonExpression[end]
+          : tokens
+              .slice(end, before + 1)
+              .some((token) => nonExpressionParens.has(token)))
+      ) {
+        annotation = comment;
+      }
+    });
+    if (!annotation) break;
+    const previous = boundaries[boundaries.length - 1];
+    if (previous?.annotation === annotation) {
+      // A redundant grouping pair has no separate annotation. Keep its full
+      // source envelope for comment placement, but emit just one pair.
+      previous.open = tokens[before];
+      previous.close = tokens[after];
+    } else {
+      boundaries.push({
+        open: tokens[before],
+        close: tokens[after],
+        lines: loc.lines,
+        annotation,
+      });
+    }
+    --before;
+    ++after;
+    while (before >= 0 && isCommentToken(tokens[before])) --before;
+    while (after < tokens.length && isCommentToken(tokens[after])) ++after;
+  }
+  return boundaries.length ? boundaries : undefined;
 }
 
 // ast-types treats the variables of a loop as a statement, but unlike after
@@ -919,26 +927,32 @@ export function printComments(
   print: ReprintFunction,
 ): Lines {
   const value = path.getValue();
-  const cast = getCastBoundary(path);
+  const casts = getCastBoundaries(path);
   const innerLines = print(
     path,
-    cast ? { avoidRootParens: true, parenthesizedByComments: true } : undefined,
+    casts
+      ? { avoidRootParens: true, parenthesizedByComments: true }
+      : undefined,
   );
   const comments =
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
-    return cast ? concat(["(", innerLines, ")"]) : innerLines;
+    return casts
+      ? casts.reduce((lines) => concat(["(", lines, ")"]), innerLines)
+      : innerLines;
   }
 
   const leadingParts: Lines[] = [];
-  const insideLeadingParts: Lines[] = [];
-  const insideTrailingParts: Lines[] = [];
+  const insideParts = (casts || []).map(() => ({
+    leading: [] as Lines[],
+    trailing: [] as Lines[],
+    endsWithLineComment: false,
+  }));
   const trailingParts: (string | Lines)[] = [innerLines];
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
-  let insideEndsWithLineComment = false;
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
@@ -946,18 +960,20 @@ export function printComments(
     const trailing = types.getFieldValue(comment, "trailing");
     const isBlockComment =
       comment.type === "Block" || comment.type === "CommentBlock";
-    const insideCast =
-      cast &&
-      comment.loc?.lines === cast.lines &&
-      comparePos(cast.open.loc.end, comment.loc.start) <= 0 &&
-      comparePos(comment.loc.end, cast.close.loc.start) <= 0;
+    const insideCast = casts?.findIndex(
+      (cast) =>
+        comment.loc?.lines === cast.lines &&
+        comparePos(cast.open.loc.end, comment.loc.start) <= 0 &&
+        comparePos(comment.loc.end, cast.close.loc.start) <= 0,
+    );
 
-    if (insideCast) {
+    if (insideCast !== undefined && insideCast >= 0) {
+      const parts = insideParts[insideCast];
       if (leading || (trailing && !isStatement && !isBlockComment)) {
-        insideLeadingParts.push(printLeadingComment(commentPath, print));
+        parts.leading.push(printLeadingComment(commentPath, print));
       } else if (trailing) {
-        insideTrailingParts.push(printTrailingComment(commentPath, print));
-        insideEndsWithLineComment = !isBlockComment;
+        parts.trailing.push(printTrailingComment(commentPath, print));
+        parts.endsWithLineComment = !isBlockComment;
       }
       return;
     }
@@ -970,16 +986,16 @@ export function printComments(
     }
   }, "comments");
 
-  if (cast) {
+  insideParts.forEach((parts) => {
     trailingParts[0] = concat([
       "(",
-      ...insideLeadingParts,
-      innerLines,
-      ...insideTrailingParts,
-      insideEndsWithLineComment ? "\n" : "",
+      ...parts.leading,
+      trailingParts[0],
+      ...parts.trailing,
+      parts.endsWithLineComment ? "\n" : "",
       ")",
     ]);
-  }
+  });
 
   // Type parameters are a statement to ast-types as well, but the parameters
   // or the rest of the class come after them.

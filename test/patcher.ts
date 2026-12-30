@@ -2135,3 +2135,99 @@ describe("cast-required-parentheses", function () {
     }
   }
 });
+
+describe("distinct cast boundaries", function () {
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    const compact = (code: string) => code.replace(/\s+/g, "");
+
+    if (parserName !== "esprima") {
+      it(parserName + " keeps casts in an optional catch body", function () {
+        for (const header of ["catch /* note */", "catch (error) /* note */"]) {
+          const source =
+            "try {} " +
+            header +
+            " { const result = /** @type {Object} */ (value); }";
+          const ast = recast.parse(source, { parser });
+          assert.strictEqual(recast.print(ast).code, source);
+          const output = recast.prettyPrint(ast).code;
+          assert.strictEqual(compact(output), compact(source));
+          recast.parse(output, { parser });
+        }
+      });
+    }
+
+    it(
+      parserName + " separates property casts from function parameters",
+      function () {
+        for (const fn of [
+          "function () {}",
+          "function named() {}",
+          "async function () {}",
+          "function* () {}",
+        ]) {
+          const source =
+            "const obj = { f: /** @type {Function} */ (" + fn + ") };";
+          const ast = recast.parse(source, { parser });
+          assert.strictEqual(recast.print(ast).code, source);
+          const output = recast.prettyPrint(ast).code;
+          assert.strictEqual(compact(output), compact(source));
+          recast.parse(output, { parser });
+        }
+      },
+    );
+
+    for (const [expression, expected] of [
+      ["/** @type {number} */ (/** @type {*} */ (value))", ""],
+      ["/** @type {*} */ (/** @type {*} */ (value))", ""],
+      [
+        "/** @type {number} */ (/** @type {*} */ (/** @type {Object} */ (value)))",
+        "",
+      ],
+      [
+        "/** @type {number} */ ((/** @type {*} */ ((value))))",
+        "/** @type {number} */ (/** @type {*} */ (value))",
+      ],
+      [
+        "/** @type {number} */ (/* outer */ /** @type {*} */ (/* inner */ value /* tail */))",
+        "",
+      ],
+    ]) {
+      it(
+        parserName + " retains each annotated group in " + expression,
+        function () {
+          const source = "const result = " + expression + ";";
+          const ast = recast.parse(source, { parser });
+          assert.strictEqual(recast.print(ast).code, source);
+          const value = ast.program.body[0].declarations[0].init;
+          value.name = "other";
+          for (const root of [ast, b.program([b.expressionStatement(value)])]) {
+            for (const method of ["print", "prettyPrint"] as const) {
+              const output = recast[method](root).code;
+              const rhs = output
+                .replace(/^const result =\s*/, "")
+                .replace(/;$/, "");
+              // Reprinting may keep redundant source grouping; generic printing
+              // collapses only groups that have no separate type annotation.
+              const target = (expected || expression).replace("value", "other");
+              const preserved = expression.replace("value", "other");
+              assert.ok(
+                compact(rhs) === compact(target) ||
+                  (method === "print" && compact(rhs) === compact(preserved)),
+                output,
+              );
+              recast.parse(output, { parser });
+            }
+          }
+        },
+      );
+    }
+  }
+});
