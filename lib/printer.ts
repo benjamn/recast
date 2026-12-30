@@ -1544,9 +1544,10 @@ function genericPrintNoParens(
             namedTypes.Literal.check(child) &&
             typeof child.value === "string"
           ) {
-            const text =
+            const rawText =
               (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
               child.value;
+            const text = rawText.replace(/\r\n?/g, "\n");
             // Unlike \s, JSX doesn't count characters such as the non-breaking
             // space as whitespace.
             if (/[^ \t\r\n]/.test(text)) {
@@ -3874,6 +3875,8 @@ function jsxAttributeStr(path: any, options: any) {
   }
   // Lines can change line endings and indentation. Keep ordinary line
   // breaks in raw source, but preserve every character in new values.
+  // Escaping only CR leaves a bare LF that Lines can expand to CRLF again.
+  str = str.replace(/\r\n/g, "&#13;&#10;");
   const whitespace = raw ? /\n(?=[^\S ])|[^\S \n]/g : /[^\S ]/g;
   str = str.replace(whitespace, (ch) => "&#" + ch.charCodeAt(0) + ";");
   const doubles = str.split('"').length;
