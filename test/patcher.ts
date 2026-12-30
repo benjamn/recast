@@ -224,6 +224,42 @@ describe("patcher", function () {
         "});",
       ].join(eol),
     );
+
+    // Printed by itself, unchanged and changed.
+    const chained = parse(["source", ...work].join(eol));
+    const callback = chained.program.body[0].expression.arguments[0];
+    assert.strictEqual(
+      recast.print(callback).code,
+      ["function() {", "    work();", "}"].join(eol),
+    );
+    callback.body.body = [b.returnStatement(null)];
+    assert.strictEqual(
+      recast.print(callback, { tabWidth: 4 }).code,
+      ["function() {", "    return;", "}"].join(eol),
+    );
+  });
+
+  it("keeps the indentation of comments in reprinted nodes", function () {
+    const ast = parse(
+      ["const x = { /* comment", "               more */", "  a: 1", "};"].join(
+        eol,
+      ),
+    );
+    ast.program.body[0].declarations[0].init.properties.push(
+      b.property("init", b.identifier("b"), b.literal(2)),
+    );
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 2 }).code,
+      [
+        "const x = {",
+        "  /* comment",
+        "     more */",
+        "  a: 1,",
+        "",
+        "  b: 2",
+        "};",
+      ].join(eol),
+    );
   });
 
   it("does not indent bodies like the end of a wrapped header", function () {

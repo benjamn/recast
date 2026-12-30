@@ -467,7 +467,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     // Recall that origLoc is the .loc of an ancestor node that is
     // guaranteed to contain all the reprinted nodes and comments.
-    const patchedLines = patcher.get(origLoc).indentTail(-getIndent(orig.loc));
+    const patchedLines = patcher.get(origLoc).indentTail(-getIndent(orig));
 
     if (!avoidRootParens && path.needsParens()) {
       const pairs = needsTwoPairsOfParens(path) ? 2 : 1;
@@ -482,16 +482,18 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   };
 }
 
-// The indentation to strip from the source at loc before it is reused.
-function getIndent(loc: any): number {
-  if (!replacedLoc) return loc.indent;
+// The indentation to strip from the source of a node before it is reused.
+function getIndent({ type, loc }: any): number {
+  // The indentation of a comment is always its own, see TreeCopier.
+  if (/^(Comment)?(Block|Line)$/.test(type)) return loc.indent;
 
   if (
+    !replacedLoc ||
     loc.lines !== replacedLoc.lines ||
     comparePos(loc.start, replacedLoc.start) < 0 ||
     comparePos(replacedLoc.end, loc.end) < 0
   ) {
-    // The node was moved here from somewhere else.
+    // The node is printed by itself, or was moved here from somewhere else.
     return loc.tailIndent ?? loc.indent;
   }
 
