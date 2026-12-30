@@ -2067,6 +2067,45 @@ function runTestsForParser(parserId: any) {
     assert.ok(/\/\/ why\n\s*case 2: z\(\)/.test(code), code);
   });
 
+  pit("adds no line break for comment text inside a string", function () {
+    for (const literal of [
+      b.stringLiteral("// why"),
+      b.templateLiteral(
+        [b.templateElement({ raw: "// why", cooked: "// why" }, true)],
+        [],
+      ),
+    ]) {
+      const ast = recast.parse("x++;", { parser });
+      const argument = b.memberExpression(b.identifier("obj"), literal, true);
+      argument.comments = [b.commentLine(" why", true, false)];
+      ast.program.body[0].expression.argument = argument;
+      const { code } = recast.print(ast, { lineTerminator: "\n" });
+      assert.ok(/\]\+\+;$/.test(code), code);
+    }
+  });
+
+  pit("finds a line comment with tabs or before a block comment", function () {
+    for (const [comments, expected] of [
+      [[b.commentLine("\twhy", false, true)], "//    why"],
+      [[b.commentLine("  \twhy", false, true)], "//    why"],
+      [
+        [
+          b.commentLine(" why", false, true),
+          b.commentBlock(" o ", false, true),
+        ],
+        "// why/* o */",
+      ],
+    ] as const) {
+      const ast = recast.parse("if (x) { y() }", { parser });
+      ast.program.body[0].consequent.body[0].comments = comments;
+      const { code } = recast.print(ast, {
+        lineTerminator: "\n",
+        tabWidth: 4,
+      });
+      assert.strictEqual(code, "if (x) { y();" + expected + "\n}");
+    }
+  });
+
   pit("prints a statement alone after adding a line comment", function () {
     const ast = recast.parse("if (x) y(); z();", { parser });
     const [statement] = ast.program.body;

@@ -486,15 +486,26 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 // Whether what was printed for a node ends in one of its //-style comments.
 // Many kinds of nodes can end in the comment of a node within them.
 function endsWithLineComment(node: any, lines: Lines) {
-  const lastLine = lines.slice({ line: lines.length, column: 0 }).toString();
+  // Printing may turn the tabs of a comment into spaces.
+  const squash = (text: string) => text.replace(/\s+/g, "");
+  const lastLine = squash(
+    lines.slice({ line: lines.length, column: 0 }).toString(),
+  );
   let found = false;
   if (lastLine.includes("//")) {
     types.visit(node, {
       visitComment(path) {
-        const { type, value } = path.value;
-        found ||=
-          (type === "Line" || type === "CommentLine") &&
-          lastLine.includes("//" + value.trimEnd());
+        const { type, leading, value } = path.value;
+        // A line break follows a leading comment.
+        if (!leading && (type === "Line" || type === "CommentLine")) {
+          const text = "//" + squash(value);
+          const index = lastLine.lastIndexOf(text);
+          // Only semicolons and block comments may follow, or the text is
+          // that of a string, for example.
+          found ||=
+            index >= 0 &&
+            /^;*(\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
+        }
         return false;
       },
     });
