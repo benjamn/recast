@@ -43,6 +43,10 @@ describe("Babel options", function () {
   });
 
   it("uses the options of the installed @babel/parser", function () {
-    assert.deepStrictEqual(getBabelOptions(), getBabelOptions(undefined, 7));
+    const installed = require("@babel/parser/package.json").version;
+    assert.deepStrictEqual(
+      getBabelOptions(),
+      getBabelOptions(undefined, parseInt(installed, 10)),
+    );
   });
 });
