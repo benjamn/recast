@@ -1014,6 +1014,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
   let sliceEnd = info.sliceEnd;
   let indent = Math.max(info.indent, 0);
   let lineLength = indent + sliceEnd - sliceStart;
+  let verbatim = keepsLineStart && info.verbatim;
 
   if (typeof endCol === "undefined") {
     endCol = lineLength;
@@ -1026,6 +1027,8 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
   if (endCol < indent) {
     indent = endCol;
     sliceEnd = sliceStart;
+    // Only a part of the whitespace is left.
+    verbatim = false;
   } else {
     sliceEnd -= lineLength - endCol;
   }
@@ -1059,7 +1062,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
     // Cutting into the start of a line unlocks its indentation, but
     // trimming only the end of the line does not.
     locked: keepsLineStart && info.locked,
-    verbatim: keepsLineStart && info.verbatim,
+    verbatim: verbatim,
     sliceStart: sliceStart,
     sliceEnd: sliceEnd,
     separator: info.separator,

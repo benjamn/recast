@@ -2361,6 +2361,17 @@ describe("printer", function () {
       );
     });
 
+    it("prefers the source of the directives in a new program", function () {
+      const parser = require("../parsers/babel");
+      const { directives } = parse('"use strict";\r\na;', { parser }).program;
+      const { body } = parse("b;\nc;", { parser }).program;
+      // The directives are printed first, but may come after the body here.
+      const program = b.program.from({ body, directives });
+      const expected = '"use strict";\r\nb;\r\nc;';
+      assert.strictEqual(printer.print(program).code, expected);
+      assert.strictEqual(printer.printGenerically(program).code, expected);
+    });
+
     it("uses the source of a comment if no node has one", function () {
       ["\n", "\r\n"].forEach((terminator) => {
         const comment = ["/*", " * a", " */", ""].join(terminator);

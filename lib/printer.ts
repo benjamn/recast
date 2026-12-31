@@ -130,33 +130,31 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
   const { tabWidth: defaultTabWidth, useTabs: defaultUseTabs } = config;
 
-  // The original source of the first node or comment that has one. This is
-  // usually the source of the root node, unless the root node is new.
+  // The original source of the first node or comment we print that has one.
+  // This is usually the source of the root node, unless the root node is new.
   let sourceLines: Lines | null = null;
+
+  function rememberSource(path: FastPathInstance) {
+    // Comments are not nodes, so path.getNode() would skip them.
+    sourceLines ??= path.getValue()?.loc?.lines ?? null;
+  }
 
   // Whether the output is indented with tabs because the original source is.
   let keepTabs = false;
 
-  function useSourceOf(path: FastPathInstance) {
-    sourceLines = findSourceLines(path.getValue());
-    keepTabs = false;
-    config.tabWidth = defaultTabWidth;
-    config.useTabs = defaultUseTabs;
-  }
-
   // Unless told otherwise, indent with tabs if the original source does. The
-  // reused lines count a tab as sourceLines.tabWidth columns, so any other
-  // width would change their indentation.
-  function useTabsOfSource() {
-    if (
-      sourceLines?.tabWidth &&
+  // reused lines count a tab as lines.tabWidth columns, so any other width
+  // would change their indentation. New code may be printed before the first
+  // node that has a source, so this can't wait for rememberSource.
+  function guessTabs(ast: any) {
+    const lines = findSourceLines(ast);
+    keepTabs = !!(
+      lines?.tabWidth &&
       (explicitUseTabs ?? true) &&
-      sourceLines.guessUseTabs()
-    ) {
-      keepTabs = true;
-      config.tabWidth = sourceLines.tabWidth;
-      config.useTabs = true;
-    }
+      lines.guessUseTabs()
+    );
+    config.useTabs = keepTabs || defaultUseTabs;
+    config.tabWidth = keepTabs ? lines!.tabWidth! : defaultTabWidth;
   }
 
   // Unless told otherwise, use the same line terminator as the original
@@ -196,6 +194,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const oldTabWidth = config.tabWidth;
+
+    rememberSource(path);
 
     if (!explicitTabWidth && !keepTabs) {
       const loc = path.getNode().loc;
@@ -248,11 +248,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       return emptyPrintResult;
     }
 
+    sourceLines = null;
+
     const path = FastPath.from(ast);
     path.changes = new Map();
-    useSourceOf(path);
-    useTabsOfSource();
-
+    guessTabs(path.getValue());
     const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
@@ -275,6 +275,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
       return printComments(path, (path) => {
+        rememberSource(path);
+
         return genericPrint(
           path,
           config,
@@ -288,13 +290,15 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     const path = FastPath.from(ast);
-    useSourceOf(path);
-
     const oldReuseWhitespace = config.reuseWhitespace;
 
     // Do not reuse whitespace (or anything else, for that matter)
     // when printing generically.
     config.reuseWhitespace = false;
+    config.useTabs = defaultUseTabs;
+    config.tabWidth = defaultTabWidth;
+
+    sourceLines = null;
 
     // TODO Allow printing of comments?
     const pr = new PrintResult(linesToString(printGenerically(path)));

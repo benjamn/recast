@@ -492,6 +492,27 @@ describe("lines", function () {
     );
   });
 
+  it("SliceInsideLockedIndentation", function () {
+    const code = ["x", " \t  y"].join(eol);
+    const lines = fromString(code, { tabWidth: 4 });
+    lines.lockIndentation(2, 2);
+    const start = lines.firstPos();
+
+    [0, 1, 2, 5].forEach((column) => {
+      const end = { line: 2, column };
+      const expected = ["x", " ".repeat(column)].join(eol);
+      assert.strictEqual(lines.slice(start, end).toString(), expected);
+      assert.strictEqual(lines.sliceString(start, end), expected);
+    });
+
+    const end = { line: 2, column: 6 };
+    assert.strictEqual(
+      lines.slice(start, end).toString(),
+      ["x", " \t  "].join(eol),
+    );
+    assert.strictEqual(lines.slice(start, lines.lastPos()).toString(), code);
+  });
+
   it("GuessUseTabs", function () {
     const guess = (...lines: string[]) =>
       fromString(lines.join(eol), { tabWidth: 4 }).guessUseTabs();
