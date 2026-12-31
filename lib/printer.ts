@@ -855,7 +855,7 @@ function genericPrintNoParens(
 
       parts.push(";");
 
-      return concat(parts);
+      return addCommentsAfterKeyword("return", path, print, concat(parts));
     }
 
     case "CallExpression":
@@ -1478,7 +1478,12 @@ function genericPrintNoParens(
       return concat(parts);
 
     case "DebuggerStatement":
-      return fromString("debugger;");
+      return addCommentsAfterKeyword(
+        "debugger",
+        path,
+        print,
+        fromString("debugger;"),
+      );
 
     // JSX extensions below.
 
@@ -2470,12 +2475,20 @@ function genericPrintNoParens(
       return concat(["{\n", concat(parts).indent(options.tabWidth), "\n}"]);
     }
 
-    case "TSTupleType":
+    case "TSTupleType": {
+      const elements = fromString(", ").join(path.map(print, "elementTypes"));
+      const dangling = printDanglingComments(path, print);
+      if (dangling.isEmpty()) {
+        return concat(["[", elements, "]"]);
+      }
+
+      const lines = elements.isEmpty() ? [dangling] : [dangling, elements];
       return concat([
-        "[",
-        fromString(", ").join(path.map(print, "elementTypes")),
-        "]",
+        "[\n",
+        fromString("\n").join(lines).indent(options.tabWidth),
+        "\n]",
       ]);
+    }
 
     case "TSNamedTupleMember":
       parts.push(path.call(print, "label"));
@@ -3793,17 +3806,50 @@ function endsWithSemicolon(node: any): boolean {
   }
 }
 
+// Adds the comments that came after the keyword of a statement which had nothing
+// else in the source, such as `return /* comment */;`, to that statement.
+function addCommentsAfterKeyword(
+  keyword: string,
+  path: FastPathInstance,
+  print: PrintFunction,
+  statement: Lines,
+) {
+  const comments = printDanglingComments(path, print);
+  if (comments.isEmpty()) return statement;
+
+  if (comments.length === 1 && comments.toString().startsWith("/*")) {
+    const start = { line: 1, column: keyword.length };
+    return concat([keyword, " ", comments, statement.slice(start)]);
+  }
+
+  // A line break directly after the keyword would end a statement that has an
+  // argument or a label now, so the comments go before the whole statement.
+  return concat([comments, "\n", statement]);
+}
+
 function printJump(
   keyword: string,
   path: FastPathInstance,
   print: PrintFunction,
 ) {
   const { label } = path.getValue();
-  if (!label) return fromString(keyword + ";");
+  if (!label) {
+    return addCommentsAfterKeyword(
+      keyword,
+      path,
+      print,
+      fromString(keyword + ";"),
+    );
+  }
 
   const labelLines = path.call(print, "label");
   if (!hasLineBreakBeforeCode(labelLines)) {
-    return concat([keyword, " ", labelLines, ";"]);
+    return addCommentsAfterKeyword(
+      keyword,
+      path,
+      print,
+      concat([keyword, " ", labelLines, ";"]),
+    );
   }
 
   // A line break directly after the keyword would end the statement without
