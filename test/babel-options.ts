@@ -42,6 +42,24 @@ describe("Babel options", function () {
     assert.doesNotThrow(() => versions[7].parse(code, options));
   });
 
+  it("prints a bare F# `await` that Babel 8 can parse again", function () {
+    const options = getBabelOptions(undefined, 8);
+    for (const code of [
+      "async () => a |> await;",
+      "async () => a |> await |> f;",
+      "async () => [a |> await, b];",
+    ]) {
+      const ast = recast.parse(code, {
+        parser: {
+          parse: (source: string) => versions[8].parse(source, options),
+        },
+      });
+      const printed = recast.prettyPrint(ast).code;
+      assert.strictEqual(printed, code);
+      assert.doesNotThrow(() => versions[8].parse(printed, options));
+    }
+  });
+
   it("uses the options of the installed @babel/parser", function () {
     const installed = require("@babel/parser/package.json").version;
     assert.deepStrictEqual(
