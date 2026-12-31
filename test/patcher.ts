@@ -1119,6 +1119,11 @@ describe("statements moved within a line", function () {
       (program) => swap(program.body[0].body),
       "{ b = function () { //\n } || /\\//; // c\n a();\n }",
     ],
+    [
+      "{ a(); b = function () { /*]c*/ } || /[/*]c*/ }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { /*]c*/ } || /[/*]c*/; a(); }",
+    ],
     // The comment is moved together with the line break after it.
     [
       "{ a(); /* c */\nb() }",
@@ -1145,6 +1150,24 @@ describe("statements moved within a line", function () {
         swap(body);
       },
       "function g() {}// c\n function f() {}",
+    ],
+    // The tab is printed as spaces.
+    [
+      "function f() {} function g() {}",
+      ({ body }) => {
+        body[1].body.comments = [b.commentLine("\tc", false, true)];
+        swap(body);
+      },
+      "function g() {}//  c\n function f() {}",
+    ],
+    // The semicolon after the comment is part of it.
+    [
+      "export const a = 1; export const b = 2",
+      ({ body }) => {
+        body[1].declaration.comments = [b.commentLine(" c", false, true)];
+        swap(body);
+      },
+      "export const b = 2;// c;\n export const a = 1;",
     ],
     // Nothing is needed here.
     [

@@ -628,16 +628,16 @@ function separateFromRestOfLine(
 
   // Find the end of the code before the trailing comments, which can belong to
   // any of the nodes that end here, as in `if (a) b(); /* c */`.
-  const comments = getAllComments(node);
+  const nodes = getCommentsAndRegExps(node);
   const text = newLines.toString({ lineTerminator: "\n" });
   const lastLineStart = text.trimEnd().lastIndexOf("\n") + 1;
   let code = text.trimEnd();
   let endsWithLineComment = false;
-  let comment = findLastComment(code, comments);
+  let comment = findLastComment(code, nodes);
   while (comment) {
     endsWithLineComment ||= comment.isLine && comment.start >= lastLineStart;
     code = code.slice(0, comment.start).trimEnd();
-    comment = findLastComment(code, comments);
+    comment = findLastComment(code, nodes);
   }
 
   const parts: (string | Lines)[] = [newLines];
@@ -666,54 +666,89 @@ function separateFromRestOfLine(
   return parts.length > 1 ? linesModule.concat(parts) : newLines;
 }
 
-// Returns the comments of this node and of all nodes in it. Unlike types.visit,
+// Returns the comments and regular expressions in this node. Unlike types.visit,
 // this does not add any missing fields to the nodes.
-function getAllComments(value: any, result: Comment[] = []) {
+function getCommentsAndRegExps(value: any, result: any[] = []) {
   if (isArray.check(value)) {
-    value.forEach((item) => getAllComments(item, result));
+    value.forEach((item) => getCommentsAndRegExps(item, result));
   } else if (types.namedTypes.Node.check(value)) {
-    result.push(...((value as any).comments || []));
-    for (const name of types.getFieldNames(value)) {
+    const node: any = value;
+    result.push(...(node.comments || []));
+    if (node.type === "RegExpLiteral" || node.value instanceof RegExp) {
+      result.push(node);
+    }
+    for (const name of types.getFieldNames(node)) {
       if (name !== "comments") {
-        getAllComments((value as any)[name], result);
+        getCommentsAndRegExps(node[name], result);
       }
     }
   }
   return result;
 }
 
-// Returns the comment that the printed code ends with, if any. Comments can
-// contain the text of others, as in `/* a /* b */`, so the longest one counts.
-function findLastComment(code: string, comments: Comment[]) {
-  let result: { start: number; isLine: boolean } | null = null;
-  for (const { type, value } of comments as any[]) {
-    const isLine = type === "Line" || type === "CommentLine";
-    const [first, ...below] = (isLine ? `//${value}` : `/*${value}*/`)
-      .split(/\r\n|[\n\r\u2028\u2029]/)
-      .map((line) => line.trim());
-
-    // The lines below the first one may have been indented differently.
-    let rest = code;
-    const matches = below.reverse().every((line) => {
-      const lineStart = rest.lastIndexOf("\n") + 1;
-      const isSame = lineStart > 0 && rest.slice(lineStart).trim() === line;
-      rest = rest.slice(0, Math.max(lineStart - 1, 0));
-      return isSame;
-    });
-
-    rest = rest.trimEnd();
-    const start = rest.length - first.length;
-    if (
-      matches &&
-      rest.endsWith(first) &&
-      // The regular expression `/\//` doesn't end with an empty comment.
-      rest[start - 1] !== "\\" &&
-      !(result && result.start <= start)
-    ) {
-      result = { start, isLine };
+// Returns the comment that the printed code ends with, if any. Comments and
+// regular expressions can contain the text of others, as in `/* a /* b */` or
+// `/[/*]b*/`, so the longest one counts.
+function findLastComment(
+  code: string,
+  commentsAndRegExps: any[],
+): { start: number; isLine: boolean } | null {
+  let start = code.length;
+  let last = null;
+  for (const node of commentsAndRegExps) {
+    const nodeStart = Math.min(
+      ...getPossibleTexts(node).map((text) => findStart(code, text)),
+    );
+    if (nodeStart < start) {
+      start = nodeStart;
+      last = node;
     }
   }
-  return result;
+  if (last) {
+    return types.namedTypes.Comment.check(last)
+      ? { start, isLine: isLineComment(last) }
+      : null;
+  }
+  if (code.endsWith(";")) {
+    // The printer can add a semicolon after a //-style comment, which makes it
+    // part of the comment, as in `export const a = b;// c;`.
+    const comment = findLastComment(code.slice(0, -1), commentsAndRegExps);
+    return comment?.isLine ? comment : null;
+  }
+  return null;
+}
+
+function isLineComment(node: any) {
+  return node.type === "Line" || node.type === "CommentLine";
+}
+
+function getPossibleTexts(node: any): string[] {
+  if (types.namedTypes.Comment.check(node)) {
+    return [isLineComment(node) ? `//${node.value}` : `/*${node.value}*/`];
+  }
+  const { value, pattern, flags, extra } = node;
+  return value instanceof RegExp
+    ? [String(value), node.raw || ""]
+    : [`/${pattern}/${flags || ""}`, extra?.raw || ""];
+}
+
+// If the code ends with this comment or regular expression, returns the index
+// where it starts, or else the length of the code. The whitespace is ignored,
+// because comments can be printed with a different indentation.
+function findStart(code: string, text: string) {
+  let start = code.length;
+  for (const char of text.replace(/\s+/g, "").split("").reverse()) {
+    do start--;
+    while (/\s/.test(code.charAt(start)));
+    if (code.charAt(start) !== char) return code.length;
+  }
+  // The whitespace does matter within `//`, `/*` and `*/`, and a //-style
+  // comment ends with the line.
+  const isSame =
+    code.startsWith(text.slice(0, 2), start) &&
+    !(text.startsWith("/*") && !code.endsWith("*/")) &&
+    !(text.startsWith("//") && code.includes("\n", start));
+  return isSame ? start : code.length;
 }
 
 // Returns the statement or declaration that this one ends with, if any.
