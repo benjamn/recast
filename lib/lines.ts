@@ -21,6 +21,8 @@ type LineInfo = {
   readonly locked: boolean;
   readonly sliceStart: number;
   readonly sliceEnd: number;
+  // The U+2028 or U+2029 before this line, if it follows one.
+  readonly separator?: string;
 };
 
 type MutableLineInfo = {
@@ -32,6 +34,8 @@ export class Lines {
   public readonly name: string | null;
   private mappings: Mapping[] = [];
   private cachedTabWidth: number | void = void 0;
+  // The later lines of the comments in the source, set by the parser.
+  private commentLines: Set<number> | undefined;
 
   constructor(
     private infos: LineInfo[],
@@ -294,6 +298,16 @@ export class Lines {
     }
   }
 
+  // Marks lines firstLine..lastLine (1-based, inclusive) as the later lines
+  // of a comment, which guessTabWidth leaves out. Like lockIndentation, this
+  // is only for use by the parser, before the Lines are shared.
+  markCommentLines(firstLine: number, lastLine: number) {
+    const commentLines = (this.commentLines ||= new Set());
+    for (let line = firstLine; line <= lastLine; ++line) {
+      commentLines.add(line);
+    }
+  }
+
   // The whitespace that line (1-based) starts with in the source, where a tab
   // is still a tab.
   getLeadingWhitespace(line: number) {
@@ -321,6 +335,12 @@ export class Lines {
       // Whitespace-only lines don't tell us much about the likely tab
       // width of this code.
       if (isOnlyWhitespace(sliced)) {
+        continue;
+      }
+
+      // Neither do the later lines of a comment, which are often indented
+      // by one more space than the line that opens it, as in JSDoc comments.
+      if (this.commentLines?.has(line)) {
         continue;
       }
 
@@ -579,19 +599,37 @@ export class Lines {
     return this.slice(start, end).toString(options);
   }
 
+  // Like toString, but keeps every U+2028 and U+2029. A parser needs them,
+  // since a string literal may contain them, but not other line terminators.
+  // The exception is one after a backslash: Babel does not count it as a line
+  // terminator, and the value is the same with another one.
+  toParserInput(options?: Options) {
+    return this.sliceString(this.firstPos(), this.lastPos(), options, true);
+  }
+
   sliceString(
     start: Pos = this.firstPos(),
     end: Pos = this.lastPos(),
     options?: Options,
+    keepSeparators = false,
   ) {
     const { tabWidth, useTabs, reuseWhitespace, lineTerminator } = options
       ? normalizeOptions(options)
       : defaultOptions;
 
-    const parts = [];
+    const parts: string[] = [];
 
     for (let line = start.line; line <= end.line; ++line) {
       let info = this.infos[line - 1];
+
+      if (line > start.line) {
+        // A locked line is part of a string or template literal, where
+        // another line terminator would change the value.
+        const keepSeparator = keepSeparators
+          ? !endsWithBackslashEscape(parts[parts.length - 1])
+          : info.locked;
+        parts.push((keepSeparator && info.separator) || lineTerminator);
+      }
 
       if (line === start.line) {
         if (line === end.line) {
@@ -639,7 +677,12 @@ export class Lines {
       parts.push(result);
     }
 
-    return parts.join(lineTerminator);
+    return parts.join("");
+  }
+
+  // The U+2028 or U+2029 before the given line, if it follows one.
+  getSeparator(line: number) {
+    return this.infos[line - 1].separator;
   }
 
   isEmpty() {
@@ -798,6 +841,26 @@ const leadingSpaceExp = /^[\t\v\f\r \ufeff]*/;
 const lineTerminatorSeqExp =
   /\u000D\u000A|\u000D(?!\u000A)|\u000A|\u2028|\u2029/;
 
+// Whether the last character is a backslash that is not itself escaped.
+function endsWithBackslashEscape(string: string) {
+  let count = 0;
+  while (count < string.length && string[string.length - 1 - count] === "\\") {
+    ++count;
+  }
+  return count % 2 === 1;
+}
+
+// The U+2028 or U+2029 before each line of the given string. Most strings have
+// none, and then the result is empty.
+function findSeparators(string: string): (string | undefined)[] {
+  if (!/[\u2028\u2029]/.test(string)) return [];
+  const terminators = string.match(new RegExp(lineTerminatorSeqExp, "g"))!;
+  return [
+    undefined,
+    ...terminators.map((t) => (/[\r\n]/.test(t) ? undefined : t)),
+  ];
+}
+
 // U+2028 and U+2029 do not count. Unlike \r\n and \r, they are not the same as
 // \n in a template literal, so using them could change the value of one.
 function guessLineTerminator(string: string) {
@@ -838,9 +901,10 @@ export function fromString(string: string | Lines, options?: Options): Lines {
   if (cacheable && hasOwn.call(fromStringCache, string))
     return fromStringCache[string];
 
+  const separators = findSeparators(string);
   const strings = string.split(lineTerminatorSeqExp);
   const lines = new Lines(
-    strings.map(function (line) {
+    strings.map(function (line, i) {
       // TODO: handle null exec result
       const spaces = leadingSpaceExp.exec(line)![0];
       return {
@@ -850,6 +914,7 @@ export function fromString(string: string | Lines, options?: Options): Lines {
         locked: false,
         sliceStart: spaces.length,
         sliceEnd: line.length,
+        separator: separators[i],
       };
     }),
     options?.sourceFileName,
@@ -887,13 +952,15 @@ export function fromJSXText(string: string, options: Options): Lines {
 // that of a template literal: leading whitespace is not indentation here, so
 // no option may change it.
 export function fromVerbatimString(string: string): Lines {
+  const separators = findSeparators(string);
   return new Lines(
-    string.split(lineTerminatorSeqExp).map((line) => ({
+    string.split(lineTerminatorSeqExp).map((line, i) => ({
       line: line,
       indent: 0,
       locked: false,
       sliceStart: 0,
       sliceEnd: line.length,
+      separator: separators[i],
     })),
   ).lockIndentTail();
 }
@@ -955,6 +1022,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
     locked: keepsLineStart && info.locked,
     sliceStart: sliceStart,
     sliceEnd: sliceEnd,
+    separator: info.separator,
   };
 }
 

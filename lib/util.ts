@@ -220,6 +220,64 @@ function expandLoc(
   }
 }
 
+const flowTrivia = String.raw`\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n`;
+const colonBeforePredicate = new RegExp(`^:(?:${flowTrivia})*`);
+const closingParens = new RegExp(`^(?:(?:${flowTrivia})*\\))*`);
+
+// Get the position after the text that matches the pattern at the start.
+function skipMatch(lines: Lines, start: Pos, end: Pos, pattern: RegExp) {
+  const pos = copyPos(start);
+  const match = lines
+    .sliceString(start, end, {
+      reuseWhitespace: false,
+      useTabs: false,
+      lineTerminator: "\n",
+    })
+    .match(pattern);
+  for (let i = match ? match[0].length : 0; i > 0; --i) {
+    lines.nextPos(pos);
+  }
+  return pos;
+}
+
+// Without a return type, flow-parser includes the colon in the .loc of the
+// predicate. Start it after the colon, like Babel, because it is printed anyway.
+//
+// Babel includes the predicate of a function in the .loc of its return type, and
+// for `declare function` in the .loc of the name and its type. End them after
+// the type, so that reusing their source doesn't print the predicate twice.
+function fixFlowPredicate(node: any, lines: Lines) {
+  const predicateLoc = node.predicate.loc;
+  if (!predicateLoc) return;
+
+  const start = skipMatch(
+    lines,
+    predicateLoc.start,
+    predicateLoc.end,
+    colonBeforePredicate,
+  );
+  predicateLoc.start = start;
+
+  let nodes = [node.returnType];
+  let type = node.returnType?.typeAnnotation;
+  if (node.type === "DeclareFunction") {
+    const typeAnnotation = node.id?.typeAnnotation;
+    const functionType = typeAnnotation?.typeAnnotation;
+    nodes = [node.id, typeAnnotation, functionType];
+    type = functionType?.returnType;
+  }
+  if (!type?.loc) return;
+
+  // The .loc of a type leaves out the parentheses around it.
+  const end = skipMatch(lines, type.loc.end, start, closingParens);
+
+  nodes.forEach(function (child) {
+    if (child?.loc && comparePos(child.loc.end, start) > 0) {
+      child.loc.end = copyPos(end);
+    }
+  });
+}
+
 // The .loc information that fixFaultyLocations took from exported declarations.
 export const exportedLocs = new WeakMap<object, Loc>();
 
@@ -233,6 +291,10 @@ export function fixFaultyLocations(node: any, lines: Lines) {
     if (loc.end.line < 1) {
       loc.end.line = 1;
     }
+  }
+
+  if (node.predicate) {
+    fixFlowPredicate(node, lines);
   }
 
   if (node.type === "File") {
@@ -342,14 +404,17 @@ export function fixFaultyLocations(node: any, lines: Lines) {
         }
       }
     }
-  } else if (node.type === "FunctionTypeParam" && !node.name) {
+  } else if (node.type === "FunctionTypeAnnotation") {
     // Babel includes the token after a parameter without a name in its .loc,
-    // such as the arrow in `A => B`.
-    const typeLoc = node.typeAnnotation?.loc;
-    if (loc && typeLoc) {
-      loc.start = copyPos(typeLoc.start);
-      loc.end = copyPos(typeLoc.end);
-    }
+    // such as the arrow in `A => B`. The `this` parameter has no name either,
+    // but its .loc is correct.
+    [...node.params, node.rest].forEach((param: any) => {
+      const typeLoc = param?.typeAnnotation?.loc;
+      if (param?.loc && typeLoc && !param.name) {
+        param.loc.start = copyPos(typeLoc.start);
+        param.loc.end = copyPos(typeLoc.end);
+      }
+    });
   }
 }
 
@@ -571,6 +636,7 @@ export function isShorthandSpecifier(node: any) {
 export function isShorthandProperty(node: any) {
   if (
     !node.shorthand ||
+    node.computed ||
     (node.type !== "Property" && node.type !== "ObjectProperty")
   ) {
     return false;
@@ -588,6 +654,7 @@ export function canOmitFunctionTypeParens(node: any) {
   if (
     node.params.length !== 1 ||
     param.name ||
+    node.this ||
     node.rest ||
     node.typeParameters
   ) {
@@ -637,6 +704,7 @@ export function canOmitArrowParens(node: any) {
     !param.typeAnnotation &&
     !node.rest &&
     !node.typeParameters &&
-    !node.returnType
+    !node.returnType &&
+    !node.predicate
   );
 }

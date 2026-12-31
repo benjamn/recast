@@ -3,7 +3,9 @@ import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
+const BreakStatement = types.namedTypes.BreakStatement;
 const Comment = types.namedTypes.Comment;
+const ContinueStatement = types.namedTypes.ContinueStatement;
 const Expression = types.namedTypes.Expression;
 const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
@@ -46,6 +48,7 @@ import {
   wouldTakeArrow,
 } from "./precedence";
 import type { Frame } from "./precedence";
+import { isInLoopHead } from "./comments";
 import type { ReprintFunction } from "./printer";
 const { Statement } = types.namedTypes;
 const isObject = types.builtInTypes.object;
@@ -265,6 +268,18 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// The source of the `this` parameter of a Flow function type starts with the
+// word this, which is not in its node, so it can't be used for another
+// parameter, or the other way around.
+function canReuseFunctionTypeParam(path: FastPathInstance, orig: any) {
+  const typeLoc = orig.typeAnnotation?.loc;
+  const wasThis =
+    !orig.name &&
+    Boolean(typeLoc) &&
+    comparePos(orig.loc.start, typeLoc.start) < 0;
+  return wasThis === (path.getName() === "this");
+}
+
 // Leave decorators and their comments out of the source of a class, along with
 // the spaces after them. Where they sat between two tokens, as in
 // `abstract/* 1 */class`, a single space keeps those tokens apart.
@@ -321,6 +336,13 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
     !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (
+    types.namedTypes.FunctionTypeParam.check(node) &&
+    !canReuseFunctionTypeParam(path, orig)
   ) {
     return;
   }
@@ -462,6 +484,22 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
+      // Where code follows on the same line, keep it out of the comment.
+      // Past the end of origLoc, that code isn't part of what is printed here.
+      const next = lines.skipSpaces(loc.end);
+      if (
+        next?.line === loc.end.line &&
+        comparePos(next, origLoc.end) < 0 &&
+        endsWithLineComment(newNode, newLines)
+      ) {
+        const indent = lines.getIndentAt(oldNode.loc.start.line);
+        patcher.replace(
+          { start: oldNode.loc.start, end: next },
+          linesModule.concat([newLines, "\n", " ".repeat(indent)]),
+        );
+        return;
+      }
+
       patcher.replace(oldNode.loc, newLines);
     });
 
@@ -500,6 +538,36 @@ function getIndent({ type, loc }: any): number {
   return loc.indentLine === replacedLoc.indentLine
     ? (replacedLoc.tailIndent ?? loc.indent)
     : loc.indent;
+}
+
+// Whether what was printed for a node ends in one of its //-style comments.
+// Many kinds of nodes can end in the comment of a node within them.
+function endsWithLineComment(node: any, lines: Lines) {
+  // Printing may turn the tabs of a comment into spaces.
+  const squash = (text: string) => text.replace(/\s+/g, "");
+  const lastLine = squash(
+    lines.slice({ line: lines.length, column: 0 }).toString(),
+  );
+  let found = false;
+  if (lastLine.includes("//")) {
+    types.visit(node, {
+      visitComment(path) {
+        const { type, leading, value } = path.value;
+        // A line break follows a leading comment.
+        if (!leading && (type === "Line" || type === "CommentLine")) {
+          const text = "//" + squash(value);
+          const index = lastLine.lastIndexOf(text);
+          // Only semicolons and block comments may follow, or the text is
+          // that of a string, for example.
+          found ||=
+            index >= 0 &&
+            /^(;|\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
+        }
+        return false;
+      },
+    });
+  }
+  return found;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {
@@ -804,7 +872,9 @@ function isInUnchangedPlace(
     const isSame = Object.keys(oldNode).every(
       (key) =>
         (typeof oldNode[key] === "object" && oldNode[key] !== null) ||
-        oldNode[key] === newNode[key],
+        oldNode[key] === newNode[key] ||
+        // The kind of a declaration doesn't matter to the code in it.
+        (key === "kind" && oldNode.type === "VariableDeclaration"),
     );
     if (!isSame) return false;
     return (
@@ -1103,6 +1173,13 @@ function findReprintsWithin(
       continue;
     }
 
+    if (k === "kind" && oldNode.type === "VariableDeclaration") {
+      if (!findKindReprint(newPath, oldPath, reprints)) {
+        return false;
+      }
+      continue;
+    }
+
     // types.getFieldValue only differs from a plain property read when the
     // value is undefined (it may then return the field's default).
     newPath.stack.push(
@@ -1160,6 +1237,16 @@ function findReprintsWithin(
     return false;
   }
 
+  // A new comment on the label of a break or continue has the same problem.
+  if (
+    (BreakStatement.check(newNode) || ContinueStatement.check(newNode)) &&
+    newNode.label &&
+    oldNode.label &&
+    hasNewComments(newNode.label, oldNode.label)
+  ) {
+    return false;
+  }
+
   // A yield expression has the same problem, but only with a comment directly
   // after yield. After `yield*` or `yield (`, a line break is fine.
   if (
@@ -1177,6 +1264,57 @@ function findReprintsWithin(
   }
 
   return true;
+}
+
+// The keyword of a variable declaration is not a node, but its token has a
+// location, so a new kind can be patched in without reprinting the declaration.
+function findKindReprint(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
+  const { kind } = newPath.getValue();
+  const oldNode = oldPath.getValue();
+  const token = oldPath.getPrevToken(oldNode.declarations[0]);
+
+  // The two tokens of `await using` can't be replaced as one.
+  if (!token || token.value !== oldNode.kind || !isString.check(kind)) {
+    return false;
+  }
+
+  // A declaration has no semicolon in the head of a loop, so let the printer
+  // remove or add it if the declaration moved into or out of one.
+  if (isInLoopHead(newPath) !== wasInLoopHead(oldNode)) {
+    return false;
+  }
+
+  // Before a line break, `using` is an identifier instead of a keyword.
+  if (
+    kind.endsWith("using") &&
+    token.loc.end.line !== oldNode.declarations[0].loc.start.line
+  ) {
+    return false;
+  }
+
+  const kindPath = newPath.copy();
+  kindPath.stack.push("kind", kind);
+  reprints.push({ oldPath: new FastPath(token), newPath: kindPath });
+
+  return true;
+}
+
+// Whether the source of a variable declaration comes from the head of a loop.
+function wasInLoopHead({ loc }: any) {
+  // An exported declaration has no location of its own.
+  if (!loc) {
+    return false;
+  }
+
+  let index = loc.start.token - 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index--;
+  }
+  return loc.tokens[index]?.value === "(";
 }
 
 // Returns the first token between yield and the code of its argument, or the

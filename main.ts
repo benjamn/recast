@@ -70,6 +70,7 @@ function runFile(path: string, transformer: Transformer, options?: RunOptions) {
   fs.readFile(path, "utf-8", function (err, code) {
     if (err) {
       console.error(err);
+      process.exitCode = 1;
       return;
     }
 
