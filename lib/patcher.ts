@@ -626,19 +626,8 @@ function separateFromRestOfLine(
     last = next;
   }
 
-  // Find the end of the code before the trailing comments, which can belong to
-  // any of the nodes that end here, as in `if (a) b(); /* c */`.
-  const nodes = getCommentsAndRegExps(node);
   const text = newLines.toString({ lineTerminator: "\n" });
-  const lastLineStart = text.trimEnd().lastIndexOf("\n") + 1;
-  let code = text.trimEnd();
-  let endsWithLineComment = false;
-  let comment = findLastComment(code, nodes);
-  while (comment) {
-    endsWithLineComment ||= comment.isLine && comment.start >= lastLineStart;
-    code = code.slice(0, comment.start).trimEnd();
-    comment = findLastComment(code, nodes);
-  }
+  const { code, endsWithLineComment } = splitTrailingComments(text, node);
 
   const parts: (string | Lines)[] = [newLines];
   if (
@@ -666,89 +655,132 @@ function separateFromRestOfLine(
   return parts.length > 1 ? linesModule.concat(parts) : newLines;
 }
 
-// Returns the comments and regular expressions in this node. Unlike types.visit,
-// this does not add any missing fields to the nodes.
-function getCommentsAndRegExps(value: any, result: any[] = []) {
+// Whitespace, comments, strings or else a single character.
+const tokenExp =
+  /\s+|\/\/.*|\/\*[^]*?\*\/|"[^"\\]*(?:\\[^][^"\\]*)*"|'[^'\\]*(?:\\[^][^'\\]*)*'|[^]/y;
+
+// The text of a template up to the next expression or the end.
+const templateTextExp = /[^`\\$]*(?:(?:\\[^]|\$(?!\{))[^`\\$]*)*(?:`|\$\{)?/y;
+
+// Returns the printed code of a node without the comments at the end, which can
+// belong to any of the nodes that end there, as in `if (a) b(); /* c */`. Only a
+// scan from the start can tell them from the end of a string, a template or a
+// regular expression with the same text.
+function splitTrailingComments(text: string, node: any) {
+  const literals = getSpecialLiterals(node);
+  const braces: string[] = [];
+  let pos = 0;
+  const next = (exp: RegExp) => {
+    exp.lastIndex = pos;
+    const [match] = exp.exec(text)!;
+    pos += match.length;
+    return match;
+  };
+
+  let codeEnd = 0;
+  let endsWithLineComment = false;
+  while (pos < text.length) {
+    const isAfterTag = pos === codeEnd && /[>}]/.test(text.charAt(pos - 1));
+    const literalEnd = findLiteralEnd(text, pos, literals, isAfterTag);
+    if (literalEnd) {
+      pos = codeEnd = literalEnd;
+      endsWithLineComment = false;
+      continue;
+    }
+
+    const token = next(tokenExp);
+    if (/^\s/.test(token)) continue;
+    endsWithLineComment = token.startsWith("//");
+    if (endsWithLineComment || token.startsWith("/*")) continue;
+
+    if (token === "{") {
+      braces.push(token);
+    } else if (token === "`" || (token === "}" && braces.pop() === "${")) {
+      if (next(templateTextExp).endsWith("${")) braces.push("${");
+    }
+    codeEnd = pos;
+  }
+  return { code: text.slice(0, codeEnd), endsWithLineComment };
+}
+
+interface SpecialLiteral {
+  isJSXText: boolean;
+  // The ways in which it can be printed, as lists of the characters except for
+  // whitespace, which can differ as well.
+  texts: string[][];
+}
+
+// Returns the literals in this node that can't be recognized without knowing
+// the syntax around them: regular expressions, JSX text and the strings of JSX
+// attributes, where a backslash has no special meaning. Unlike types.visit, this
+// does not add any missing fields to the nodes.
+function getSpecialLiterals(value: any, result: SpecialLiteral[] = []) {
   if (isArray.check(value)) {
-    value.forEach((item) => getCommentsAndRegExps(item, result));
+    value.forEach((item) => getSpecialLiterals(item, result));
   } else if (types.namedTypes.Node.check(value)) {
     const node: any = value;
-    result.push(...(node.comments || []));
-    if (node.type === "RegExpLiteral" || node.value instanceof RegExp) {
-      result.push(node);
+    const texts = getSpecialTexts(node)
+      .map((text) => (text || "").replace(/\s+/g, "").split(""))
+      .filter((chars) => chars.length > 0);
+    if (texts.length > 0) {
+      result.push({ isJSXText: node.type === "JSXText", texts });
     }
     for (const name of types.getFieldNames(node)) {
       if (name !== "comments") {
-        getCommentsAndRegExps(node[name], result);
+        getSpecialLiterals(node[name], result);
       }
     }
   }
   return result;
 }
 
-// Returns the comment that the printed code ends with, if any. Comments and
-// regular expressions can contain the text of others, as in `/* a /* b */` or
-// `/[/*]b*/`, so the longest one counts.
-function findLastComment(
-  code: string,
-  commentsAndRegExps: any[],
-): { start: number; isLine: boolean } | null {
-  let start = code.length;
-  let last = null;
-  for (const node of commentsAndRegExps) {
-    const nodeStart = Math.min(
-      ...getPossibleTexts(node).map((text) => findStart(code, text)),
-    );
-    if (nodeStart < start) {
-      start = nodeStart;
-      last = node;
+// Returns the ways in which a special literal can be printed.
+function getSpecialTexts(node: any): (string | undefined)[] {
+  const { type, value, extra, raw } = node;
+  if (type === "JSXText") {
+    return [extra?.raw, raw, value];
+  }
+  if (type === "JSXAttribute" && typeof value?.value === "string") {
+    const string = value.value;
+    return string.includes("\\")
+      ? [value.extra?.raw, value.raw, `"${string}"`, `'${string}'`]
+      : [];
+  }
+  const regExp = type === "RegExpLiteral" ? node : node.regex;
+  if (regExp || value instanceof RegExp) {
+    const { pattern, flags } = regExp || {};
+    return [
+      extra?.raw,
+      raw,
+      regExp ? `/${pattern}/${flags || ""}` : `${value}`,
+    ];
+  }
+  return [];
+}
+
+// If one of these literals starts at this position, returns where it ends, and
+// removes it from the list, because each of them occurs only once.
+function findLiteralEnd(
+  text: string,
+  start: number,
+  literals: SpecialLiteral[],
+  isAfterTag: boolean,
+): number | null {
+  for (const [index, { isJSXText, texts }] of literals.entries()) {
+    for (const chars of texts) {
+      if (isJSXText ? !isAfterTag : text.charAt(start) !== chars[0]) continue;
+      let end = start;
+      const matches = chars.every((char) => {
+        while (/\s/.test(text.charAt(end))) end++;
+        return text.charAt(end++) === char;
+      });
+      if (matches && (!isJSXText || /^\s*[<{]/.test(text.slice(end)))) {
+        literals.splice(index, 1);
+        return end;
+      }
     }
   }
-  if (last) {
-    return types.namedTypes.Comment.check(last)
-      ? { start, isLine: isLineComment(last) }
-      : null;
-  }
-  if (code.endsWith(";")) {
-    // The printer can add a semicolon after a //-style comment, which makes it
-    // part of the comment, as in `export const a = b;// c;`.
-    const comment = findLastComment(code.slice(0, -1), commentsAndRegExps);
-    return comment?.isLine ? comment : null;
-  }
   return null;
-}
-
-function isLineComment(node: any) {
-  return node.type === "Line" || node.type === "CommentLine";
-}
-
-function getPossibleTexts(node: any): string[] {
-  if (types.namedTypes.Comment.check(node)) {
-    return [isLineComment(node) ? `//${node.value}` : `/*${node.value}*/`];
-  }
-  const { value, pattern, flags, extra } = node;
-  return value instanceof RegExp
-    ? [String(value), node.raw || ""]
-    : [`/${pattern}/${flags || ""}`, extra?.raw || ""];
-}
-
-// If the code ends with this comment or regular expression, returns the index
-// where it starts, or else the length of the code. The whitespace is ignored,
-// because comments can be printed with a different indentation.
-function findStart(code: string, text: string) {
-  let start = code.length;
-  for (const char of text.replace(/\s+/g, "").split("").reverse()) {
-    do start--;
-    while (/\s/.test(code.charAt(start)));
-    if (code.charAt(start) !== char) return code.length;
-  }
-  // The whitespace does matter within `//`, `/*` and `*/`, and a //-style
-  // comment ends with the line.
-  const isSame =
-    code.startsWith(text.slice(0, 2), start) &&
-    !(text.startsWith("/*") && !code.endsWith("*/")) &&
-    !(text.startsWith("//") && code.includes("\n", start));
-  return isSame ? start : code.length;
 }
 
 // Returns the statement or declaration that this one ends with, if any.

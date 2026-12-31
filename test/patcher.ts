@@ -1124,6 +1124,22 @@ describe("statements moved within a line", function () {
       (program) => swap(program.body[0].body),
       "{ b = function () { /*]c*/ } || /[/*]c*/; a(); }",
     ],
+    // Strings and templates can end like a comment too.
+    [
+      '{ a(); b = function () { // c"\n } && "// c" }',
+      (program) => swap(program.body[0].body),
+      '{ b = function () { // c"\n } && "// c"; a(); }',
+    ],
+    [
+      "{ a(); b = function () { // c}`\n } && `${`}`}// c}` }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { // c}`\n } && `${`}`}// c}`; a(); }",
+    ],
+    [
+      "{ a(); b = ['// c', 'd'// c'\n] || 'd'// c'\n }",
+      (program) => swap(program.body[0].body),
+      "{ b = ['// c', 'd'// c'\n] || 'd';// c'\n a();\n }",
+    ],
     // The comment is moved together with the line break after it.
     [
       "{ a(); /* c */\nb() }",
@@ -1195,7 +1211,7 @@ describe("statements moved within a line", function () {
     });
   }
 
-  const membersAndDeclarations: [string, string, string[]][] = [
+  const casesByParser: [string, string, string[]][] = [
     ['"a"; "b"', '"b"; "a";', ["babel", "flow", "typescript"]],
     [
       "class A { a = 1; b = 2 }",
@@ -1237,9 +1253,20 @@ describe("statements moved within a line", function () {
       "opaque type B = string; opaque type A = number;",
       ["flow"],
     ],
+    // None of the text is a comment, and the backslash is not an escape.
+    [
+      "a(); b = <a c='\\'>it's // d</a>",
+      "b = <a c='\\'>it's // d</a>; a();",
+      ["babel", "flow"],
+    ],
+    [
+      "a(); b = <a>// c</a> || <a/>// c {\n",
+      "b = <a>// c</a> || <a/>;// c {\n a();\n",
+      ["babel", "flow"],
+    ],
   ];
 
-  for (const [source, expected, parserNames] of membersAndDeclarations) {
+  for (const [source, expected, parserNames] of casesByParser) {
     it(`keeps them apart in ${source}`, function () {
       for (const parserName of parserNames) {
         const parser = require("../parsers/" + parserName);
