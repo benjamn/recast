@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.25.5](https://github.com/benjamn/recast/compare/v0.25.4...v0.25.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **parser:** don't fail on comments after the last token ([#1609](https://github.com/benjamn/recast/issues/1609)) ([5ae6218](https://github.com/benjamn/recast/commit/5ae621821f0d8428fe2e108383ad0213cd55dccd))
+* **printer:** keep the label of a commented break or continue ([#1608](https://github.com/benjamn/recast/issues/1608)) ([61ee1bc](https://github.com/benjamn/recast/commit/61ee1bcf0ed013fdbcbffb5ac8ac4c664e4a8a6a))
+* **printer:** print built regular expression literals ([#1604](https://github.com/benjamn/recast/issues/1604)) ([17efcca](https://github.com/benjamn/recast/commit/17efcca4f9ab98055039fd4e80b7c5cceac463cd))
+* **printer:** print the variables of `declare var` from flow-parser ([#1610](https://github.com/benjamn/recast/issues/1610)) ([e743deb](https://github.com/benjamn/recast/commit/e743deb00119496661b1da3e904b719565de32a4))
+
 ## [0.25.4](https://github.com/benjamn/recast/compare/v0.25.3...v0.25.4) (2026-12-29)
 
 

@@ -2,6 +2,7 @@ import assert from "assert";
 import fs from "fs";
 import path from "path";
 import { fromString, concat, countSpaces, Lines } from "../lib/lines";
+import { parse } from "../lib/parser";
 import { EOL as eol } from "os";
 import { namedTypes } from "ast-types";
 
@@ -534,6 +535,77 @@ describe("lines", function () {
         },
       );
     });
+  });
+
+  it("GuessTabWidth ignores the lines inside block comments", function () {
+    const jsdoc = [
+      "/**",
+      " * Returns x.",
+      " * @param {number} x",
+      " */",
+      "function identity(x) {",
+      "  return x;",
+      "}",
+    ];
+    const header = [
+      "/*",
+      " Copyright",
+      "",
+      " License",
+      "*/",
+      "/* single line */ function identity(x) {",
+      "    return x;",
+      "}",
+    ];
+    // The comment that stays open is the second one on its first line.
+    const twoComments = [
+      "/* first */ /* second",
+      " * more",
+      " * more",
+      " */",
+      "function f() {",
+      "    return 1;",
+      "}",
+    ];
+    for (const [source, tabWidth] of [
+      [jsdoc, 2],
+      [header, 4],
+      [twoComments, 4],
+    ] as const) {
+      const ast = parse(source.join(eol));
+      assert.strictEqual(ast.loc.lines.guessTabWidth(), tabWidth);
+    }
+
+    // A /* at the start of a line inside a template literal, a continued
+    // string or JSX text is not a comment, so the code after it still counts.
+    const template = [
+      "const marker = `",
+      "/*",
+      "`;",
+      "function f() {",
+      "    return 1;",
+      "}",
+    ];
+    const continued = [
+      'const marker = "a\\',
+      "/*\\",
+      '";',
+      "function f() {",
+      "    return 1;",
+      "}",
+    ];
+    const jsxText = [
+      "const element = <div>",
+      "/*",
+      "</div>;",
+      "function f() {",
+      "    return 1;",
+      "}",
+    ];
+    for (const source of [template, continued, jsxText]) {
+      const ast = parse(source.join(eol));
+      assert.strictEqual(ast.loc.lines.guessTabWidth(), 4);
+    }
   });
 
   it("ExoticWhitespace", function () {
