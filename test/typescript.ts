@@ -321,7 +321,7 @@ describe("TypeScript", function () {
 
     check(["declare namespace D3 {", "  export const f: number;", "}"]);
 
-    check(["declare function foo<K, V>(arg: T = getDefault()): R"]);
+    check(["declare function foo<K, V>(arg: T = getDefault()): R;"]);
 
     check([
       "class Animal {",
@@ -380,6 +380,10 @@ describe("TypeScript", function () {
       "static #size!: number;",
       "abstract override getSize(): number;",
       "static readonly [name: string]: number;",
+      "private static accessor size = 5;",
+      "protected override accessor size!: number;",
+      "abstract accessor size: number;",
+      "accessor #size: number = 0;",
     ].forEach((member) => {
       it(`prints ${member}`, function () {
         const code = ["abstract class A extends B {", `  ${member}`, "}"].join(
@@ -391,6 +395,26 @@ describe("TypeScript", function () {
     });
   });
 
+  it("reprints a changed accessor field", function () {
+    const code = [
+      "class Counter {",
+      "  @observable   accessor count: number = 0;",
+      "  accessor    label = 'none';",
+      "}",
+    ].join(eol);
+    const ast = recast.parse(code, { parser });
+    ast.program.body[0].body.body[0].value = types.builders.numericLiteral(1);
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class Counter {",
+        "  @observable   accessor count: number = 1;",
+        "  accessor    label = 'none';",
+        "}",
+      ].join(eol),
+    );
+  });
+
   it("keeps the semicolon after a changed index signature of a class", function () {
     const code = "class A { static [name: string]: number; size = 5; }";
     const ast = recast.parse(code, { parser });
@@ -398,6 +422,34 @@ describe("TypeScript", function () {
     assert.strictEqual(
       recast.print(ast).code,
       "class A { [name: string]: number; size = 5; }",
+    );
+  });
+
+  it("prints a semicolon after declarations without a body", function () {
+    [
+      "function f(a: string): void;",
+      "declare function f(): string;",
+      "export function f(): string;",
+      'declare module "x";',
+      "export = f;",
+    ].forEach((statement) => {
+      const code = [statement, "(function() {})();"].join(eol);
+      const ast = recast.parse(code, { parser });
+      assert.strictEqual(recast.prettyPrint(ast).code, code);
+    });
+  });
+
+  it("keeps the semicolon of a changed overload", function () {
+    const ast = recast.parse(
+      "declare module 'x' { function f(a: string): void; const c: 1; }",
+      { parser },
+    );
+    ast.program.body[0].body.body[0].params.push(
+      recast.types.builders.identifier("b"),
+    );
+    assert.strictEqual(
+      recast.print(ast).code,
+      "declare module 'x' { function f(a: string, b): void; const c: 1; }",
     );
   });
 

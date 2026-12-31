@@ -65,7 +65,7 @@ describe("Babel", function () {
     check([
       "var a: {| numVal: number |};", // exact
       "const bar1 = (x: number): string => {};",
-      "declare module.exports: { foo: string }", // DeclareModuleExports
+      "declare module.exports: { foo: string };", // DeclareModuleExports
       "type Maybe<T> = _Maybe<T, *>;", // ExistentialTypeParam
       // 'declare class B { foo: () => number }', // interesting failure ref https://github.com/babel/babel/pull/3663
       "declare function foo(): number;",

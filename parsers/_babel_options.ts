@@ -28,6 +28,7 @@ export default function getBabelOptions(
       "classProperties",
       "classStaticBlock",
       "decimal",
+      "decoratorAutoAccessors",
       "decorators-legacy",
       "doExpressions",
       "dynamicImport",
