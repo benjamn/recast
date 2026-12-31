@@ -1152,7 +1152,7 @@ function genericPrintNoParens(
         return jsxAttributeStr(path, options);
       }
       return fromString(
-        getPossibleRaw(n) ||
+        (canReuseString(n, path.getParentNode()) && getPossibleRaw(n)) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
         options,
       );

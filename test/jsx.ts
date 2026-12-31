@@ -2,6 +2,7 @@
 
 import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
+import { prettyPrint } from "../main";
 import assert from "assert";
 import * as types from "ast-types";
 
@@ -399,6 +400,28 @@ for (const { title, parser } of [
     );
   });
 }
+
+it("prints JSX attribute strings with extra.raw moved into JavaScript (Esprima)", function () {
+  const source = `<b title="Save &amp; close" plain='a b' keep="&#38;" />`;
+  const ast = parse(source, {
+    parser: require("../parsers/esprima"),
+  });
+  const printer = new Printer();
+  assert.strictEqual(printer.print(ast).code, source);
+
+  const [title, plain, keep] =
+    ast.program.body[0].expression.openingElement.attributes;
+  for (const { value } of [title, plain, keep]) {
+    value.extra = { raw: value.raw, rawValue: value.value };
+  }
+
+  for (const attribute of [title, plain]) {
+    attribute.value = types.builders.jsxExpressionContainer(attribute.value);
+  }
+  const expected = `<b title={"Save & close"} plain={'a b'} keep="&#38;" />`;
+  assert.strictEqual(printer.print(ast).code, expected);
+  assert.strictEqual(prettyPrint(ast).code, expected + ";");
+});
 
 it("prints JSX attribute strings with line breaks moved into JavaScript", function () {
   const ast = parse('<b lines="a\n b" />', {
