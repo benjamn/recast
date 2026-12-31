@@ -627,6 +627,18 @@ export function isEnumPart(node: any) {
   return /^Enum\w*(Body|Member)$/.test(node.type);
 }
 
+// Flow enum members are not Nodes to ast-types, so the immediate stack
+// container identifies this literal-only role even when a parent is skipped.
+export function isFlowEnumInitializer(
+  path: FastPathInstance,
+  depth = path.stack.length - 1,
+) {
+  const container = path.stack[depth - 2];
+  return (
+    path.stack[depth - 1] === "init" && !!container && isEnumPart(container)
+  );
+}
+
 // Whether an arrow function can be printed as `a => a` instead of
 // `(a) => a`.
 export function canOmitArrowParens(node: any) {

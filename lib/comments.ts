@@ -13,6 +13,7 @@ import {
   isExportDeclaration,
   isCommentToken,
   isEnumPart,
+  isFlowEnumInitializer,
   isShorthandProperty,
 } from "./util";
 
@@ -561,7 +562,19 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     // If the comment is a //-style comment and indented more
     // deeply than the node itself, reconsider it as trailing.
     (comment.type === "Line" || comment.type === "CommentLine") &&
-    comment.loc.start.column > fn.loc!.start.column
+    comment.loc.start.column > fn.loc!.start.column &&
+    // A line comment after an opening call delimiter belongs with its contents.
+    !(
+      en?.type === "CallExpression" &&
+      lines
+        .sliceString(
+          indexOfFirstLeadingComment === 0
+            ? pn.loc!.end
+            : tiesToBreak[indexOfFirstLeadingComment - 1].loc.end,
+          comment.loc.start,
+        )
+        .includes("(")
+    )
   ) {
     if (betweenStatements) {
       const previousEnd =
@@ -578,16 +591,22 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
   if (indexOfFirstLeadingComment) {
     const { enclosingNode } = tiesToBreak[indexOfFirstLeadingComment - 1];
 
-    if (
-      enclosingNode?.type === "CallExpression" &&
-      !lines
-        .sliceString(
-          tiesToBreak[indexOfFirstLeadingComment - 1].loc.end,
-          fn.loc!.start,
-        )
-        .includes(")")
-    ) {
-      --indexOfFirstLeadingComment;
+    if (enclosingNode?.type === "CallExpression") {
+      let gapStart = tiesToBreak[indexOfFirstLeadingComment - 1].loc.end;
+      const hasClosingParen = tiesToBreak
+        .slice(indexOfFirstLeadingComment)
+        .some((comment) => {
+          const gap = lines.sliceString(gapStart, comment.loc.start);
+          gapStart = comment.loc.end;
+          return gap.includes(")");
+        });
+      // Comment contents may contain delimiters that do not close the call.
+      if (
+        !hasClosingParen &&
+        !lines.sliceString(gapStart, fn.loc!.start).includes(")")
+      ) {
+        --indexOfFirstLeadingComment;
+      }
     }
   }
 
@@ -720,11 +739,14 @@ function isExpressionPosition(path: FastPathInstance) {
   }
   // Expression nodes can also occur in name-only roles: identifiers may be
   // bindings, and literals may be property keys or static module sources.
+  const name = path.getName();
+  if (isFlowEnumInitializer(path)) {
+    return false;
+  }
   const parent = path.getParentNode();
   if (!parent) {
     return true;
   }
-  const name = path.getName();
   if (
     (name === "moduleReference" && n.TSImportEqualsDeclaration.check(parent)) ||
     (name === "expression" && n.TSExternalModuleReference.check(parent))

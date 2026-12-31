@@ -2231,3 +2231,126 @@ describe("distinct cast boundaries", function () {
     }
   }
 });
+
+describe("casts with comment delimiters and literal-only slots", function () {
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "babel-ts",
+    "flow",
+    "typescript",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+    for (const inside of [
+      "/* inside ) */",
+      "// inside )\n",
+      "/* first */ /* second ) */",
+      "/* inside ( */",
+    ]) {
+      it(parserName + " ignores parentheses in " + inside, function () {
+        const source = "fn(/** @type {number} */ (" + inside + " value));";
+        const ast = recast.parse(source, { parser });
+        const value = ast.program.body[0].expression.arguments[0];
+        assert.ok(
+          value.comments.some(
+            (comment: any) =>
+              comment.leading && comment.value.includes("@type"),
+          ),
+        );
+        assert.strictEqual(recast.print(ast).code, source);
+        value.name = "renamed";
+        assert.strictEqual(
+          recast.print(ast).code,
+          source.replace("value", "renamed"),
+        );
+        const output = recast.prettyPrint(ast).code;
+        assert.match(output, /fn\(\s*\/\*\* @type \{number\} \*\/\s*\(/);
+        recast.parse(output, { parser });
+      });
+    }
+  }
+
+  for (const parserName of ["flow", "babel"]) {
+    const parser = require("../parsers/" + parserName);
+    for (const [kind, literal] of [
+      ["number", "7"],
+      ["boolean", "true"],
+      ["string", '"hello"'],
+    ]) {
+      it(
+        parserName + " keeps a moved " + kind + " enum initializer bare",
+        function () {
+          const source = recast.parse(
+            "const x = /** @type {*} */ (" + literal + ");",
+            {
+              parser,
+            },
+          );
+          const value = source.program.body[0].declarations[0].init;
+          const target = recast.parse(
+            "enum E of " + kind + " { A = " + literal + ", }",
+            {
+              parser,
+            },
+          );
+          target.program.body[0].body.members[0].init = value;
+          for (const method of ["print", "prettyPrint"] as const) {
+            const roots =
+              method === "prettyPrint"
+                ? [target, target.program.body[0].body.members[0]]
+                : [target];
+            for (const root of roots) {
+              const output = recast[method](root).code;
+              assert.doesNotMatch(output, /@type \{\*\} \*\/\s*\(/);
+              const parsed = recast.parse(
+                root === target
+                  ? output
+                  : "enum E of " + kind + " { " + output + " }",
+                { parser },
+              );
+              assert.strictEqual(
+                parsed.program.body[0].body.members[0].init.value,
+                value.value,
+              );
+            }
+            // The same located literal still needs its cast in an expression slot.
+            const root = b.program([b.expressionStatement(value)]);
+            const expression = recast[method](root).code;
+            assert.match(expression, /@type \{\*\} \*\/\s*\(/);
+            recast.parse(expression, { parser });
+          }
+        },
+      );
+    }
+  }
+
+  for (const parserName of ["babel-ts", "typescript"]) {
+    const parser = require("../parsers/" + parserName);
+    for (const literal of ["7", '"hello"']) {
+      it(
+        parserName +
+          " keeps casts in TypeScript enum initializer expressions " +
+          literal,
+        function () {
+          const source = recast.parse(
+            "const x = /** @type {*} */ (" + literal + ");",
+            {
+              parser,
+            },
+          );
+          const value = source.program.body[0].declarations[0].init;
+          const target = recast.parse("enum E { A = " + literal + " }", {
+            parser,
+          });
+          target.program.body[0].members[0].initializer = value;
+          for (const method of ["print", "prettyPrint"] as const) {
+            const output = recast[method](target).code;
+            assert.match(output, /@type \{\*\} \*\/\s*\(/);
+            recast.parse(output, { parser });
+          }
+        },
+      );
+    }
+  }
+});
