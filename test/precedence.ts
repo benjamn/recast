@@ -1128,6 +1128,23 @@ describe("operator precedence", function () {
     });
   });
 
+  it("prints negative zero as zero only for noncomputed keys", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse(
+        "const obj = { 0: 1, [0]: 2 }; class C { 0() {} }",
+        { parser },
+      );
+      const [variable, cls] = ast.program.body;
+      const props = variable.declarations[0].init.properties;
+      props[0].key.value = props[1].key.value = cls.body.body[0].key.value = -0;
+      [recast.print, recast.prettyPrint].forEach((print) => {
+        const code = print(ast).code;
+        assert.ok(code.includes("[-0]"));
+        recast.parse(code, { parser });
+      });
+    });
+  });
+
   it("preserves the sign when zero is changed in place", function () {
     [recastBabelParser, parsers.acorn].forEach((parser) => {
       const ast = recast.parse("1 / 0;", { parser });

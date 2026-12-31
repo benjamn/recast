@@ -1121,18 +1121,18 @@ function genericPrintNoParens(
 
     case "RegExpLiteral": // Babel 6 Literal split
       return fromString(
-        getPossibleRaw(n) || `/${n.pattern}/${n.flags || ""}`,
+        getPossibleRaw(n, path) || `/${n.pattern}/${n.flags || ""}`,
         options,
       );
 
     case "BigIntLiteral": // Babel 7 Literal split
-      return fromString(getPossibleRaw(n) || n.value + "n", options);
+      return fromString(getPossibleRaw(n, path) || n.value + "n", options);
 
     case "NumericLiteral": // Babel 6 Literal Split
-      return fromString(getPossibleRaw(n) || n.value, options);
+      return fromString(getPossibleRaw(n, path) || n.value, options);
 
     case "DecimalLiteral":
-      return fromString(getPossibleRaw(n) || n.value + "m", options);
+      return fromString(getPossibleRaw(n, path) || n.value + "m", options);
 
     case "StringLiteral":
       if (namedTypes.JSXAttribute.check(path.getParentNode())) {
@@ -1149,7 +1149,7 @@ function genericPrintNoParens(
         return jsxAttributeStr(path, options);
       }
       return fromString(
-        getPossibleRaw(n) ||
+        getPossibleRaw(n, path) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
         options,
       );
@@ -1159,7 +1159,7 @@ function genericPrintNoParens(
 
     case "DirectiveLiteral": // Babel 6
       return fromString(
-        getPossibleRaw(n) || nodeStr(n.value, options),
+        getPossibleRaw(n, path) || nodeStr(n.value, options),
         options,
       );
 
@@ -2187,7 +2187,7 @@ function genericPrintNoParens(
     case "BigIntLiteralTypeAnnotation":
       return fromString(
         // Babel has the source text in `extra`.
-        n.raw || getPossibleRaw(n) || n.value + "n",
+        n.raw || getPossibleRaw(n, path) || n.value + "n",
         options,
       );
 
@@ -3783,12 +3783,18 @@ function getPossibleRaw(
     | types.namedTypes.RegExpLiteral
     | types.namedTypes.BigIntLiteral
     | types.namedTypes.DecimalLiteral,
+  path: FastPathInstance,
 ): string | void {
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
   // Both raw-value comparisons and string conversion lose the sign of zero.
-  if (Object.is(value, -0)) return "-0";
+  if (Object.is(value, -0)) {
+    // A noncomputed property name cannot contain a unary minus.
+    return path.getName() === "key" && !path.getParentNode()?.computed
+      ? "0"
+      : "-0";
+  }
 
   if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
     return extra.raw;
