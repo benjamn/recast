@@ -560,6 +560,7 @@ function printLeadingComment(
 function printTrailingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
+  afterLineComment: boolean,
 ) {
   const comment = commentPath.getValue();
   n.Comment.assert(comment);
@@ -573,15 +574,19 @@ function printTrailingComment(
     const fromPos = lines.skipSpaces(loc.start, true) || lines.firstPos();
     const leadingSpace = lines.slice(fromPos, loc.start);
 
-    if (leadingSpace.length === 1) {
+    if (leadingSpace.length === 1 && !afterLineComment) {
       // If the leading space contains no newlines, then we want to
       // preserve it exactly as we found it. In JSX, it would be text.
       if (!isInJSX) parts.push(leadingSpace);
     } else {
       // If the leading space contains newlines, then replace it
-      // with just that many newlines, sans all other spaces.
-      parts.push(new Array(leadingSpace.length).join("\n"));
+      // with just that many newlines, sans all other spaces. After a
+      // //-style comment, there has to be at least one.
+      parts.push(new Array(Math.max(leadingSpace.length, 2)).join("\n"));
     }
+  } else if (afterLineComment) {
+    // On the line of a //-style comment, this one would become a part of it.
+    parts.push("\n");
   }
 
   parts.push(
@@ -645,7 +650,9 @@ export function printComments(
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
-      trailingParts.push(printTrailingComment(commentPath, print));
+      trailingParts.push(
+        printTrailingComment(commentPath, print, endsWithLineComment),
+      );
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");
