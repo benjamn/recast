@@ -3,7 +3,9 @@ import * as linesModule from "./lines";
 import * as types from "ast-types";
 const Printable = types.namedTypes.Printable;
 const ArrowFunctionExpression = types.namedTypes.ArrowFunctionExpression;
+const BreakStatement = types.namedTypes.BreakStatement;
 const Comment = types.namedTypes.Comment;
+const ContinueStatement = types.namedTypes.ContinueStatement;
 const Expression = types.namedTypes.Expression;
 const FlowType = types.namedTypes.FlowType;
 const NewExpression = types.namedTypes.NewExpression;
@@ -267,6 +269,18 @@ function canReuseFunctionType(path: FastPathInstance, orig: any) {
   );
 }
 
+// The source of the `this` parameter of a Flow function type starts with the
+// word this, which is not in its node, so it can't be used for another
+// parameter, or the other way around.
+function canReuseFunctionTypeParam(path: FastPathInstance, orig: any) {
+  const typeLoc = orig.typeAnnotation?.loc;
+  const wasThis =
+    !orig.name &&
+    Boolean(typeLoc) &&
+    comparePos(orig.loc.start, typeLoc.start) < 0;
+  return wasThis === (path.getName() === "this");
+}
+
 // Leave decorators and their comments out of the source of a class, along with
 // the spaces after them. Where they sat between two tokens, as in
 // `abstract/* 1 */class`, a single space keeps those tokens apart.
@@ -320,6 +334,13 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   if (
     types.namedTypes.FunctionTypeAnnotation.check(node) &&
     !canReuseFunctionType(path, orig)
+  ) {
+    return;
+  }
+
+  if (
+    types.namedTypes.FunctionTypeParam.check(node) &&
+    !canReuseFunctionTypeParam(path, orig)
   ) {
     return;
   }
@@ -449,13 +470,29 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
-      newLines = separateFromRestOfLine(
+      newLines = addMissingSemicolon(
         lines,
         loc.end,
         reprint.newPath,
         newLines,
         innerReprints,
       );
+
+      // Where code follows on the same line, keep it out of the comment.
+      // Past the end of origLoc, that code isn't part of what is printed here.
+      const next = lines.skipSpaces(loc.end);
+      if (
+        next?.line === loc.end.line &&
+        comparePos(next, origLoc.end) < 0 &&
+        endsWithLineComment(newNode, newLines)
+      ) {
+        const indent = lines.getIndentAt(oldNode.loc.start.line);
+        patcher.replace(
+          { start: oldNode.loc.start, end: next },
+          linesModule.concat([newLines, "\n", " ".repeat(indent)]),
+        );
+        return;
+      }
 
       patcher.replace(oldNode.loc, newLines);
     });
@@ -475,6 +512,36 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     return patchedLines;
   };
+}
+
+// Whether what was printed for a node ends in one of its //-style comments.
+// Many kinds of nodes can end in the comment of a node within them.
+function endsWithLineComment(node: any, lines: Lines) {
+  // Printing may turn the tabs of a comment into spaces.
+  const squash = (text: string) => text.replace(/\s+/g, "");
+  const lastLine = squash(
+    lines.slice({ line: lines.length, column: 0 }).toString(),
+  );
+  let found = false;
+  if (lastLine.includes("//")) {
+    types.visit(node, {
+      visitComment(path) {
+        const { type, leading, value } = path.value;
+        // A line break follows a leading comment.
+        if (!leading && (type === "Line" || type === "CommentLine")) {
+          const text = "//" + squash(value);
+          const index = lastLine.lastIndexOf(text);
+          // Only semicolons and block comments may follow, or the text is
+          // that of a string, for example.
+          found ||=
+            index >= 0 &&
+            /^(;|\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
+        }
+        return false;
+      },
+    });
+  }
+  return found;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {
@@ -580,10 +647,9 @@ function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
 }
 
 // A statement or class member that was at the end of a line or block may have no
-// semicolon, or a //-style comment after it. If it is moved to the place of one
-// with more code after it on the same line, as in `{ a(); b() }`, this adds what
-// is missing in between.
-function separateFromRestOfLine(
+// semicolon. If it is moved to the place of one with more code after it on the
+// same line, as in `{ a(); b() }`, this adds the semicolon.
+function addMissingSemicolon(
   oldLines: Lines,
   oldEnd: Pos,
   newPath: FastPathInstance,
@@ -626,33 +692,27 @@ function separateFromRestOfLine(
     last = next;
   }
 
-  const text = newLines.toString({ lineTerminator: "\n" });
-  const { code, endsWithLineComment } = splitTrailingComments(text, node);
+  if (!needsSemicolon(last) || /^[;,}]/.test(restOfLine)) {
+    return newLines;
+  }
 
-  const parts: (string | Lines)[] = [newLines];
-  if (
-    needsSemicolon(last) &&
-    !code.endsWith(";") &&
-    !/^[;,}]/.test(restOfLine)
-  ) {
-    const [restOfCodeLine, ...linesBelow] = text.slice(code.length).split("\n");
-    const line = newLines.length - linesBelow.length;
-    const codeEnd = {
-      line,
-      column: newLines.getLineLength(line) - restOfCodeLine.length,
-    };
-    parts.splice(
-      0,
-      1,
-      newLines.slice(newLines.firstPos(), codeEnd),
-      ";",
-      newLines.slice(codeEnd),
-    );
+  const text = newLines.toString({ lineTerminator: "\n" });
+  const code = removeTrailingComments(text, node);
+  if (code.endsWith(";")) {
+    return newLines;
   }
-  if (endsWithLineComment && newLines.getLineLength(newLines.length) > 0) {
-    parts.push("\n");
-  }
-  return parts.length > 1 ? linesModule.concat(parts) : newLines;
+
+  const [restOfCodeLine, ...linesBelow] = text.slice(code.length).split("\n");
+  const line = newLines.length - linesBelow.length;
+  const codeEnd = {
+    line,
+    column: newLines.getLineLength(line) - restOfCodeLine.length,
+  };
+  return linesModule.concat([
+    newLines.slice(newLines.firstPos(), codeEnd),
+    ";",
+    newLines.slice(codeEnd),
+  ]);
 }
 
 // Whitespace, comments, strings or else a single character.
@@ -666,7 +726,7 @@ const templateTextExp = /[^`\\$]*(?:(?:\\[^]|\$(?!\{))[^`\\$]*)*(?:`|\$\{)?/y;
 // belong to any of the nodes that end there, as in `if (a) b(); /* c */`. Only a
 // scan from the start can tell them from the end of a string, a template or a
 // regular expression with the same text.
-function splitTrailingComments(text: string, node: any) {
+function removeTrailingComments(text: string, node: any) {
   const literals = getSpecialLiterals(node);
   const braces: string[] = [];
   let pos = 0;
@@ -678,20 +738,16 @@ function splitTrailingComments(text: string, node: any) {
   };
 
   let codeEnd = 0;
-  let endsWithLineComment = false;
   while (pos < text.length) {
     const isAfterTag = pos === codeEnd && /[>}]/.test(text.charAt(pos - 1));
     const literalEnd = findLiteralEnd(text, pos, literals, isAfterTag);
     if (literalEnd) {
       pos = codeEnd = literalEnd;
-      endsWithLineComment = false;
       continue;
     }
 
     const token = next(tokenExp);
-    if (/^\s/.test(token)) continue;
-    endsWithLineComment = token.startsWith("//");
-    if (endsWithLineComment || token.startsWith("/*")) continue;
+    if (/^(\s|\/\/|\/\*)/.test(token)) continue;
 
     if (token === "{") {
       braces.push(token);
@@ -700,7 +756,7 @@ function splitTrailingComments(text: string, node: any) {
     }
     codeEnd = pos;
   }
-  return { code: text.slice(0, codeEnd), endsWithLineComment };
+  return text.slice(0, codeEnd);
 }
 
 interface SpecialLiteral {
@@ -766,9 +822,12 @@ function findLiteralEnd(
   literals: SpecialLiteral[],
   isAfterTag: boolean,
 ): number | null {
+  const isComment = /^\/[/*]/.test(text.slice(start, start + 2));
   for (const [index, { isJSXText, texts }] of literals.entries()) {
     for (const chars of texts) {
-      if (isJSXText ? !isAfterTag : text.charAt(start) !== chars[0]) continue;
+      if (isJSXText ? !isAfterTag : isComment || text[start] !== chars[0]) {
+        continue;
+      }
       let end = start;
       const matches = chars.every((char) => {
         while (/\s/.test(text.charAt(end))) end++;
@@ -1409,6 +1468,16 @@ function findReprintsWithin(
   if (
     reprints.length > originalReprintCount &&
     ReturnStatement.check(newPath.getNode())
+  ) {
+    return false;
+  }
+
+  // A new comment on the label of a break or continue has the same problem.
+  if (
+    (BreakStatement.check(newNode) || ContinueStatement.check(newNode)) &&
+    newNode.label &&
+    oldNode.label &&
+    hasNewComments(newNode.label, oldNode.label)
   ) {
     return false;
   }

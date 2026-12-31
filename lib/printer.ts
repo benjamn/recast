@@ -499,7 +499,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ")",
-        path.call(print, "returnType"),
+        printReturnType(path, print),
       );
 
       if (n.body) {
@@ -534,7 +534,7 @@ function genericPrintNoParens(
           "(",
           printFunctionParams(path, options, print),
           ")",
-          path.call(print, "returnType"),
+          printReturnType(path, print),
         );
       }
 
@@ -1123,7 +1123,7 @@ function genericPrintNoParens(
 
     case "RegExpLiteral": // Babel 6 Literal split
       return fromString(
-        getPossibleRaw(n) || `/${n.pattern}/${n.flags || ""}`,
+        `/${getRegExpSource(n.pattern, n.flags)}/${n.flags || ""}`,
         options,
       );
 
@@ -1385,16 +1385,10 @@ function genericPrintNoParens(
     }
 
     case "BreakStatement":
-      parts.push("break");
-      if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
-      return concat(parts);
+      return printJump("break", path, print);
 
     case "ContinueStatement":
-      parts.push("continue");
-      if (n.label) parts.push(" ", path.call(print, "label"));
-      parts.push(";");
-      return concat(parts);
+      return printJump("continue", path, print);
 
     case "LabeledStatement":
       return concat([
@@ -1735,6 +1729,14 @@ function genericPrintNoParens(
         );
       }
 
+      if (n.mixins && n.mixins.length > 0) {
+        // DeclareClass only
+        parts.push(
+          " mixins ",
+          fromString(", ").join(path.map(print, "mixins")),
+        );
+      }
+
       if (n["implements"] && n["implements"].length > 0) {
         parts.push(
           " implements ",
@@ -1817,7 +1819,7 @@ function genericPrintNoParens(
       if (n.typeAnnotation) {
         // In `declare function f(): void`, the type follows the name directly.
         if (!namedTypes.DeclareFunction.check(path.getParentNode(1))) {
-          parts.push(": ");
+          parts.push(hasExtendsBound(path.getParentNode()) ? "extends " : ": ");
         }
         parts.push(path.call(print, "typeAnnotation"));
         return concat(parts);
@@ -1920,6 +1922,7 @@ function genericPrintNoParens(
       return printFlowDeclaration(path, [
         "function ",
         path.call(print, "id"),
+        n.predicate ? concat([" ", path.call(print, "predicate")]) : "",
         ";",
       ]);
 
@@ -1939,7 +1942,15 @@ function genericPrintNoParens(
       ]);
 
     case "DeclareVariable":
-      return printFlowDeclaration(path, ["var ", path.call(print, "id"), ";"]);
+      return printFlowDeclaration(path, [
+        n.kind || "var",
+        " ",
+        // flow-parser stores the variables like those of a VariableDeclaration.
+        n.declarations
+          ? fromString(", ").join(path.map(print, "declarations"))
+          : path.call(print, "id"),
+        ";",
+      ]);
 
     case "DeclareExportDeclaration":
       return concat(["declare ", printExportDeclaration(path, options, print)]);
@@ -2055,7 +2066,10 @@ function genericPrintNoParens(
     }
 
     case "FunctionTypeParam": {
-      const name = path.call(print, "name");
+      const name =
+        path.getName() === "this"
+          ? fromString("this")
+          : path.call(print, "name");
       parts.push(name);
       if (n.optional) {
         parts.push("?");
@@ -2271,11 +2285,28 @@ function genericPrintNoParens(
       parts.push(path.call(print, "name"));
 
       if (n.bound) {
-        // flow-parser doesn't wrap the bound in a TypeAnnotation.
-        parts.push(
-          namedTypes.TypeAnnotation.check(n.bound) ? "" : ": ",
-          path.call(print, "bound"),
-        );
+        const isExtends = hasExtendsBound(n);
+        if (isExtends) parts.push(" ");
+        if (!namedTypes.TypeAnnotation.check(n.bound)) {
+          // flow-parser doesn't wrap the bound in a TypeAnnotation.
+          parts.push(isExtends ? "extends " : ": ", path.call(print, "bound"));
+        } else if (n.usesExtendsBound) {
+          // The source of the wrapper may start with a colon.
+          parts.push(
+            path.call(
+              (boundPath: any) =>
+                printComments(boundPath, (p: any) =>
+                  // The comments are printed with this function too.
+                  p.getValue() === n.bound
+                    ? concat(["extends ", p.call(print, "typeAnnotation")])
+                    : print(p),
+                ),
+              "bound",
+            ),
+          );
+        } else {
+          parts.push(path.call(print, "bound"));
+        }
       }
 
       if (n["default"]) {
@@ -3441,6 +3472,11 @@ function printFunctionParams(
     }, "defaults");
   }
 
+  if (fun.this) {
+    // The `this` parameter of a Flow function type
+    printed.unshift(path.call(print, "this"));
+  }
+
   if (fun.rest) {
     printed.push(concat(["...", path.call(print, "rest")]));
   }
@@ -3468,6 +3504,15 @@ function printFunctionParams(
   }
 
   return joined;
+}
+
+function printReturnType(path: any, print: any): Lines {
+  const { returnType, predicate } = path.getValue();
+  const parts = [path.call(print, "returnType")];
+  if (predicate) {
+    parts.push(returnType ? " " : ": ", path.call(print, "predicate"));
+  }
+  return concat(parts);
 }
 
 function maybePrintImportAssertions(
@@ -3748,6 +3793,35 @@ function endsWithSemicolon(node: any): boolean {
   }
 }
 
+function printJump(
+  keyword: string,
+  path: FastPathInstance,
+  print: PrintFunction,
+) {
+  const { label } = path.getValue();
+  if (!label) return fromString(keyword + ";");
+
+  const labelLines = path.call(print, "label");
+  if (!hasLineBreakBeforeCode(labelLines)) {
+    return concat([keyword, " ", labelLines, ";"]);
+  }
+
+  // A line break directly after the keyword would end the statement without
+  // its label, so the comments go before the whole statement.
+  const comments = path.call(
+    (labelPath) => labelPath.map(print, "comments"),
+    "label",
+  );
+  return concat([
+    fromString("\n").join(comments),
+    "\n",
+    keyword,
+    " ",
+    label.name,
+    ";",
+  ]);
+}
+
 // Whether the comments at the start of the code contain a line break or are
 // followed by one.
 function hasLineBreakBeforeCode(lines: Lines) {
@@ -3777,12 +3851,22 @@ function swapQuotes(str: string) {
   return str.replace(/['"]/g, (m) => (m === '"' ? "'" : '"'));
 }
 
+// The pattern as it can stand between slashes. The source of a RegExp escapes
+// the "/" and line breaks of a built pattern and is "(?:)" for an empty one.
+function getRegExpSource(pattern: string, flags?: string): string {
+  try {
+    return new RegExp(pattern, flags).source;
+  } catch {
+    // Syntax this version of Node.js doesn't know.
+    return pattern || "(?:)";
+  }
+}
+
 function getPossibleRaw(
   node:
     | types.namedTypes.Literal
     | types.namedTypes.NumericLiteral
     | types.namedTypes.StringLiteral
-    | types.namedTypes.RegExpLiteral
     | types.namedTypes.BigIntLiteral
     | types.namedTypes.DecimalLiteral,
 ): string | void {
@@ -3800,6 +3884,21 @@ function getPossibleRaw(
       return raw;
     }
   }
+}
+
+// Whether a Flow type parameter is written as `T extends A`. Newer versions of
+// Flow reject `T: A`. flow-parser sets a flag. With Babel, only the source of the
+// bound tells them apart, or that of the bound it replaced if it is new.
+function hasExtendsBound(param: any): boolean {
+  if (param?.type !== "TypeParameter" || !param.bound) return false;
+  if (param.usesExtendsBound) return true;
+  if (!namedTypes.TypeAnnotation.check(param.bound)) return false;
+  const { original, loc: ownLoc }: any = param.bound;
+  // A new bound can have a `loc` from another tool, without `lines`.
+  const loc = [original?.loc, ownLoc, param.original?.bound?.loc].find(
+    (loc) => loc?.lines,
+  );
+  return loc?.lines.charAt(loc.start) === "e";
 }
 
 function jsSafeStringify(str: string) {

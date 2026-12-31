@@ -1,5 +1,6 @@
 import "./babel";
 import "./comments";
+import "./cli";
 import "./ecmascript";
 import "./identity";
 import "./jsx";

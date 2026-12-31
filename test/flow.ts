@@ -446,6 +446,130 @@ describe("type syntax", function () {
     });
   });
 
+  describe("type parameter bounds after `extends`", () => {
+    const { genericTypeAnnotation, identifier, typeAnnotation } =
+      types.builders;
+
+    Object.entries({
+      babel: require("../parsers/babel"),
+      "flow-parser": require("flow-parser"),
+    }).forEach(([name, parser]) => {
+      function edit(source: string, change: (params: any[]) => void) {
+        const ast = parse(source, { parser });
+        change(ast.program.body[0].typeParameters.params);
+        const { code } = new Printer().print(ast);
+        parse(code, { parser }); // It must be valid, too.
+        return code;
+      }
+
+      [
+        "class A<T extends B, U: C> {}",
+        "class A<T: B, U extends C> {}",
+        "class A<+T extends B=C> {}",
+        "class A<T extends () => void> {}",
+        "class A<T extends /* b */ B> {}",
+        "type A = <T extends B>(a: T) => T;",
+        "declare function f<T extends B>(a: T): T;",
+      ].forEach((source) => {
+        it(`[${name}] prints ${source}`, () => {
+          const ast = parse(source, { parser });
+          assert.strictEqual(printer.printGenerically(ast).code, source);
+        });
+      });
+
+      it(`[${name}] keeps them when the type parameter is renamed`, () => {
+        [
+          ["class A<T extends B, U> {}", "class A<New extends B, U> {}"],
+          ["class A<+T extends B> {}", "class A<+New extends B> {}"],
+          ["class A<T: B, U> {}", "class A<New: B, U> {}"],
+        ].forEach(([source, expected]) => {
+          const code = edit(source, ([param]) => (param.name = "New"));
+          assert.strictEqual(code, expected);
+        });
+      });
+
+      it(`[${name}] keeps \`extends\` when the bound is replaced`, () => {
+        const type = genericTypeAnnotation(identifier("New"), null);
+        const replaceBound = (param: any) => {
+          const isWrapped = param.bound.type === "TypeAnnotation";
+          param.bound = isWrapped ? typeAnnotation(type) : type;
+        };
+        [
+          ["class A<T extends B, U> {}", "class A<T extends New, U> {}"],
+          ["class A<T: B, U> {}", "class A<T: New, U> {}"],
+        ].forEach(([source, expected]) => {
+          const code = edit(source, ([param]) => replaceBound(param));
+          assert.strictEqual(code, expected);
+
+          const renamed = edit(source, ([param]) => {
+            replaceBound(param);
+            param.name = "V";
+          });
+          assert.strictEqual(renamed, expected.replace("<T", "<V"));
+        });
+      });
+    });
+
+    it("keeps the syntax of a bound moved to another type parameter", () => {
+      const parser = require("../parsers/babel");
+      [
+        [
+          "class A<T: B, U extends C> {}",
+          "class A<New extends C, U extends C> {}",
+        ],
+        ["class A<T extends B, U: C> {}", "class A<New: C, U: C> {}"],
+      ].forEach(([source, expected]) => {
+        const ast = parse(source, { parser });
+        const [first, second] = ast.program.body[0].typeParameters.params;
+        first.name = "New";
+        first.bound = second.bound;
+        assert.strictEqual(new Printer().print(ast).code, expected);
+      });
+    });
+
+    it("prints `extends` for a flagged parameter whose bound had a colon", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T: B, U> {}", { parser });
+      const { params } = ast.program.body[0].typeParameters;
+      params[0].name = "New";
+      params[0].usesExtendsBound = true;
+      params[1] = { ...params[0], name: "V", original: null };
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<New extends B, V extends B> {}",
+      );
+    });
+
+    it("keeps the comments of a flagged bound that had a colon", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T /* keep */: B> {}", { parser });
+      const [param] = ast.program.body[0].typeParameters.params;
+      param.name = "New";
+      param.usesExtendsBound = true;
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<New /* keep */extends B> {}",
+      );
+    });
+
+    it("keeps `extends` when the new bound has a `loc` from another tool", () => {
+      const parser = require("../parsers/babel");
+      const ast = parse("class A<T extends B, U> {}", { parser });
+      const [param] = ast.program.body[0].typeParameters.params;
+      param.bound = typeAnnotation(
+        genericTypeAnnotation(identifier("New"), null),
+      );
+      param.bound.loc = {
+        start: { line: 1, column: 0 },
+        end: { line: 1, column: 5 },
+      } as any;
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        "class A<T extends New, U> {}",
+      );
+    });
+  });
+
   it("can pretty-print [Optional]IndexedAccessType AST nodes", () => {
     check("type A = Obj?.['a'];", flowParserParseOptions);
     check("type B = Array<string>?.[number];", flowParserParseOptions);
@@ -717,6 +841,215 @@ describe("type syntax", function () {
     check("type A = 1n;", { parser: require("../parsers/flow") });
   });
 
+  it("prints predicates", () => {
+    const babelFlow = { parser: require("../parsers/flow") };
+    [flowParserParseOptions, babelFlow].forEach((options) => {
+      check("declare function f(x: A): boolean %checks(x);", options);
+      check(
+        "declare export function f(x: A): boolean %checks(!x && g(x));",
+        options,
+      );
+      check(
+        `function f(x): boolean %checks {${eol}  return !!x;${eol}}`,
+        options,
+      );
+      check("const f = (x): boolean %checks => !!x;", options);
+    });
+    [flowParserParseOptions, babelFlow].forEach((options) => {
+      check(`function f(x): %checks {${eol}  return !!x;${eol}}`, options);
+      check("const f = (x): %checks => !!x;", options);
+    });
+  });
+
+  it("reprints functions with predicates", () => {
+    [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+      (options) => {
+        const checkChange = (
+          source: string,
+          change: (declaration: any) => void,
+          expected: string,
+        ) => {
+          const ast = parse(source, options);
+          change(ast.program.body[0]);
+          assert.strictEqual(new Printer().print(ast).code, expected);
+        };
+        const parsePredicate = (source: string) =>
+          (parse(source, options).program.body[0] as any).predicate;
+        const remove = (fun: any) => {
+          fun.predicate = null;
+        };
+
+        checkChange(
+          "function f(x):  boolean  %checks { return !!x; }",
+          (fun) => {
+            fun.body.body[0].argument.argument.argument.name = "y";
+            fun.id.name = "g";
+            fun.params = [];
+          },
+          "function g():  boolean %checks { return !!y; }",
+        );
+        checkChange(
+          "function f(x): boolean %checks { return !!x; }",
+          remove,
+          "function f(x): boolean { return !!x; }",
+        );
+        checkChange(
+          "function f(x): boolean { return !!x; }",
+          (fun) => {
+            fun.predicate = parsePredicate(
+              "function g(x): boolean %checks { return !!x; }",
+            );
+          },
+          "function f(x): boolean %checks { return !!x; }",
+        );
+
+        const addParameter = (fun: any) => {
+          fun.params.push({ type: "Identifier", name: "y" });
+        };
+        checkChange(
+          "function f(x): %checks { return !!x; }",
+          addParameter,
+          "function f(x, y): %checks { return !!x; }",
+        );
+        checkChange(
+          "function f(x)  : /* c: */ %checks { return !!x; }",
+          addParameter,
+          "function f(x, y): /* c: */ %checks { return !!x; }",
+        );
+        checkChange(
+          "(x): %checks => !!x;",
+          (statement) => addParameter(statement.expression),
+          "(x, y): %checks => !!x;",
+        );
+
+        checkChange(
+          "function f(x): ( A ) %checks { return !!x; }",
+          remove,
+          "function f(x): ( A ) { return !!x; }",
+        );
+        // Took hours when a match could span several comments.
+        const comments = " /* c */".repeat(40);
+        checkChange(
+          `function f(x): boolean${comments} %checks { return !!x; }`,
+          (fun) => {
+            fun.id.name = "g";
+          },
+          `function g(x): boolean${comments} %checks { return !!x; }`,
+        );
+        const comment = parse(
+          `function f(x): boolean // c${eol}  %checks { return !!x; }`,
+          options,
+        );
+        remove(comment.program.body[0]);
+        const { code } = new Printer().print(comment);
+        assert.strictEqual(
+          (parse(code, options).program.body[0] as any).predicate,
+          null,
+        );
+
+        const declared = "declare function f(x:  A): boolean %checks(x);";
+        checkChange(
+          declared,
+          (fun) => {
+            fun.id.name = "g";
+          },
+          "declare function g(x:  A): boolean %checks(x);",
+        );
+        checkChange(declared, remove, "declare function f(x:  A): boolean;");
+        checkChange(
+          declared,
+          (fun) => {
+            fun.predicate = parsePredicate(
+              "declare function g(y: A): boolean %checks(!y);",
+            );
+          },
+          "declare function f(x:  A): boolean %checks(!y);",
+        );
+        checkChange(
+          "declare function f(x:  A): boolean;",
+          (fun) => {
+            fun.predicate = parsePredicate(declared);
+          },
+          "declare function f(x:  A): boolean %checks(x);",
+        );
+      },
+    );
+  });
+
+  it("prints the `this` parameter of function types", () => {
+    check("type F = (this: T) => void;", flowParserParseOptions);
+    check(
+      "type F = (this: T, a: A, ...rest: B) => void;",
+      flowParserParseOptions,
+    );
+    check("type F = (this: T, A) => void;", flowParserParseOptions);
+    check("declare function f(this: T, a: A): void;", flowParserParseOptions);
+    check("type F = ?(this: T) => void;", flowParserParseOptions);
+    check("type F = (/* c */ this: T, a: A) => void;", flowParserParseOptions);
+    check("type F = (/* c */ this: T) => void;", flowParserParseOptions);
+    check("type F = (this: /* c */ T) => void;", flowParserParseOptions);
+  });
+
+  it("reprints a replaced `this` parameter", () => {
+    [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+      (options) => {
+        const ast = parse(
+          "type F = (this:   T, a: A)  =>  B; type G = (this: U) => C;",
+          options,
+        );
+        const [f, g] = ast.program.body;
+        f.right.this = g.right.this;
+        assert.strictEqual(
+          new Printer().print(ast).code,
+          "type F = (this: U, a: A)  =>  B; type G = (this: U) => C;",
+        );
+      },
+    );
+  });
+
+  it("prints parameters that become the `this` parameter or stop being it", () => {
+    [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+      (options) => {
+        const checkMove = (
+          source: string,
+          move: (fun: any) => void,
+          expected: string,
+        ) => {
+          const ast = parse(`type F = ${source};`, options);
+          move(ast.program.body[0].right);
+          assert.strictEqual(
+            new Printer().print(ast).code,
+            `type F = ${expected};`,
+          );
+        };
+        const toThis = (fun: any) => {
+          fun.this = fun.params.shift();
+        };
+        const fromThis = (fun: any) => {
+          fun.params.unshift(fun.this);
+          fun.this = null;
+        };
+        const swap = (fun: any) => {
+          [fun.this, fun.params[0]] = [fun.params[0], fun.this];
+        };
+
+        checkMove("(T, a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("(t: T, a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("((T), a: A) => U", toThis, "(this: T, a: A) => U");
+        checkMove("(this: T, a: A) => U", fromThis, "(T, a: A) => U");
+        checkMove("(this: T, a: A) => U", swap, "(this: A, T) => U");
+        checkMove("(this: T, A) => U", swap, "(this: A, T) => U");
+      },
+    );
+  });
+
+  it("prints the mixins of declared classes", () => {
+    check(
+      "declare class A extends B mixins C, D<T> {}",
+      flowParserParseOptions,
+    );
+  });
+
   it("keeps comments in the empty parentheses of a function type", () => {
     const ast = parse("type F = (/* c */) => void;", flowParserParseOptions);
     ast.program.body[0].right.params.push(
@@ -737,8 +1070,14 @@ describe("type syntax", function () {
     "declare export { a } from 'a';",
     "declare export opaque type A;",
     "declare export opaque type A: string;",
+    "declare export var a: string;",
+    "declare export const a: string;",
     "declare opaque type A;",
     "declare type A = string;",
+    "declare var a: string;",
+    "declare var a: string, b: number;",
+    "declare let a: string;",
+    "declare const a: string;",
     "type A = string;",
   ].forEach((source) => {
     it(`prints ${source}`, () => {

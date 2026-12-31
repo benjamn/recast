@@ -1106,7 +1106,7 @@ describe("statements moved within a line", function () {
     [
       "{ [0].forEach(a); b() // c\n }",
       (program) => swap(program.body[0].body),
-      "{ b(); // c\n [0].forEach(a);\n }",
+      "{ b(); // c\n[0].forEach(a);\n }",
     ],
     // Comments can contain the text of others.
     [
@@ -1117,28 +1117,33 @@ describe("statements moved within a line", function () {
     [
       "{ a(); b = function () { //\n } || /\\// // c\n }",
       (program) => swap(program.body[0].body),
-      "{ b = function () { //\n } || /\\//; // c\n a();\n }",
+      "{ b = function () { //\n } || /\\//; // c\na();\n }",
     ],
     [
       "{ a(); b = function () { /*]c*/ } || /[/*]c*/ }",
       (program) => swap(program.body[0].body),
       "{ b = function () { /*]c*/ } || /[/*]c*/; a(); }",
     ],
+    [
+      "{ a(); /* /*// */ }",
+      (program) => swap(program.body[0].body),
+      "{ /* /*// */; a(); }",
+    ],
     // Strings and templates can end like a comment too.
     [
       '{ a(); b = function () { // c"\n } && "// c" }',
       (program) => swap(program.body[0].body),
-      '{ b = function () { // c"\n } && "// c"; a(); }',
+      '{ b = function () { // c"\n } && "// c";\na(); }',
     ],
     [
       "{ a(); b = function () { // c}`\n } && `${`}`}// c}` }",
       (program) => swap(program.body[0].body),
-      "{ b = function () { // c}`\n } && `${`}`}// c}`; a(); }",
+      "{ b = function () { // c}`\n } && `${`}`}// c}`;\na(); }",
     ],
     [
       "{ a(); b = ['// c', 'd'// c'\n] || 'd'// c'\n }",
       (program) => swap(program.body[0].body),
-      "{ b = ['// c', 'd'// c'\n] || 'd';// c'\n a();\n }",
+      "{ b = ['// c', 'd'// c'\n] || 'd';// c'\na();\n }",
     ],
     // The comment is moved together with the line break after it.
     [
@@ -1156,7 +1161,7 @@ describe("statements moved within a line", function () {
       },
       type === "Block"
         ? "if (o) if (y) c(); else d();/* c*/ else if (x) a(); else b();"
-        : "if (o) if (y) c(); else d();// c\n else if (x) a(); else b();",
+        : "if (o) if (y) c(); else d();// c\nelse if (x) a(); else b();",
     ]),
     // The comment belongs to the body of the function.
     [
@@ -1165,7 +1170,7 @@ describe("statements moved within a line", function () {
         body[1].body.comments = [b.commentLine(" c", false, true)];
         swap(body);
       },
-      "function g() {}// c\n function f() {}",
+      "function g() {}// c\nfunction f() {}",
     ],
     // The tab is printed as spaces.
     [
@@ -1174,7 +1179,7 @@ describe("statements moved within a line", function () {
         body[1].body.comments = [b.commentLine("\tc", false, true)];
         swap(body);
       },
-      "function g() {}//  c\n function f() {}",
+      "function g() {}//  c\nfunction f() {}",
     ],
     // The semicolon after the comment is part of it.
     [
@@ -1183,7 +1188,7 @@ describe("statements moved within a line", function () {
         body[1].declaration.comments = [b.commentLine(" c", false, true)];
         swap(body);
       },
-      "export const b = 2;// c;\n export const a = 1;",
+      "export const b = 2;// c;\nexport const a = 1;",
     ],
     // Nothing is needed here.
     [
@@ -1261,7 +1266,7 @@ describe("statements moved within a line", function () {
     ],
     [
       "a(); b = <a>// c</a> || <a/>// c {\n",
-      "b = <a>// c</a> || <a/>;// c {\n a();\n",
+      "b = <a>// c</a> || <a/>;// c {\na();\n",
       ["babel", "flow"],
     ],
   ];
