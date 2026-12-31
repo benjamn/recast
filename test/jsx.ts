@@ -368,6 +368,48 @@ describe("should not add extra indentation before JSXClosingElement", function (
   });
 });
 
+for (const { title, parser } of [
+  { title: "Babel", parser: require("../parsers/babel") },
+  { title: "Esprima", parser: require("../parsers/esprima") },
+  {
+    title: "Flow",
+    parser: {
+      parse: (source: string) =>
+        require("flow-parser").parse(source, { tokens: true }),
+    },
+  },
+  { title: "TypeScript", parser: require("../parsers/babel-ts") },
+]) {
+  it(`prints JSX attribute strings moved into JavaScript (${title})`, function () {
+    const source =
+      "<b title=\"Save &amp; close\" pattern=\"a\\d\" plain='a b' keep='&amp;' />";
+    const ast = parse(source, { parser });
+    const printer = new Printer();
+    assert.strictEqual(printer.print(ast).code, source);
+
+    const [title, pattern, plain] =
+      ast.program.body[0].expression.openingElement.attributes;
+    for (const attribute of [title, pattern, plain]) {
+      attribute.value = types.builders.jsxExpressionContainer(attribute.value);
+    }
+
+    assert.strictEqual(
+      printer.print(ast).code,
+      "<b title={\"Save & close\"} pattern={\"a\\\\d\"} plain={'a b'} keep='&amp;' />",
+    );
+  });
+}
+
+it("prints JSX attribute strings with line breaks moved into JavaScript", function () {
+  const ast = parse('<b lines="a\n b" />', {
+    parser: require("../parsers/babel"),
+  });
+  const expression = ast.program.body[0].expression;
+  ast.program.body[0].expression =
+    expression.openingElement.attributes[0].value;
+  assert.strictEqual(new Printer().print(ast).code, '"a\\n b"');
+});
+
 // https://github.com/benjamn/recast/issues/213
 for (const { title, parser } of [
   { title: "Babel", parser: require("../parsers/babel") },

@@ -172,9 +172,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       parent.value === value &&
       typeof value.value === "string" &&
       (parent as any).original?.value !== value.original;
-    const reprinter = movedString
-      ? undefined
-      : getReprinter(path, options.avoidRootParens);
+    const reprinter =
+      movedString || !canReuseString(value, parent)
+        ? undefined
+        : getReprinter(path, options.avoidRootParens);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -3921,6 +3922,25 @@ function nodeStr(str: string, options: NormalizedOptions) {
     default:
       return jsSafeStringify(str);
   }
+}
+
+// Whether the source of this node can be reused here. Not if it is a JSX
+// attribute string that was moved into JS code, unless its source has the same
+// value there.
+function canReuseString(node: any, parent: any): boolean {
+  const original = node?.original;
+  if (
+    !util.jsxAttributeStrings.has(original) ||
+    parent?.type === "JSXAttribute"
+  ) {
+    return true;
+  }
+  const raw = original.extra?.raw ?? original.raw;
+  return (
+    typeof raw === "string" &&
+    !/[\\\r\n\u2028\u2029]/.test(raw) &&
+    raw.slice(1, -1) === original.value
+  );
 }
 
 // Parsers decode HTML entities in the value of JSX text and attribute strings,

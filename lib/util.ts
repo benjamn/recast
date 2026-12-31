@@ -281,6 +281,9 @@ function fixFlowPredicate(node: any, lines: Lines) {
 // The .loc information that fixFaultyLocations took from exported declarations.
 export const exportedLocs = new WeakMap<object, Loc>();
 
+// Original string nodes parsed as JSX attribute values.
+export const jsxAttributeStrings = new WeakSet<object>();
+
 export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {
