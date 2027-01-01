@@ -150,6 +150,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
         makePrintFunctionWith(options, {
           includeComments: false,
         }),
+        config.tabWidth,
       );
     }
 
@@ -233,19 +234,23 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     // Print the entire AST generically.
     function printGenerically(path: FastPathInstance): Lines {
-      return printComments(path, (path) => {
-        rememberSource(path);
+      return printComments(
+        path,
+        (path) => {
+          rememberSource(path);
 
-        return genericPrint(
-          path,
-          config,
-          {
-            includeComments: true,
-            avoidRootParens: false,
-          },
-          printGenerically,
-        );
-      });
+          return genericPrint(
+            path,
+            config,
+            {
+              includeComments: true,
+              avoidRootParens: false,
+            },
+            printGenerically,
+          );
+        },
+        config.tabWidth,
+      );
     }
 
     const path = FastPath.from(ast);

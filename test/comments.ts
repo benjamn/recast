@@ -2117,6 +2117,56 @@ function runTestsForParser(parserId: any) {
     assert.ok(/\/\/ why\n\s*case 2: z\(\)/.test(code), code);
   });
 
+  pit("keeps comments at the end of a switch case", function () {
+    const ast = recast.parse(
+      [
+        "switch (x) {",
+        "  case 1:",
+        "    a();",
+        "    // falls through",
+        "  case 2: // b",
+        "  case 3:",
+        "    c();",
+        "    break; // d",
+        "  // e",
+        "  default:",
+        "    // f",
+        "  // g",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const expected = [
+      "switch (x) {",
+      "case 1:",
+      "  a();",
+      "  // falls through",
+      "case 2: // b",
+      "case 3:",
+      "  c();",
+      "  break; // d",
+      "// e",
+      "default:",
+      "  // f",
+      "// g",
+      "}",
+    ];
+
+    assert.strictEqual(
+      recast.prettyPrint(ast, { tabWidth: 2 }).code,
+      expected.join(eol),
+    );
+
+    const newCase = b.switchCase(b.identifier("y"), []);
+    newCase.comments = [
+      b.commentLine(" z", false, true),
+      b.commentLine(" falls through", false, true),
+    ];
+    ast.program.body[0].cases.unshift(newCase);
+    expected.splice(1, 0, "case y:", "  // z", "  // falls through");
+    assert.strictEqual(recast.print(ast).code, expected.join(eol));
+  });
+
   pit("adds no line break for comment text inside a string", function () {
     for (const literal of [
       b.stringLiteral("// why"),

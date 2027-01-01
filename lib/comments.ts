@@ -574,6 +574,7 @@ export function isInLoopHead(path: FastPathInstance) {
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
+  tabWidth = 0,
 ): Lines {
   const value = path.getValue();
   const innerLines = print(path);
@@ -587,7 +588,9 @@ export function printComments(
 
   const leadingParts: Lines[] = [];
   const trailingParts: (string | Lines)[] = [innerLines];
-  const isStatement = n.Statement.check(value) && !isInLoopHead(path);
+  const isCase = n.SwitchCase.check(value);
+  const isStatement =
+    isCase || (n.Statement.check(value) && !isInLoopHead(path));
   let endsWithLineComment = false;
 
   path.each(function (commentPath) {
@@ -600,7 +603,19 @@ export function printComments(
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
-      trailingParts.push(printTrailingComment(commentPath, print));
+      let lines = printTrailingComment(commentPath, print);
+      if (isCase && !comment.loc) {
+        // A new comment goes on a line of its own.
+        lines = concat(["\n", lines]).indentTail(tabWidth);
+      } else if (
+        isCase &&
+        comment.loc.start.column !== value.loc?.start.column
+      ) {
+        // Below a case, a comment such as `// falls through` is indented like
+        // the statements of the case, unless it was on the level of the case.
+        lines = lines.indentTail(tabWidth);
+      }
+      trailingParts.push(lines);
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");
