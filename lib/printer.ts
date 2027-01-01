@@ -3004,10 +3004,20 @@ function printTypeMembers(
       return printComments(memberPath, (path: FastPathInstance) => {
         const lines = print(path, { includeComments: false });
         // The separator goes in front of any trailing comments.
-        return path.getValue() === member ? lines.concat(separator) : lines;
+        return path.getValue() === member
+          ? trimSeparator(lines).concat(separator)
+          : lines;
       });
     }, name),
   );
+}
+
+// An index signature that was moved here from a class still has its semicolon.
+function trimSeparator(lines: Lines) {
+  const end = lines.lastPos();
+  return lines.prevPos(end) && /[,;]/.test(lines.charAt(end))
+    ? lines.slice(lines.firstPos(), end)
+    : lines;
 }
 
 // Prints `{}` when there is nothing inside, and otherwise puts any

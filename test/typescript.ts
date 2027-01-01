@@ -733,6 +733,40 @@ describe("TypeScript", function () {
       );
     });
 
+    it("prints one separator after an index signature from a class", function () {
+      const signature = "  [key: string]: number";
+      const wrap = (members: string[]) =>
+        [
+          "class A {",
+          signature + ";",
+          "}",
+          "interface B {",
+          ...members,
+          "}",
+          "type C = {",
+          ...members,
+          "};",
+        ].join(eol);
+
+      [
+        [";", ";"],
+        [",", ","],
+        ["", ";"],
+      ].forEach(([original, separator]) => {
+        const ast = recast.parse(wrap(["  a: string" + original]), { parser });
+        const [a, b, c] = ast.program.body;
+        b.body.body.push(a.body.body[0]);
+        c.typeAnnotation.members.push(a.body.body[0]);
+
+        const { code } = recast.print(ast);
+        assert.strictEqual(
+          code,
+          wrap(["  a: string" + separator, signature + separator]),
+        );
+        recast.parse(code, { parser });
+      });
+    });
+
     it("doesn't add a separator to a changed member without one", function () {
       check(
         makeOptional,
