@@ -134,7 +134,12 @@ export function parse(source: string, options?: Partial<Options>) {
 
   // Passing file.program here instead of just file means that initial
   // comments will be attached to program.body[0] instead of program.
-  attachComments(comments, program.body.length ? file.program : file, lines);
+  attachComments(
+    comments,
+    program.body.length ? file.program : file,
+    lines,
+    tokens,
+  );
 
   // Return a copy of the original AST so that any changes made may be
   // compared to the original.

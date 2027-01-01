@@ -5,6 +5,7 @@ import {
   indexOfTokenAfter,
   indexOfTokenBefore,
   isCommentToken,
+  isFlowEnumInitializer,
 } from "./util";
 
 const n = types.namedTypes;
@@ -647,6 +648,8 @@ export interface Frame {
   insideParens: boolean | undefined;
   /** isUnchanged, in ./patcher: true if it or a node above is known to be. */
   unchanged: boolean | undefined;
+  /** A leading type comment on this node or an ancestor, in this print. */
+  hasTypeCommentAncestor?: boolean;
 }
 
 function rootFrame(node: any, depth: number): Frame {
@@ -2199,6 +2202,12 @@ function findNeedsParens(
 ): boolean {
   const { node } = frame;
   const parent = frame.parent && frame.parent.node;
+
+  // A transplanted literal may carry Babel's source parentheses, but a Flow
+  // enum initializer cannot contain a parenthesized expression.
+  if (isFlowEnumInitializer(path, frame.depth)) {
+    return false;
+  }
 
   // These parentheses have a node of their own.
   if (parent && parent.type === "ParenthesizedExpression") {

@@ -4,15 +4,20 @@ const n = types.namedTypes;
 const isArray = types.builtInTypes.array;
 const isObject = types.builtInTypes.object;
 import type { FastPathInstance } from "./fast-path";
-import type { PrintFunction } from "./printer";
+import type { Frame } from "./precedence";
+import type { PrintFunction, ReprintFunction } from "./printer";
 import { Lines, concat } from "./lines";
 import {
   comparePos,
   fixFaultyLocations,
   isExportDeclaration,
+  isCommentToken,
   isEnumPart,
+  isFlowEnumInitializer,
   isShorthandProperty,
 } from "./util";
+
+import type { Token, TokenizedLoc } from "./util";
 
 type Node = types.namedTypes.Node;
 type Comment = types.namedTypes.Comment;
@@ -28,6 +33,145 @@ interface ParsedComment extends Comment {
 }
 
 const childNodesCache = new WeakMap<Node, Node[]>();
+// Source token objects survive TreeCopier and located-node transplants without
+// retaining parent nodes or introducing cycles in the copied AST.
+const nonExpressionParens = new WeakSet<Token>();
+
+function isTypeComment(comment: { type: string; value: string }) {
+  return (
+    (comment.type === "Block" || comment.type === "CommentBlock") &&
+    comment.value.startsWith("*") &&
+    /@type\b/.test(comment.value)
+  );
+}
+
+interface CastSourceIndex {
+  nonParen: number[];
+  nonExpression: number[];
+}
+
+// Frames belong to the current print and include newly built ancestors. Cache
+// the inherited answer so unannotated trees need no repeated ancestor scans.
+function hasLeadingTypeComment(path: FastPathInstance) {
+  const pending: Frame[] = [];
+  let found = false;
+  for (let frame = path.frame(); frame; frame = frame.parent) {
+    if (frame.hasTypeCommentAncestor !== undefined) {
+      found = frame.hasTypeCommentAncestor;
+      break;
+    }
+    pending.push(frame);
+    if (
+      (frame.node.comments || []).some(
+        (comment: { leading?: boolean; type: string; value: string }) =>
+          comment.leading && isTypeComment(comment),
+      )
+    ) {
+      found = true;
+      break;
+    }
+  }
+  pending.forEach((frame) => {
+    frame.hasTypeCommentAncestor = found;
+  });
+  return found;
+}
+
+function getCastSourceIndex(
+  path: FastPathInstance,
+  tokens: Token[],
+  lines: Lines,
+): CastSourceIndex {
+  const cache = path.commentCache || (path.commentCache = new WeakMap());
+  let index = cache.get(tokens) as CastSourceIndex | undefined;
+  if (index) return index;
+
+  index = { nonParen: [0], nonExpression: [0] };
+  tokens.forEach((token, i) => {
+    const isOpen =
+      token.value === "(" &&
+      lines.sliceString(token.loc.start, token.loc.end) === "(";
+    index!.nonParen.push(
+      index!.nonParen[i] + Number(!isOpen && !isCommentToken(token)),
+    );
+    index!.nonExpression.push(
+      index!.nonExpression[i] + Number(nonExpressionParens.has(token)),
+    );
+  });
+  cache.set(tokens, index);
+  return index;
+}
+
+function markNonExpressionParens(comment: ParsedComment, tokens: Token[]) {
+  const owner = getParensOwner(comment);
+  const ownerLoc =
+    owner?.loc || declarationLocs.get(owner) || comment.enclosingNode?.loc;
+  if (!ownerLoc) return;
+  let after;
+  switch (owner?.type) {
+    case "CallExpression":
+    case "OptionalCallExpression":
+    case "NewExpression":
+      after = owner.callee?.loc?.end;
+      for (const field of ["typeArguments", "typeParameters"]) {
+        const end = owner[field]?.loc?.end;
+        if (end && (!after || comparePos(after, end) < 0)) after = end;
+      }
+      break;
+    case "CatchClause":
+      if (!owner.param) return;
+      after = ownerLoc.start;
+      break;
+    case "IfStatement":
+    case "ImportExpression":
+    case "ForStatement":
+    case "ForInStatement":
+    case "ForOfStatement":
+    case "WhileStatement":
+    case "WithStatement":
+    case "SwitchStatement":
+      after = ownerLoc.start;
+      break;
+    case "DoWhileStatement":
+      after = owner.body.loc?.end;
+      break;
+    default:
+      if (!n.Function.check(owner)) return;
+      after =
+        owner.id?.loc?.end ||
+        (owner as any).key?.loc?.end ||
+        ((comment.enclosingNode?.method ||
+          comment.enclosingNode?.kind === "get" ||
+          comment.enclosingNode?.kind === "set") &&
+          comment.enclosingNode.key?.loc?.end) ||
+        ownerLoc.start;
+      for (const field of ["typeArguments", "typeParameters"]) {
+        const end = (owner as any)[field]?.loc?.end;
+        if (end && (!after || comparePos(after, end) < 0)) after = end;
+      }
+  }
+  if (after) {
+    let low = 0;
+    let high = tokens.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (comparePos(tokens[mid].loc.start, after) < 0) low = mid + 1;
+      else high = mid;
+    }
+    for (let index = low; index < tokens.length; ++index) {
+      const token = tokens[index];
+      if (comparePos(token.loc.end, ownerLoc.end) > 0) break;
+      if (n.ArrowFunctionExpression.check(owner) && token.value === "=>") break;
+      if (
+        token.value === "(" &&
+        comment.loc.lines?.sliceString(token.loc.start, token.loc.end) === "("
+      ) {
+        nonExpressionParens.add(token);
+        break;
+      }
+    }
+  }
+}
 
 // The .loc of exported declarations, which fixFaultyLocations removes.
 const declarationLocs = new WeakMap<Node, Loc>();
@@ -245,7 +389,12 @@ function withoutTemplateText(node?: Node) {
   return n.TemplateElement.check(node) ? undefined : node;
 }
 
-export function attach(comments: any[], ast: Node, lines: Lines) {
+export function attach(
+  comments: any[],
+  ast: Node,
+  lines: Lines,
+  tokens: Token[] = [],
+) {
   if (!isArray.check(comments)) {
     return;
   }
@@ -256,6 +405,7 @@ export function attach(comments: any[], ast: Node, lines: Lines) {
   comments.forEach(function (comment: ParsedComment) {
     comment.loc.lines = lines;
     decorateComment(ast, comment, lines);
+    markNonExpressionParens(comment, tokens);
 
     // The text of a template literal can't have comments, they would become a
     // part of it. They belong to the expression on the other side.
@@ -416,7 +566,19 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     // If the comment is a //-style comment and indented more
     // deeply than the node itself, reconsider it as trailing.
     (comment.type === "Line" || comment.type === "CommentLine") &&
-    comment.loc.start.column > fn.loc!.start.column
+    comment.loc.start.column > fn.loc!.start.column &&
+    // A line comment after an opening call delimiter belongs with its contents.
+    !(
+      en?.type === "CallExpression" &&
+      lines
+        .sliceString(
+          indexOfFirstLeadingComment === 0
+            ? pn.loc!.end
+            : tiesToBreak[indexOfFirstLeadingComment - 1].loc.end,
+          comment.loc.start,
+        )
+        .includes("(")
+    )
   ) {
     if (betweenStatements) {
       const previousEnd =
@@ -434,7 +596,21 @@ function breakTies(tiesToBreak: ParsedComment[], lines: Lines) {
     const { enclosingNode } = tiesToBreak[indexOfFirstLeadingComment - 1];
 
     if (enclosingNode?.type === "CallExpression") {
-      --indexOfFirstLeadingComment;
+      let gapStart = tiesToBreak[indexOfFirstLeadingComment - 1].loc.end;
+      const hasClosingParen = tiesToBreak
+        .slice(indexOfFirstLeadingComment)
+        .some((comment) => {
+          const gap = lines.sliceString(gapStart, comment.loc.start);
+          gapStart = comment.loc.end;
+          return gap.includes(")");
+        });
+      // Comment contents may contain delimiters that do not close the call.
+      if (
+        !hasClosingParen &&
+        !lines.sliceString(gapStart, fn.loc!.start).includes(")")
+      ) {
+        --indexOfFirstLeadingComment;
+      }
     }
   }
 
@@ -560,6 +736,207 @@ function printTrailingComment(
   return concat(parts);
 }
 
+function isExpressionPosition(path: FastPathInstance) {
+  const value = path.getValue();
+  if (!n.Expression.check(value)) {
+    return false;
+  }
+  // Expression nodes can also occur in name-only roles: identifiers may be
+  // bindings, and literals may be property keys or static module sources.
+  const name = path.getName();
+  if (isFlowEnumInitializer(path)) {
+    return false;
+  }
+  const parent = path.getParentNode();
+  if (!parent) {
+    return true;
+  }
+  if (
+    (name === "moduleReference" && n.TSImportEqualsDeclaration.check(parent)) ||
+    (name === "expression" && n.TSExternalModuleReference.check(parent))
+  ) {
+    return false;
+  }
+  if (name === "value" && n.ImportAttribute.check(parent)) {
+    return false;
+  }
+  if (
+    name === "value" &&
+    n.FunctionExpression.check(value) &&
+    (n.MethodDefinition.check(parent) ||
+      ((n.Property.check(parent) || n.ObjectProperty.check(parent)) &&
+        (types.getFieldValue(parent, "method") ||
+          types.getFieldValue(parent, "kind") === "get" ||
+          types.getFieldValue(parent, "kind") === "set")))
+  ) {
+    return false;
+  }
+  if (
+    name === "source" &&
+    (n.ImportDeclaration.check(parent) ||
+      n.ExportNamedDeclaration.check(parent) ||
+      n.ExportAllDeclaration.check(parent))
+  ) {
+    return false;
+  }
+  if (
+    typeof name === "string" &&
+    [
+      "id",
+      "param",
+      "label",
+      "local",
+      "imported",
+      "exported",
+      "name",
+      "typeName",
+      "meta",
+    ].includes(name)
+  ) {
+    return false;
+  }
+  if (
+    typeof name === "number" &&
+    ["params", "parameters"].some(
+      (field) =>
+        Array.isArray(parent[field]) && parent[field].indexOf(value) >= 0,
+    )
+  ) {
+    return false;
+  }
+  if (n.FlowType.check(parent) || n.TSType.check(parent)) {
+    return false;
+  }
+  if (n.Pattern.check(parent) && !n.Expression.check(parent)) {
+    return n.AssignmentPattern.check(parent) && name === "right";
+  }
+  if ((name === "key" || name === "property") && !parent.computed) {
+    return false;
+  }
+  if (name === "value" && n.ObjectPattern.check(path.getParentNode(1))) {
+    return false;
+  }
+  if (parent.type === "TSParameterProperty" && name === "parameter") {
+    return false;
+  }
+  return (
+    parent.type !== "TSQualifiedName" &&
+    parent.type !== "QualifiedTypeIdentifier"
+  );
+}
+
+// Use the operand's source tokens, which remain available when it is moved
+// under a builder-created root without a location.
+function getCastBoundaries(path: FastPathInstance) {
+  const value = path.getValue();
+  const loc = value?.loc as (TokenizedLoc & { lines?: Lines }) | undefined;
+  const tokens = loc?.tokens;
+  if (
+    !tokens ||
+    !loc.lines ||
+    !isExpressionPosition(path) ||
+    !hasLeadingTypeComment(path)
+  ) {
+    return;
+  }
+  const index = getCastSourceIndex(path, tokens, loc.lines);
+
+  let before = loc.start.token - 1;
+  let after = loc.end.token;
+  while (before >= 0 && isCommentToken(tokens[before])) --before;
+  while (after < tokens.length && isCommentToken(tokens[after])) ++after;
+  const open = tokens[before];
+  const isParen = (token: Token | undefined, paren: string) =>
+    token?.value === paren &&
+    loc.lines?.sliceString(token.loc.start, token.loc.end) === paren;
+  if (!isParen(open, "(") || !isParen(tokens[after], ")")) {
+    return;
+  }
+
+  const annotations: ParsedComment[] = [];
+  let owner = value;
+  let parentIndex = path.stack.length - 3;
+  while (owner) {
+    const comments = types.getFieldValue(owner, "comments") || [];
+    comments.forEach(function (comment: ParsedComment) {
+      if (
+        comment.leading &&
+        comment.loc?.lines === loc.lines &&
+        isTypeComment(comment)
+      ) {
+        annotations.push(comment);
+      }
+    });
+
+    // Parsers can attach an annotation to a member expression rather than
+    // its operand. Follow only ancestors beginning at the same opening run.
+    owner = undefined;
+    for (; parentIndex >= 0; parentIndex -= 2) {
+      const parent = path.stack[parentIndex];
+      if (n.Node.check(parent)) {
+        owner = parent;
+        parentIndex -= 2;
+        break;
+      }
+    }
+    const start = owner?.loc?.start?.token;
+    if (
+      owner?.loc?.tokens !== tokens ||
+      !Number.isInteger(start) ||
+      start < 0 ||
+      start > before ||
+      index.nonParen[before + 1] - index.nonParen[start]
+    ) {
+      break;
+    }
+  }
+
+  const boundaries: {
+    open: Token;
+    close: Token;
+    lines: Lines;
+    annotation: ParsedComment;
+  }[] = [];
+  while (isParen(tokens[before], "(") && isParen(tokens[after], ")")) {
+    if (nonExpressionParens.has(tokens[before])) break;
+    let annotation: ParsedComment | undefined;
+    annotations.forEach((comment) => {
+      const end = (comment.loc as TokenizedLoc).end.token;
+      if (
+        comparePos(comment.loc.end, tokens[before].loc.start) <= 0 &&
+        (!annotation || comparePos(annotation.loc.end, comment.loc.end) < 0) &&
+        !(Number.isInteger(end)
+          ? index.nonExpression[before + 1] - index.nonExpression[end]
+          : tokens
+              .slice(end, before + 1)
+              .some((token) => nonExpressionParens.has(token)))
+      ) {
+        annotation = comment;
+      }
+    });
+    if (!annotation) break;
+    const previous = boundaries[boundaries.length - 1];
+    if (previous?.annotation === annotation) {
+      // A redundant grouping pair has no separate annotation. Keep its full
+      // source envelope for comment placement, but emit just one pair.
+      previous.open = tokens[before];
+      previous.close = tokens[after];
+    } else {
+      boundaries.push({
+        open: tokens[before],
+        close: tokens[after],
+        lines: loc.lines,
+        annotation,
+      });
+    }
+    --before;
+    ++after;
+    while (before >= 0 && isCommentToken(tokens[before])) --before;
+    while (after < tokens.length && isCommentToken(tokens[after])) ++after;
+  }
+  return boundaries.length ? boundaries : undefined;
+}
+
 // ast-types treats the variables of a loop as a statement, but unlike after
 // other statements, a //-style comment after them would hide the rest of the
 // head.
@@ -573,19 +950,32 @@ export function isInLoopHead(path: FastPathInstance) {
 
 export function printComments(
   path: FastPathInstance,
-  print: PrintFunction,
+  print: ReprintFunction,
 ): Lines {
   const value = path.getValue();
-  const innerLines = print(path);
+  const casts = getCastBoundaries(path);
+  const innerLines = print(
+    path,
+    casts
+      ? { avoidRootParens: true, parenthesizedByComments: true }
+      : undefined,
+  );
   const comments =
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");
 
   if (!comments || comments.length === 0) {
-    return innerLines;
+    return casts
+      ? casts.reduce((lines) => concat(["(", lines, ")"]), innerLines)
+      : innerLines;
   }
 
   const leadingParts: Lines[] = [];
+  const insideParts = (casts || []).map(() => ({
+    leading: [] as Lines[],
+    trailing: [] as Lines[],
+    endsWithLineComment: false,
+  }));
   const trailingParts: (string | Lines)[] = [innerLines];
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
@@ -596,6 +986,23 @@ export function printComments(
     const trailing = types.getFieldValue(comment, "trailing");
     const isBlockComment =
       comment.type === "Block" || comment.type === "CommentBlock";
+    const insideCast = casts?.findIndex(
+      (cast) =>
+        comment.loc?.lines === cast.lines &&
+        comparePos(cast.open.loc.end, comment.loc.start) <= 0 &&
+        comparePos(comment.loc.end, cast.close.loc.start) <= 0,
+    );
+
+    if (insideCast !== undefined && insideCast >= 0) {
+      const parts = insideParts[insideCast];
+      if (leading || (trailing && !isStatement && !isBlockComment)) {
+        parts.leading.push(printLeadingComment(commentPath, print));
+      } else if (trailing) {
+        parts.trailing.push(printTrailingComment(commentPath, print));
+        parts.endsWithLineComment = !isBlockComment;
+      }
+      return;
+    }
 
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
@@ -604,6 +1011,17 @@ export function printComments(
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");
+
+  insideParts.forEach((parts) => {
+    trailingParts[0] = concat([
+      "(",
+      ...parts.leading,
+      trailingParts[0],
+      ...parts.trailing,
+      parts.endsWithLineComment ? "\n" : "",
+      ")",
+    ]);
+  });
 
   // Type parameters are a statement to ast-types as well, but the parameters
   // or the rest of the class come after them.
