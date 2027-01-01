@@ -141,7 +141,7 @@ export function composeSourceMaps(
       source: sourceName,
       original: copyPos(origPos),
       generated,
-      name: mapping.name,
+      name: origPos.name ?? mapping.name,
     });
 
     const sourceContent = smcFormer.sourceContentFor(sourceName);

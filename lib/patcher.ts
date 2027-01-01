@@ -469,6 +469,22 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         newLines = linesModule.concat(newParts);
       }
 
+      // Where code follows on the same line, keep it out of the comment.
+      // Past the end of origLoc, that code isn't part of what is printed here.
+      const next = lines.skipSpaces(loc.end);
+      if (
+        next?.line === loc.end.line &&
+        comparePos(next, origLoc.end) < 0 &&
+        endsWithLineComment(newNode, newLines)
+      ) {
+        const indent = lines.getIndentAt(oldNode.loc.start.line);
+        patcher.replace(
+          { start: oldNode.loc.start, end: next },
+          linesModule.concat([newLines, "\n", " ".repeat(indent)]),
+        );
+        return;
+      }
+
       patcher.replace(oldNode.loc, newLines);
     });
 
@@ -487,6 +503,36 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     return patchedLines;
   };
+}
+
+// Whether what was printed for a node ends in one of its //-style comments.
+// Many kinds of nodes can end in the comment of a node within them.
+function endsWithLineComment(node: any, lines: Lines) {
+  // Printing may turn the tabs of a comment into spaces.
+  const squash = (text: string) => text.replace(/\s+/g, "");
+  const lastLine = squash(
+    lines.slice({ line: lines.length, column: 0 }).toString(),
+  );
+  let found = false;
+  if (lastLine.includes("//")) {
+    types.visit(node, {
+      visitComment(path) {
+        const { type, leading, value } = path.value;
+        // A line break follows a leading comment.
+        if (!leading && (type === "Line" || type === "CommentLine")) {
+          const text = "//" + squash(value);
+          const index = lastLine.lastIndexOf(text);
+          // Only semicolons and block comments may follow, or the text is
+          // that of a string, for example.
+          found ||=
+            index >= 0 &&
+            /^(;|\/\*.*?\*\/)*$/.test(lastLine.slice(index + text.length));
+        }
+        return false;
+      },
+    });
+  }
+  return found;
 }
 
 function isUnparenthesizedThrowArgument(path: any) {

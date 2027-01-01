@@ -1,6 +1,6 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
-import { isInLoopHead, printComments } from "./comments";
+import { isInLoopHead, isNewlyExported, printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
 import {
   concat,
@@ -357,7 +357,15 @@ function genericPrint(
     parts.push(")".repeat(pairs));
   }
 
-  return concat(parts);
+  const lines = concat(parts);
+  const { declaration } = node;
+  if (declaration && path.call(isNewlyExported, "declaration")) {
+    return printComments(FastPath.from(declaration), (path) =>
+      path.getValue() === declaration ? lines : printPath(path),
+    );
+  }
+
+  return lines;
 }
 
 // Note that the `options` parameter of this function is what other
@@ -3720,6 +3728,8 @@ function printExportDeclaration(
       decl.declaration &&
       (decl.declaration.type === "FunctionDeclaration" ||
         decl.declaration.type === "ClassDeclaration" ||
+        decl.declaration.type === "DeclareClass" ||
+        decl.declaration.type === "InterfaceDeclaration" ||
         decl.declaration.type === "TSModuleDeclaration" ||
         decl.declaration.type === "TSInterfaceDeclaration" ||
         decl.declaration.type === "EnumDeclaration" ||

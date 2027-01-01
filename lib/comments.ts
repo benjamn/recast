@@ -9,6 +9,7 @@ import { Lines, concat } from "./lines";
 import {
   comparePos,
   fixFaultyLocations,
+  getParentExportDeclaration,
   isExportDeclaration,
   isEnumPart,
   isShorthandProperty,
@@ -492,6 +493,30 @@ function addTrailingComment(node: Node, comment: ParsedComment) {
   addCommentHelper(node, comment);
 }
 
+// Whether this is a comment on one of the children of a JSX element, where it
+// would be text without braces around it.
+function isBetweenJSXChildren(commentPath: FastPathInstance) {
+  const parent: any = commentPath.getParentNode();
+  return (
+    (n.JSXElement.check(parent) || n.JSXFragment.check(parent)) &&
+    isArray.check(parent.children) &&
+    parent.children.includes(commentPath.getNode())
+  );
+}
+
+function printJSXComment(commentPath: FastPathInstance, print: PrintFunction) {
+  const { type, value } = commentPath.getValue();
+  const lines = print(commentPath);
+  if (type !== "Line" && type !== "CommentLine") {
+    return concat(["{", lines, "}"]);
+  }
+  if (value.includes("*/")) {
+    return concat(["{", lines, "\n}"]);
+  }
+  const text = lines.slice({ line: 1, column: 2 }).trimRight();
+  return concat(["{/*", text, " */}"]);
+}
+
 function printLeadingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
@@ -501,7 +526,10 @@ function printLeadingComment(
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
-  const parts: (string | Lines)[] = [print(commentPath)];
+  const isInJSX = isBetweenJSXChildren(commentPath);
+  const parts: (string | Lines)[] = [
+    isInJSX ? printJSXComment(commentPath, print) : print(commentPath),
+  ];
 
   if (comment.trailing) {
     // When we print trailing comments as leading comments, we don't
@@ -515,8 +543,8 @@ function printLeadingComment(
 
     if (trailingSpace.length === 1) {
       // If the trailing space contains no newlines, then we want to
-      // preserve it exactly as we found it.
-      parts.push(trailingSpace);
+      // preserve it exactly as we found it. In JSX, it would be text.
+      if (!isInJSX) parts.push(trailingSpace);
     } else {
       // If the trailing space contains newlines, then replace it
       // with just that many newlines, with all other spaces removed.
@@ -538,6 +566,7 @@ function printTrailingComment(
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
+  const isInJSX = isBetweenJSXChildren(commentPath);
   const parts: (string | Lines)[] = [];
 
   if (lines instanceof Lines) {
@@ -546,8 +575,8 @@ function printTrailingComment(
 
     if (leadingSpace.length === 1) {
       // If the leading space contains no newlines, then we want to
-      // preserve it exactly as we found it.
-      parts.push(leadingSpace);
+      // preserve it exactly as we found it. In JSX, it would be text.
+      if (!isInJSX) parts.push(leadingSpace);
     } else {
       // If the leading space contains newlines, then replace it
       // with just that many newlines, sans all other spaces.
@@ -555,7 +584,9 @@ function printTrailingComment(
     }
   }
 
-  parts.push(print(commentPath));
+  parts.push(
+    isInJSX ? printJSXComment(commentPath, print) : print(commentPath),
+  );
 
   return concat(parts);
 }
@@ -571,6 +602,19 @@ export function isInLoopHead(path: FastPathInstance) {
   );
 }
 
+// Whether this is a declaration that was not exported in the source. Its comments
+// belong around the whole export, as in `/* a */ export const b = 1`.
+export function isNewlyExported(path: FastPathInstance) {
+  const declaration = path.getValue();
+  const original = declaration?.original;
+  return (
+    !!getParentExportDeclaration(path) &&
+    n.Statement.check(declaration) &&
+    // The originals of exported declarations have no .loc, see fixFaultyLocations.
+    (!original || !!original.loc)
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -581,7 +625,8 @@ export function printComments(
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");
 
-  if (!comments || comments.length === 0) {
+  // The comments of a newly exported declaration are printed in genericPrint.
+  if (!comments || comments.length === 0 || isNewlyExported(path)) {
     return innerLines;
   }
 

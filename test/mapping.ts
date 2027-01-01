@@ -499,3 +499,56 @@ describe("source maps", function () {
     assert.deepStrictEqual({ line, column }, { line: 1, column: 0 });
   });
 });
+
+describe("names in composed source maps", function () {
+  it("preserves original names through the public print API", function () {
+    const input = new sourceMap.SourceMapGenerator({ file: "input.js" });
+    input.addMapping({
+      generated: { line: 1, column: 0 },
+      original: { line: 1, column: 0 },
+      source: "original.js",
+      name: "longName",
+    });
+    input.setSourceContent("original.js", "longName();");
+    const ast = recast.parse("a();", { sourceFileName: "input.js" });
+    const result = recast.print(ast, {
+      sourceMapName: "output.map",
+      inputSourceMap: input.toJSON(),
+    });
+    const consumer = new sourceMap.SourceMapConsumer(result.map!);
+    assert.deepStrictEqual(
+      consumer.originalPositionFor({ line: 1, column: 0 }),
+      {
+        source: "original.js",
+        line: 1,
+        column: 0,
+        name: "longName",
+      },
+    );
+  });
+
+  it("prefers original names, even empty ones, over intermediate names", function () {
+    ["originalName", null, ""].forEach(function (name) {
+      const former = new sourceMap.SourceMapGenerator({ file: "input.js" });
+      former.addMapping({
+        generated: { line: 1, column: 0 },
+        original: { line: 1, column: 0 },
+        source: "original.js",
+        name,
+      });
+      const latter = new sourceMap.SourceMapGenerator({ file: "output.js" });
+      latter.addMapping({
+        generated: { line: 1, column: 0 },
+        original: { line: 1, column: 0 },
+        source: "input.js",
+        name: "intermediateName",
+      });
+      const map = composeSourceMaps(former.toJSON(), latter.toJSON());
+      const consumer = new sourceMap.SourceMapConsumer(map!);
+      assert.strictEqual(
+        consumer.originalPositionFor({ line: 1, column: 0 }).name,
+        name ?? "intermediateName",
+      );
+    });
+  });
+});
