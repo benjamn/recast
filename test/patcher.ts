@@ -952,6 +952,59 @@ describe("kind of variable declarations", function () {
   });
 });
 
+describe("operators", function () {
+  ["esprima", "acorn", "babel", "flow", "typescript"].forEach((parserName) => {
+    const parser = require("../parsers/" + parserName);
+
+    function check(
+      source: string,
+      edit: (assignment: any) => void,
+      expected: string,
+    ) {
+      const ast = recast.parse(source, { parser });
+      edit(ast.program.body[0].expression);
+      const { code } = recast.print(ast, { lineTerminator: "\n" });
+      assert.strictEqual(code, expected);
+    }
+
+    it(parserName + " keeps the formatting around a new operator", function () {
+      check(
+        "a =\n  b || // c\n  (d);",
+        ({ right }) => (right.operator = "&&"),
+        "a =\n  b && // c\n  (d);",
+      );
+      check(
+        "a = b\n  == /* == */ c;",
+        ({ right }) => (right.operator = "==="),
+        "a = b\n  === /* == */ c;",
+      );
+      check(
+        "a =\n  b( c );",
+        (assignment) => (assignment.operator = "+="),
+        "a +=\n  b( c );",
+      );
+    });
+
+    it(parserName + " adds parentheses for a new operator", function () {
+      check(
+        "a = b  ||  c && d;",
+        ({ right }) => (right.operator = "&&"),
+        "a = b  &&  (c && d);",
+      );
+      check(
+        "a = b || c  ||  d;",
+        ({ right }) => (right.operator = "&&"),
+        "a = (b || c)  &&  d;",
+      );
+    });
+
+    it(parserName + " keeps a new operator apart", function () {
+      check("a = b*-c;", ({ right }) => (right.operator = "-"), "a = b - -c;");
+      check("a = b<c;", ({ right }) => (right.operator = "in"), "a = b in c;");
+    });
+  });
+});
+
 describe("functions of methods, getters and setters", function () {
   const parsers = {
     esprima: require("../parsers/esprima"),

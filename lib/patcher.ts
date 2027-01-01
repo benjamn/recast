@@ -1145,6 +1145,10 @@ function findReprintsWithin(
       continue;
     }
 
+    if (k === "operator" && findOperatorReprint(newPath, oldPath, reprints)) {
+      continue;
+    }
+
     // types.getFieldValue only differs from a plain property read when the
     // value is undefined (it may then return the field's default).
     newPath.stack.push(
@@ -1264,6 +1268,45 @@ function findKindReprint(
   const kindPath = newPath.copy();
   kindPath.stack.push("kind", kind);
   reprints.push({ oldPath: new FastPath(token), newPath: kindPath });
+
+  return true;
+}
+
+// The same goes for the operator between two operands.
+function findOperatorReprint(
+  newPath: FastPathInstance,
+  oldPath: FastPathInstance,
+  reprints: Reprint[],
+) {
+  const { operator } = newPath.getValue();
+  const { left, right, operator: oldOperator, loc } = oldPath.getValue();
+  if (!isString.check(operator) || !left?.loc || !right?.loc || !loc?.tokens) {
+    return false;
+  }
+
+  const [token, ...others] = loc.tokens
+    .slice(left.loc.end.token, right.loc.start.token)
+    .filter(
+      (token: any) => token.value === oldOperator && !isCommentToken(token),
+    );
+  if (!token || others.length > 0) {
+    return false;
+  }
+
+  // Without spaces around it, as in `a*-b`, the new operator could become one
+  // token with the code next to it.
+  const { start, end } = token.loc;
+  const before = start.column > 0 && { ...start, column: start.column - 1 };
+  if (
+    (before && /\S/.test(loc.lines.charAt(before))) ||
+    /\S/.test(loc.lines.charAt(end))
+  ) {
+    return false;
+  }
+
+  const operatorPath = newPath.copy();
+  operatorPath.stack.push("operator", operator);
+  reprints.push({ oldPath: new FastPath(token), newPath: operatorPath });
 
   return true;
 }
