@@ -1092,6 +1092,65 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps the comments of a declaration outside a new export", function () {
+    const exportNamed = (node: any) => b.exportNamedDeclaration(node);
+    const exportDefault = (node: any) => b.exportDefaultDeclaration(node);
+
+    [
+      [
+        exportNamed,
+        ["/**", " * Adds.", " */", "function add(a, b) {}"],
+        ["/**", " * Adds.", " */", "export function add(a, b) {}"],
+      ],
+      [
+        exportNamed,
+        ["// a", "const b = 1; // c"],
+        ["// a", "export const b = 1; // c"],
+      ],
+      [
+        exportNamed,
+        ["/* a */ const b = 1; /* c */"],
+        ["/* a */ export const b = 1; /* c */"],
+      ],
+      [
+        exportDefault,
+        ["// a", "class B {} // c"],
+        ["// a", "export default class B {} // c"],
+      ],
+      // These comments were after the export keyword before.
+      [
+        ({ declaration }: any) => exportNamed(declaration),
+        ["export default /* a */ function b() {}"],
+        ["export /* a */ function b() {}"],
+      ],
+    ].forEach(function ([edit, source, expected]: any) {
+      const ast = recast.parse(source.join(eol), { parser });
+      ast.program.body[0] = edit(ast.program.body[0]);
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        expected.join(eol),
+      );
+    });
+  });
+
+  pit("prints the comments of a new declaration in an export", function () {
+    const ast = recast.parse(["// a", "export default b;"].join(eol), {
+      parser,
+    });
+    const declaration = b.functionDeclaration(
+      b.identifier("c"),
+      [],
+      b.blockStatement([]),
+    );
+    declaration.comments = [b.commentLine(" d", true, false)];
+    ast.program.body[0].declaration = declaration;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["// a", "// d", "export default function c() {}"].join(eol),
+    );
+  });
+
   pit("can add a property to an exported object with a comment", function () {
     const ast = recast.parse("export default {" + eol + "  // a" + eol + "};", {
       parser,

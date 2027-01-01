@@ -9,6 +9,7 @@ import { Lines, concat } from "./lines";
 import {
   comparePos,
   fixFaultyLocations,
+  getParentExportDeclaration,
   isExportDeclaration,
   isEnumPart,
   isShorthandProperty,
@@ -571,6 +572,19 @@ export function isInLoopHead(path: FastPathInstance) {
   );
 }
 
+// Whether this is a declaration that was not exported in the source. Its comments
+// belong around the whole export, as in `/* a */ export const b = 1`.
+export function isNewlyExported(path: FastPathInstance) {
+  const declaration = path.getValue();
+  const original = declaration?.original;
+  return (
+    !!getParentExportDeclaration(path) &&
+    n.Statement.check(declaration) &&
+    // The originals of exported declarations have no .loc, see fixFaultyLocations.
+    (!original || !!original.loc)
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -581,7 +595,8 @@ export function printComments(
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");
 
-  if (!comments || comments.length === 0) {
+  // The comments of a newly exported declaration are printed in genericPrint.
+  if (!comments || comments.length === 0 || isNewlyExported(path)) {
     return innerLines;
   }
 
