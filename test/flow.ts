@@ -1072,6 +1072,9 @@ describe("type syntax", function () {
     "declare export opaque type A: string;",
     "declare export var a: string;",
     "declare export const a: string;",
+    "declare export class A { m(): void }",
+    "declare export interface A { m(): void }",
+    "export interface A { m(): void }",
     "declare opaque type A;",
     "declare type A = string;",
     "declare var a: string;",
@@ -1084,6 +1087,17 @@ describe("type syntax", function () {
       const ast = parse(source, flowParserParseOptions);
       assert.strictEqual(printer.printGenerically(ast).code, source);
     });
+  });
+
+  // Babel fails on a `;` between the declarations of a module.
+  it("prints an exported class and interface of a declared module", () => {
+    const source = [
+      "declare module 'm' {",
+      "  declare export class A {}",
+      "  declare export interface B {}",
+      "}",
+    ].join(eol);
+    check(source, { parser: require("../parsers/flow") });
   });
 
   describe("type arguments in fields used by newer parsers", () => {

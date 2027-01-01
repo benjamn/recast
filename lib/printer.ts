@@ -3672,6 +3672,8 @@ function printExportDeclaration(
       decl.declaration &&
       (decl.declaration.type === "FunctionDeclaration" ||
         decl.declaration.type === "ClassDeclaration" ||
+        decl.declaration.type === "DeclareClass" ||
+        decl.declaration.type === "InterfaceDeclaration" ||
         decl.declaration.type === "TSModuleDeclaration" ||
         decl.declaration.type === "TSInterfaceDeclaration" ||
         decl.declaration.type === "EnumDeclaration" ||
