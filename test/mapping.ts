@@ -526,7 +526,7 @@ describe("names in composed source maps", function () {
     );
   });
 
-  it("prefers original names and falls back to intermediate names", function () {
+  it("prefers original names, even empty ones, over intermediate names", function () {
     ["originalName", null, ""].forEach(function (name) {
       const former = new sourceMap.SourceMapGenerator({ file: "input.js" });
       former.addMapping({
