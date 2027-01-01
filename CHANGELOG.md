@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.6](https://github.com/benjamn/recast/compare/v0.25.5...v0.25.6) (2027-01-01)
+
+
+### Bug Fixes
+
+* **comments:** keep comments in front of a new export ([#1626](https://github.com/benjamn/recast/issues/1626)) ([fe9c159](https://github.com/benjamn/recast/commit/fe9c159cd3dcd0135d9ed320a4bca27d165cecb6))
+* **comments:** print comments between JSX children in braces ([#1625](https://github.com/benjamn/recast/issues/1625)) ([dd1fcb4](https://github.com/benjamn/recast/commit/dd1fcb489bedee77ab7cfd46d5c0ed8fb9c2bab8))
+* keep original names when composing source maps ([#1629](https://github.com/benjamn/recast/issues/1629)) ([c9adc83](https://github.com/benjamn/recast/commit/c9adc83bc8563c3b774a588686320b83b201b18f))
+* **lines:** ignore block comments when guessing the tab width ([#1611](https://github.com/benjamn/recast/issues/1611)) ([d58a9a7](https://github.com/benjamn/recast/commit/d58a9a731e5e6679ea32dcef11cdffcb2184d278))
+* **patcher:** keep code on the same line out of new line comments ([#1601](https://github.com/benjamn/recast/issues/1601)) ([5864173](https://github.com/benjamn/recast/commit/586417343767a43679ecae489250f7f419ef72c5))
+* **printer:** keep `extends` in the bounds of Flow type parameters ([#1605](https://github.com/benjamn/recast/issues/1605)) ([b0599f6](https://github.com/benjamn/recast/commit/b0599f6697b1b2e9b568e2c4b016aa15cc31c479))
+* **printer:** keep Flow predicates, `this` parameters and mixins ([#1568](https://github.com/benjamn/recast/issues/1568)) ([a6d3757](https://github.com/benjamn/recast/commit/a6d3757db16b78db7950dc719f806a22689fc284))
+* **printer:** no extra semicolon after exported Flow classes and interfaces ([#1623](https://github.com/benjamn/recast/issues/1623)) ([837a1b9](https://github.com/benjamn/recast/commit/837a1b90c599e2666f65c7d814aab3c3b81e4782))
+* return a failing status when an input file cannot be read ([#1617](https://github.com/benjamn/recast/issues/1617)) ([6e8644d](https://github.com/benjamn/recast/commit/6e8644d5b16633ec10c595fd6b4e9d456ab58762))
+
 ## [0.25.5](https://github.com/benjamn/recast/compare/v0.25.4...v0.25.5) (2026-12-30)
 
 
