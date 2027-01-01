@@ -1141,7 +1141,7 @@ function genericPrintNoParens(
       if (namedTypes.JSXAttribute.check(path.getParentNode())) {
         return jsxAttributeStr(path, options);
       }
-      return fromString(nodeStr(n.value, options));
+      return fromString(nodeStr(jsStringValue(n), options));
 
     case "BooleanLiteral": // Babel 6 Literal split
     case "Literal":
@@ -1153,7 +1153,9 @@ function genericPrintNoParens(
       }
       return fromString(
         (canReuseString(n, path.getParentNode()) && getPossibleRaw(n)) ||
-          (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
+          (typeof n.value === "string"
+            ? nodeStr(jsStringValue(n), options)
+            : n.value),
         options,
       );
 
@@ -3940,6 +3942,35 @@ function canReuseString(node: any, parent: any): boolean {
     typeof raw === "string" &&
     !/[\\\r\n\u2028\u2029]/.test(raw) &&
     raw.slice(1, -1) === original.value
+  );
+}
+
+// The value of a string to print in JS code. The parser saw expanded indentation
+// (see sourceWithoutTabs), so a JSX attribute string gets the real one back. Not
+// if it was edited, or if an entity such as &#10; added line breaks to it.
+function jsStringValue(node: any): string {
+  const { original, value } = node;
+  const loc = original?.loc;
+  if (
+    !util.jsxAttributeStrings.has(original) ||
+    original.value !== value ||
+    !loc?.lines
+  ) {
+    return value;
+  }
+  const breaks = value.match(/[\r\n\u2028\u2029]/g) ?? [];
+  if (breaks.length !== loc.end.line - loc.start.line) return value;
+
+  let line = loc.start.line;
+  return value.replace(
+    /([\r\n\u2028\u2029])( *)/g,
+    (text: string, lineBreak: string, spaces: string) => {
+      const indent = loc.lines.getIndentAt(++line);
+      if (spaces.length < indent) return text;
+      return (
+        lineBreak + loc.lines.getLeadingWhitespace(line) + spaces.slice(indent)
+      );
+    },
   );
 }
 

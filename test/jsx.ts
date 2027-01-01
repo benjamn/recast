@@ -433,6 +433,26 @@ it("prints JSX attribute strings with line breaks moved into JavaScript", functi
   assert.strictEqual(new Printer().print(ast).code, '"a\\n b"');
 });
 
+for (const [input, expected] of [
+  ["a\n\tb", '"a\\n\\tb"'],
+  ["a\n\t&amp;\\d", '"a\\n\\t&\\\\d"'],
+  ["a\n \tb\n\t c\td", '"a\\n \\tb\\n\\t c\\td"'],
+]) {
+  it(
+    "preserves a tab after a line break in a JSX attribute string moved into JavaScript: " +
+      JSON.stringify(input),
+    function () {
+      const ast = parse('<b title="' + input + '" />', {
+        parser: require("../parsers/babel"),
+      });
+      const statement = ast.program.body[0];
+      statement.expression =
+        statement.expression.openingElement.attributes[0].value;
+      assert.strictEqual(new Printer().print(ast).code, expected);
+    },
+  );
+}
+
 // https://github.com/benjamn/recast/issues/213
 for (const { title, parser } of [
   { title: "Babel", parser: require("../parsers/babel") },
