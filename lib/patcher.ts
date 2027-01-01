@@ -438,6 +438,11 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
       const loc = needToPrintNewPathWithComments
         ? getLocWithComments(oldNode)
         : oldNode.loc;
+      // A leading minus can turn a separate statement into subtraction.
+      if (Object.is(newNode.value, -0) && followsASI(reprint.oldPath, lines)) {
+        newLines = linesModule.concat([";", newLines]);
+      }
+
       const nls =
         needsLeadingSpace(lines, loc, newLines) &&
         // `A<<T>() => B>` is fine where it doesn't get parentheses.
@@ -574,6 +579,21 @@ function endsWithRegExp(node: any, lines: Lines) {
 // Pairs of characters that would change meaning if printed side by side:
 // `- -a`, `a < <T>b`, `a / /r/` and `{ a: ::b.c }`.
 const riskyAdjoiningPairs = ["++", "--", "<<", "//", "::"];
+
+function followsASI(path: FastPathInstance, lines: Lines): boolean {
+  const start = path.getValue().loc.start;
+  for (let frame = path.frame(); frame; frame = frame.parent) {
+    const node = frame.node;
+    if (!node.loc || comparePos(node.loc.start, start) !== 0) break;
+    if (node.type === "ExpressionStatement" && Array.isArray(frame.container)) {
+      const previous = frame.container[frame.name - 1];
+      if (!previous?.loc || previous.loc.end.line >= start.line) return false;
+      const end = copyPos(previous.loc.end);
+      return lines.prevPos(end) && lines.charAt(end) !== ";";
+    }
+  }
+  return false;
+}
 
 // If the last character before oldLoc and the first character of newLines
 // are both identifier characters, or one of riskyAdjoiningPairs, they must be

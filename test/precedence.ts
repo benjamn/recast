@@ -1144,6 +1144,34 @@ describe("operator precedence", function () {
     });
   });
 
+  it("preserves ASI before a replacement negative zero", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse("let x = 1\n0 * Infinity;\nx;", { parser });
+      ast.program.body[1].expression.left.value = -0;
+      const code = recast.print(ast).code;
+      assert.strictEqual(recast.parse(code, { parser }).program.body.length, 3);
+      assert.ok(code.includes("-0 * Infinity"));
+    });
+  });
+
+  it("discards cached negative zero when printing positive zero", function () {
+    const babel = b.numericLiteral(0);
+    babel.extra = { rawValue: -0, raw: "-0" };
+    const estree = { ...b.literal(0), raw: "-0" };
+    [babel, estree].forEach((node) => {
+      assert.strictEqual(recast.print(node).code, "0");
+    });
+  });
+
+  it("prints Flow enum zero as a numeric token", function () {
+    const parser = flowParser;
+    const ast = recast.parse("enum E of number { A = 0 }", { parser });
+    ast.program.body[0].body.members[0].init.value = -0;
+    [recast.print, recast.prettyPrint].forEach((print) => {
+      recast.parse(print(ast).code, { parser });
+    });
+  });
+
   it("preserves the sign when zero is changed in place", function () {
     [recastBabelParser, parsers.acorn].forEach((parser) => {
       const ast = recast.parse("1 / 0;", { parser });

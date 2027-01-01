@@ -3876,22 +3876,32 @@ function getPossibleRaw(
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
-  // Both raw-value comparisons and string conversion lose the sign of zero.
+  // String conversion loses the sign of zero.
   if (Object.is(value, -0)) {
-    // A noncomputed property name cannot contain a unary minus.
-    return path.getName() === "key" && !path.getParentNode()?.computed
+    // These grammar positions require a token, not a unary expression.
+    // EnumNumberMember is skipped by getParentNode in ast-types.
+    const parent = path.stack[path.stack.length - 3];
+    return (path.getName() === "key" && !parent?.computed) ||
+      (path.getName() === "init" && parent?.type === "EnumNumberMember")
       ? "0"
       : "-0";
   }
 
-  if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
+  if (
+    extra &&
+    typeof extra.raw === "string" &&
+    Object.is(value, extra.rawValue)
+  ) {
     return extra.raw;
   }
 
   // A string matching the old source (e.g. "123" for 123) still needs quotes.
   if (node.type === "Literal" && typeof value !== "string") {
     const raw = (node as typeof extra).raw;
-    if (typeof raw === "string" && value == raw) {
+    if (
+      typeof raw === "string" &&
+      (value === 0 ? Object.is(value, Number(raw)) : value == raw)
+    ) {
       return raw;
     }
   }
