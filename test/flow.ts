@@ -450,6 +450,30 @@ describe("type syntax", function () {
     });
   });
 
+  Object.entries({
+    babel: require("../parsers/babel"),
+    "flow-parser": require("flow-parser"),
+  }).forEach(([name, parser]) => {
+    [
+      "static (a: A): C",
+      "static <T>(a: T): C",
+      "proto p: A",
+      "proto +p: A",
+    ].forEach((member) => {
+      it(`[${name}] reprints ${member} in a declared class`, () => {
+        const source = `declare class C { ${member} }`;
+        const ast = parse(source, { parser });
+        assert.strictEqual(printer.printGenerically(ast).code, source);
+
+        // A member without its original is printed again in the old class.
+        const { callProperties, properties } = ast.program.body[0].body;
+        const members = callProperties.length ? callProperties : properties;
+        members[0] = { ...members[0], original: null, loc: null };
+        assert.strictEqual(new Printer().print(ast).code, source);
+      });
+    });
+  });
+
   describe("type parameter bounds after `extends`", () => {
     const { genericTypeAnnotation, identifier, typeAnnotation } =
       types.builders;
