@@ -4,6 +4,7 @@ import { parse } from "../lib/parser";
 import { Printer } from "../lib/printer";
 import assert from "assert";
 import * as types from "ast-types";
+import { EOL as eol } from "os";
 
 for (const { title, parser } of [
   { title: "Babel JSX Compatibility", parser: require("../parsers/babel") },
@@ -27,6 +28,47 @@ for (const { title, parser } of [
     it("should parse and print child comments", function () {
       check("<b>{/* comment */}</b>");
       check("<b>{/* multi\nline\ncomment */}</b>");
+    });
+
+    it("should print the comments of children in braces", function () {
+      const ast = parse(
+        [
+          "<b>",
+          "  {c && (",
+          "    // one\t1",
+          "    <d />",
+          "  )}",
+          "  {c && /* two */ <d />} text {c && (<d /> /* three */)}",
+          "  <e />",
+          "  <f />",
+          "</b>;",
+        ].join(eol),
+        parseOptions,
+      );
+      const { children } = ast.program.body[0].expression;
+      for (const i of [1, 3, 5]) {
+        children[i] = children[i].expression.right;
+      }
+      children[7].comments = [
+        types.builders.commentLine(" four", true, false),
+        types.builders.commentBlock(" five ", false, true),
+      ];
+      children[9].comments = [types.builders.commentLine(" a*/", true, false)];
+
+      const expected = [
+        "<b>",
+        "  {/* one\t1 */}",
+        "  <d />",
+        "  {/* two */}<d /> text <d />{/* three */}",
+        "  {/* four */}",
+        "  <e />{/* five */}",
+        "  {// a*/",
+        "  }",
+        "  <f />",
+        "</b>;",
+      ].join(eol);
+      assert.strictEqual(printer.print(ast).code, expected);
+      assert.strictEqual(printer.printGenerically(ast).code, expected);
     });
 
     it("should parse and print literal attributes", function () {
