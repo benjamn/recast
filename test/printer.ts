@@ -2255,6 +2255,97 @@ describe("printer", function () {
       });
     });
 
+    it("keeps U+2028 and U+2029 in string and template literals", function () {
+      // Esprima does not accept them in string literals.
+      ["acorn", "babel", "flow", "typescript"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        const directive = '"a\u2028  b";';
+        const call = (args: string) =>
+          `f("a\u2028  b\u2029c", \`a\u2028  b\u2029c\`${args});`;
+        const source = `${directive}\n${call(", 1")}`;
+
+        const ast = parse(source, { parser });
+        assert.strictEqual(printer.print(ast).code, source, name);
+
+        const { body, directives } = ast.program;
+        const statement = body[body.length - 1];
+        statement.expression.arguments.pop();
+        const edited = `${directive}\n${call("")}`;
+        assert.strictEqual(printer.print(ast).code, edited, name);
+
+        ast.program.body = [
+          b.ifStatement(b.identifier("c"), b.blockStatement([statement])),
+        ];
+        const wrapped = `if (c) {\n  ${call("")}\n}`;
+        assert.strictEqual(
+          printer.print(ast).code,
+          directives ? `${directive}\n${wrapped}` : wrapped,
+          name,
+        );
+      });
+    });
+
+    it("keeps escaped U+2028 and U+2029 and the locations after them", function () {
+      ["acorn", "babel", "esprima", "flow", "typescript"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        ["\u2028", "\u2029"].forEach((separator) => {
+          const raw = `a\\${separator}\tb`;
+          [`"${raw}"`, `\`${raw}\``].forEach((literal) => {
+            const source = `x = ${literal};\nfoo(1);`;
+            const ast = parse(source, { parser, tabWidth: 4 });
+            const [first, second] = ast.program.body;
+
+            const { type, value, extra, quasis, ...rest } =
+              first.expression.right;
+            if (type === "TemplateLiteral") {
+              assert.strictEqual(quasis[0].value.raw, raw, name);
+              assert.strictEqual(quasis[0].value.cooked, "a\tb", name);
+            } else {
+              assert.strictEqual(extra?.raw ?? rest.raw, literal, name);
+              assert.strictEqual(value, "a\tb", name);
+            }
+
+            second.expression.arguments.push(b.identifier("z"));
+            assert.strictEqual(
+              new Printer().print(ast).code,
+              `x = ${literal};\nfoo(1, z);`,
+              name,
+            );
+          });
+        });
+      });
+    });
+
+    it("keeps tabs in the value of a multi-line string literal", function () {
+      ["acorn", "babel", "flow", "typescript"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        [
+          ["'a\u2028\tb\u2029 \t\\'c'", "a\u2028\tb\u2029 \t'c"],
+          ["'\\x41\\u{1F600}\\\n\t\\\\b'", "A\u{1F600}\t\\b"],
+        ].forEach(([raw, value]) => {
+          const source = `f(${raw});`;
+          const ast = parse(source, { parser, tabWidth: 4 });
+          const literal = ast.program.body[0].expression.arguments[0];
+          assert.strictEqual(literal.value, value, name);
+          assert.strictEqual(literal.extra?.raw ?? literal.raw, raw, name);
+          assert.strictEqual(new Printer().print(ast).code, source, name);
+        });
+      });
+    });
+
+    it("keeps U+2028 in directives that are printed again", function () {
+      const parser = require("../parsers/babel");
+      const source = 'function f() {\n  "a\u2028  b";\n}';
+      const ast = parse(source, { parser });
+      const printed = new Printer({ tabWidth: 2 }).printGenerically(ast).code;
+      assert.strictEqual(printed, source);
+
+      const withTab = '"a\u2028\tb";';
+      const { value } = parse(withTab, { parser }).program.directives[0];
+      assert.strictEqual(value.value, "a\u2028\tb");
+      assert.strictEqual(value.extra.raw, '"a\u2028\tb"');
+    });
+
     it("prefers the source of the root node", function () {
       const moved = parse("c(\r\n  1,\r\n  2\r\n);").program.body[0];
 
@@ -2751,6 +2842,74 @@ describe("printer", function () {
       recast.prettyPrint(ast).code,
       "const values = ['text', \"123\"];",
     );
+  });
+
+  describe("Babel regular expression literals", function () {
+    const options = { parser: require("../parsers/babel") };
+
+    it("prints a built literal with flags", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      ast.program.body[0].declarations[0].init = b.regExpLiteral(
+        "widget",
+        "gi",
+      );
+      assert.strictEqual(recast.print(ast).code, "const matcher = /widget/gi;");
+    });
+
+    it("prints a built literal without flags", function () {
+      assert.strictEqual(
+        recast.print(b.regExpLiteral("widget", "")).code,
+        "/widget/",
+      );
+    });
+
+    it("prints an empty pattern as a regular expression", function () {
+      assert.strictEqual(recast.print(b.regExpLiteral("", "")).code, "/(?:)/");
+    });
+
+    it("escapes slashes and line breaks in a built pattern", function () {
+      assert.strictEqual(
+        recast.print(b.regExpLiteral("a/b\n[/]", "g")).code,
+        String.raw`/a\/b\n[/]/g`,
+      );
+    });
+
+    it("prints a pattern that this Node.js version can't compile", function () {
+      const literal = b.regExpLiteral("a", "g");
+      literal.pattern = "(?<=a)(?unknown:b)";
+      assert.strictEqual(recast.print(literal).code, "/(?<=a)(?unknown:b)/g");
+    });
+
+    it("reprints a changed pattern", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      const literal = ast.program.body[0].declarations[0].init;
+      // An AST producer may cache the RegExp alongside its raw spelling.
+      literal.extra.rawValue = literal.value = /old/i;
+      literal.pattern = "widget";
+      const expected = "const matcher = /widget/i;";
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    });
+
+    it("reprints changed flags", function () {
+      const ast = parse("const matcher = /old/i;", options);
+      const literal = ast.program.body[0].declarations[0].init;
+      literal.extra.rawValue = literal.value = /old/i;
+      literal.flags = "gi";
+      const expected = "const matcher = /old/gi;";
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.prettyPrint(ast).code, expected);
+    });
+
+    it("preserves the source spelling of unchanged literals", function () {
+      const code = [
+        String.raw`/a\/\x62/ig;`,
+        "/[/]/;",
+        "/[[a-z]--[aeiou]]/v;",
+        String.raw`/\n\r\u2028\u2029/;`,
+      ].join(eol);
+      assert.strictEqual(recast.prettyPrint(parse(code, options)).code, code);
+    });
   });
 
   it("prints flow tuple type annotations correctly, respecting array options", function () {
@@ -3340,6 +3499,55 @@ describe("printer", function () {
         'import * as ns from "./module" assert { type: "shorter" }',
       ].join(eol),
     );
+  });
+
+  describe("import phases", function () {
+    const babelParser = {
+      parse: (source: string) =>
+        require("@babel/parser").parse(source, {
+          sourceType: "module",
+          tokens: true,
+          plugins: ["sourcePhaseImports", "deferredImportEvaluation"],
+        }),
+    };
+
+    [
+      'import source wasm from "./a.wasm";',
+      'import defer * as ns from "./a.js";',
+      'import source from "./a.js";',
+      'import defer from "./a.js";',
+      'import.source("./a.wasm");',
+      'import.defer("./a.js");',
+    ].forEach((code) => {
+      it(`prints ${code}`, function () {
+        const ast = parse(code, { parser: babelParser });
+        assert.strictEqual(new Printer().printGenerically(ast).code, code);
+      });
+    });
+
+    it("prints phases parsed by typescript-eslint", function () {
+      const code = [
+        'import defer * as ns from "./a.js";',
+        'import.defer("./a.js");',
+      ].join(eol);
+      const ast = parse(code, {
+        parser: require("@typescript-eslint/parser"),
+      });
+      assert.strictEqual(new Printer().printGenerically(ast).code, code);
+    });
+
+    it("keeps them when another part of the declaration changes", function () {
+      const ast = parse('import defer * as ns from "./a.json";', {
+        parser: babelParser,
+      });
+      ast.program.body[0].attributes = [
+        b.importAttribute(b.identifier("type"), b.literal("json")),
+      ];
+      assert.strictEqual(
+        new Printer().print(ast).code,
+        'import defer * as ns from "./a.json" with { type: "json" };',
+      );
+    });
   });
 
   describe("import attributes stored in `attributes`", function () {

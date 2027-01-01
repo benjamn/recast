@@ -88,6 +88,10 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
     names = isEnumPart(node)
       ? ["id", "init", "members"]
       : types.getFieldNames(node);
+    if ((node as any).type === "FunctionTypeAnnotation") {
+      // ast-types doesn't know the `this` parameter.
+      names = [...names, "this"];
+    }
     if (isShorthandProperty(node)) {
       // The key repeats the start of the value and is not printed, so comments
       // attached to it would be lost.

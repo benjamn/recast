@@ -309,8 +309,11 @@ function runTestsForParser(parserId: string) {
 // the two just outside it is equivalent to comparing the whole run -- but costs
 // O(1) per node instead of a scan over every token.
 describe("token ranges", function () {
-  function checkTokenRanges(source: string) {
-    const ast = parse(source, { parser: require("../parsers/babel") });
+  function checkTokenRanges(
+    source: string,
+    parser = require("../parsers/babel"),
+  ) {
+    const ast = parse(source, { parser });
     const tokens = ast.tokens;
     const seen = new Set();
 
@@ -371,6 +374,16 @@ describe("token ranges", function () {
     checkTokenRanges("var x = 1; // c\n");
     checkTokenRanges("if (x) {\n  y(); // c\n}\n");
     checkTokenRanges("`before${x}middle${y}after`;\n");
+  });
+
+  ["../parsers/esprima", "flow-parser"].forEach(function (parserId) {
+    // The tokens of these parsers don't include comments.
+    it(`allow for comments after the last token with ${parserId}`, function () {
+      const parser = require(parserId);
+      checkTokenRanges("a();\n// b\n// c\n", parser);
+      checkTokenRanges("a(); /* b */ /* c */", parser);
+      checkTokenRanges("if (a) {\n  b(); // c\n}\n// d\n", parser);
+    });
   });
 });
 

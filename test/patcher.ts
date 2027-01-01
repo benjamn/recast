@@ -669,6 +669,27 @@ describe("sibling children with shared source ranges", function () {
       });
 
       it(
+        parserName + " expands a shorthand property made computed",
+        function () {
+          const ast = recast.parse("({ foo, x });", { parser });
+          ast.program.body[0].expression.properties[0].computed = true;
+          assert.strictEqual(recast.print(ast).code, "({ [foo]: foo, x });");
+        },
+      );
+
+      it(
+        parserName + " keeps a computed key with a default value",
+        function () {
+          const ast = recast.parse("({ foo = 1, x } = y);", { parser });
+          ast.program.body[0].expression.left.properties[0].computed = true;
+          assert.strictEqual(
+            recast.print(ast).code,
+            "({ [foo]: foo = 1, x } = y);",
+          );
+        },
+      );
+
+      it(
         parserName + " renames a shorthand property with a default value",
         function () {
           const code = "const { foo = 1, x } = y;";
@@ -769,6 +790,165 @@ describe("new expressions without arguments", function () {
       b.tsTypeParameterInstantiation([b.tsStringKeyword()]),
     );
     assert.strictEqual(recast.print(ast).code, "new A()<string>;");
+  });
+});
+
+describe("kind of variable declarations", function () {
+  function setKind(
+    source: string,
+    kind: any,
+    parser: any,
+    editDeclaration?: (declaration: any) => void,
+  ) {
+    const ast = recast.parse(source, { parser });
+    types.visit(ast, {
+      visitVariableDeclaration({ node }) {
+        node.kind = kind;
+        editDeclaration?.(node);
+        return false;
+      },
+    });
+    const output = recast.print(ast).code;
+    types.astNodesAreEquivalent.assert(
+      recast.parse(output, { parser }).program,
+      ast.program,
+    );
+    return output;
+  }
+
+  for (const parserName of [
+    "esprima",
+    "acorn",
+    "babel",
+    "typescript",
+    "flow",
+  ]) {
+    const parser = require("../parsers/" + parserName);
+
+    it(parserName + " keeps the formatting and comments", function () {
+      for (const rest of [
+        " a = 1,\n    b = 2,\n    c = 3;",
+        " a = 1, // a\n    b = 2;",
+        " // a\n  a = 1",
+        "/* a */a=[1,2 ,3],b=a",
+        "\ta = 1\t,\n\tb = 2",
+        "{a,b}={a:1,  b : 2}",
+        " f = function (x) {\n   return  x\n}",
+      ]) {
+        for (const [before, after] of [
+          ["", ""],
+          ["/* b */ ", "\n\n;[1].map( f )"],
+          ["export ", ""],
+          ["if (x) {\n     ", "\n}"],
+        ]) {
+          for (const kind of ["let", "const"] as const) {
+            assert.strictEqual(
+              setKind(before + "var" + rest + after, kind, parser),
+              before + kind + rest + after,
+            );
+          }
+        }
+      }
+    });
+
+    it(parserName + " adds no parentheses", function () {
+      assert.strictEqual(
+        setKind("var a = [...b ? c : d]", "let", parser),
+        "let a = [...b ? c : d]",
+      );
+    });
+
+    it(parserName + " keeps the formatting of loop heads", function () {
+      for (const rest of [
+        " i=0,n = 3;i<n;i++) {}",
+        " k  in x) {}",
+        " v  of x) {}",
+      ]) {
+        assert.strictEqual(
+          setKind("for (var" + rest, "let", parser),
+          "for (let" + rest,
+        );
+      }
+    });
+
+    it(parserName + " moves declarations into and out of loops", function () {
+      for (const [source, expected] of [
+        ["var i=0;\nfor (;i<3;i++) {}", "for (let i=0; i<3; i++) {}"],
+        ["var k;\nfor (k in x) {}", "for (let k in x) {}"],
+        ["var v;\nfor (v of x) {}", "for (let v of x) {}"],
+      ]) {
+        const ast = recast.parse(source, { parser });
+        const [declaration, loop] = ast.program.body;
+        declaration.kind = "let";
+        loop[loop.type === "ForStatement" ? "init" : "left"] = declaration;
+        ast.program.body.shift();
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+
+      const ast = recast.parse("for (/* a */ var i=0;;) {}\n(b)", { parser });
+      const { init } = ast.program.body[0];
+      init.kind = "let";
+      ast.program.body[0] = init;
+      assert.strictEqual(recast.print(ast).code, "/* a */ let i=0;\n(b)");
+    });
+
+    it(parserName + " patches a new kind and a new value", function () {
+      assert.strictEqual(
+        setKind("var a = 1,\n    b=2", "const", parser, (declaration) => {
+          declaration.declarations[1].init = b.identifier("c");
+        }),
+        "const a = 1,\n    b=c",
+      );
+    });
+
+    it(parserName + " reprints a declaration with a new variable", function () {
+      assert.strictEqual(
+        setKind("var a=1,b=2", "let", parser, (declaration) => {
+          declaration.declarations.push(
+            b.variableDeclarator(b.identifier("c")),
+          );
+        }),
+        "let a=1, b=2, c;",
+      );
+    });
+  }
+
+  it("keeps the declare keyword", function () {
+    assert.strictEqual(
+      setKind(
+        "declare  var a: A,\n  b: B",
+        "let",
+        require("../parsers/typescript"),
+      ),
+      "declare  let a: A,\n  b: B",
+    );
+  });
+
+  it("changes using declarations", function () {
+    const parser = require("../parsers/babel");
+    const source = "async () => {\n  const a=b,  c = d;\n}";
+    const using = source.replace("const", "using");
+    const awaitUsing = source.replace("const", "await using");
+    assert.strictEqual(setKind(source, "using", parser), using);
+    assert.strictEqual(setKind(source, "await using", parser), awaitUsing);
+    assert.strictEqual(setKind(using, "const", parser), source);
+    assert.strictEqual(
+      setKind(awaitUsing, "const", parser),
+      "async () => {\n  const a=b, c = d;\n}",
+    );
+
+    // A line break after `using` would turn it into an identifier.
+    for (const [before, after] of [
+      ["async () => {\n  ", "a = b;\n}"],
+      ["async () => {\n  for (", "a of b) {}\n}"],
+    ]) {
+      for (const kind of ["using", "await using"]) {
+        assert.strictEqual(
+          setKind(before + "const\n    " + after, kind, parser),
+          before + kind + " " + after,
+        );
+      }
+    }
   });
 });
 

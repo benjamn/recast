@@ -15,7 +15,7 @@ export function parse(source: string, options?: Partial<Options>) {
 
   const lines = fromString(source, options);
 
-  const sourceWithoutTabs = lines.toString({
+  const sourceWithoutTabs = lines.toParserInput({
     tabWidth: options.tabWidth,
     reuseWhitespace: false,
     useTabs: false,
@@ -66,6 +66,15 @@ export function parse(source: string, options?: Partial<Options>) {
     comments = ast.comments;
     delete ast.comments;
   }
+
+  // The later lines of a comment don't follow the indentation of the code,
+  // so guessTabWidth should not count them.
+  comments.forEach(function (comment) {
+    const loc = comment.loc;
+    if (loc && loc.end.line > loc.start.line) {
+      lines.markCommentLines(loc.start.line + 1, loc.end.line);
+    }
+  });
 
   if (ast.loc) {
     // If the source was empty, some parsers give loc.{start,end}.line
@@ -139,54 +148,118 @@ const stringTypes = [
   "StringLiteralTypeAnnotation",
 ];
 
-function hasLineContinuation(node: any) {
+// Whether a string literal spans several lines, which takes a line continuation
+// or, since ES2019, an unescaped U+2028 or U+2029.
+function isMultilineString(node: any) {
   if (!stringTypes.includes(node.type)) {
     return false;
   }
   const raw = node.extra?.raw ?? node.raw;
-  return typeof raw === "string" && /\\[\r\n]/.test(raw);
+  return typeof raw === "string" && /\\[\r\n]|[\u2028\u2029]/.test(raw);
 }
 
 // A line break with the spaces after it, an escape sequence, or other text.
-const templateTextExp =
-  /(\\?\r?\n)( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[^])|[^\\\r\n]+/g;
+const literalTextExp =
+  /(\\?(?:\r?\n|[\u2028\u2029]))( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[0-3][0-7]{0,2}|[4-7][0-7]?|[^])|[^\\\r\n\u2028\u2029]+/g;
 
 // The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
-// at the start of a line in a template literal is part of its value, so put
-// back what the real source has there.
-function restoreTemplateWhitespace(node: any, lines: Lines) {
-  const { raw, cooked } = node.value;
-  // The cooked value is null if a tagged template has an invalid escape.
-  const hasCooked = typeof cooked === "string";
-  let line = node.loc.start.line;
+// at the start of a line in a string or template literal is part of its value,
+// so put back what the real source has there. The new cooked value is null if
+// there was none, or if it does not follow from the raw one, as for a JSX
+// attribute with an HTML entity.
+function restoreLiteralWhitespace(
+  raw: string,
+  cooked: unknown,
+  line: number,
+  lines: Lines,
+) {
   let cookedPos = 0;
-  let newCooked = "";
+  let newCooked = typeof cooked === "string" ? "" : null;
 
-  node.value.raw = raw.replace(
-    templateTextExp,
+  const newRaw = raw.replace(
+    literalTextExp,
     (text: string, lineBreak?: string, spaces?: string, codePoint?: string) => {
       let cookedLength = text.length;
       let whitespace = "";
+      let separator: string | undefined;
       if (lineBreak) {
         // A backslash before the line break removes it from the cooked value.
         cookedLength = lineBreak[0] === "\\" ? 0 : 1;
         whitespace = lines.getLeadingWhitespace(++line);
+        separator = lines.getSeparator(line);
       } else if (text[0] === "\\") {
         cookedLength = parseInt(codePoint!, 16) > 0xffff ? 2 : 1;
       }
 
-      if (hasCooked) {
-        newCooked += cooked.slice(cookedPos, cookedPos + cookedLength);
-        newCooked += whitespace;
+      if (newCooked !== null) {
+        const part = (cooked as string).slice(
+          cookedPos,
+          cookedPos + cookedLength,
+        );
+        const isPlainText = !lineBreak && text[0] !== "\\";
+        newCooked =
+          isPlainText && part !== text ? null : newCooked + part + whitespace;
         cookedPos += cookedLength + (spaces ? spaces.length : 0);
       }
 
-      return lineBreak ? lineBreak + whitespace : text;
+      if (!lineBreak) return text;
+      // After a backslash, the parser saw another line terminator in place of a U+2028 or U+2029
+      // (see toParserInput).
+      return (
+        (separator ? lineBreak.replace(/\r?\n/, separator) : lineBreak) +
+        whitespace
+      );
     },
   );
 
-  if (hasCooked) {
-    node.value.cooked = newCooked;
+  if (newCooked !== null && cookedPos !== (cooked as string).length) {
+    newCooked = null;
+  }
+  return { raw: newRaw, cooked: newCooked };
+}
+
+function restoreTemplateWhitespace(node: any, lines: Lines) {
+  // The cooked value is null if a tagged template has an invalid escape.
+  const { raw, cooked } = node.value;
+  const restored = restoreLiteralWhitespace(
+    raw,
+    cooked,
+    node.loc.start.line,
+    lines,
+  );
+  node.value.raw = restored.raw;
+  if (restored.cooked !== null) {
+    node.value.cooked = restored.cooked;
+  }
+}
+
+function restoreStringWhitespace(node: any, lines: Lines) {
+  const { extra } = node;
+  const raw = extra?.raw ?? node.raw;
+  // The value of a DirectiveLiteral is its raw text without the quotes.
+  const isDirective = node.type === "DirectiveLiteral";
+  const restored = restoreLiteralWhitespace(
+    raw.slice(1, -1),
+    isDirective ? extra?.expressionValue : node.value,
+    node.loc.start.line,
+    lines,
+  );
+
+  const newRaw = raw[0] + restored.raw + raw[raw.length - 1];
+  const value = isDirective ? restored.raw : restored.cooked;
+  if (value !== null) {
+    node.value = value;
+  }
+  if (extra) {
+    extra.raw = newRaw;
+    if (value !== null && "rawValue" in extra) {
+      extra.rawValue = value;
+    }
+    if (isDirective && restored.cooked !== null) {
+      extra.expressionValue = restored.cooked;
+    }
+  } else {
+    node.raw = newRaw;
   }
 }
 
@@ -304,16 +377,18 @@ TCp.copy = function (node) {
     // all the tokens that make up this node.
     this.findTokenRange(loc);
 
-    // The text after a newline in a template literal, or after a line
-    // continuation in a string literal, is part of the string's value, so
+    // The text after a newline in a template literal, or on the later lines
+    // of a string literal, is part of the string's value, so
     // reusing this source must never reindent those lines.
     if (
-      (type === "TemplateElement" || hasLineContinuation(node)) &&
+      (type === "TemplateElement" || isMultilineString(node)) &&
       loc.end.line > loc.start.line
     ) {
       this.lines.lockIndentation(loc.start.line + 1, loc.end.line);
       if (type === "TemplateElement") {
         restoreTemplateWhitespace(node, this.lines);
+      } else {
+        restoreStringWhitespace(node, this.lines);
       }
     }
   }
@@ -365,7 +440,9 @@ TCp.findTokenRange = function (loc) {
   // *after* loc.start, we need to rewind this.startTokenIndex first.
   while (this.startTokenIndex > 0) {
     const token = loc.tokens[this.startTokenIndex];
-    if (util.comparePos(loc.start, token.loc.start) < 0) {
+    // There is no token at this index after a comment at the end of the file,
+    // which starts after the last token.
+    if (!token || util.comparePos(loc.start, token.loc.start) < 0) {
       --this.startTokenIndex;
     } else break;
   }
