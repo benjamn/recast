@@ -379,9 +379,11 @@ function requiredTypeLevel(parent: any, name: any): number {
 
 // Does the operand bind too loosely for its immediate position?
 function bindsTooLoosely(node: any, parent: any, name: any): boolean {
-  // The minimal pipeline proposal rejects `a |> await b`.
+  // The minimal pipeline proposal rejects `a |> await b`. A bare F# `await`
+  // has no argument and takes no parentheses: Babel 8 rejects `a |> (await)`.
   if (
     node.type === "AwaitExpression" &&
+    node.argument &&
     parent.operator === "|>" &&
     name === "right"
   ) {

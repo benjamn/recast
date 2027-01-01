@@ -1652,7 +1652,7 @@ describe("operator precedence", function () {
     check(["typescript", "jsx"], ["class A extends (<a />)<T> {}"]);
     check(
       [["pipelineOperator", { proposal: "fsharp" }]],
-      ["x = async () => a |> await + 1;", "x = async () => a |> (await);"],
+      ["x = async () => a |> await + 1;", "x = async () => a |> await;"],
     );
   });
 
