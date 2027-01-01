@@ -272,6 +272,31 @@ export class Lines {
     return this.reindentMappings(lines);
   }
 
+  // Returns the same lines with an indentation that counts a tab as `to`
+  // columns, if that of these lines counts a tab as `from` columns.
+  changeTabWidth(from: number, to: number) {
+    if (from === to) {
+      return this;
+    }
+
+    const lines = new Lines(
+      this.infos.map((info) => {
+        const before = info.line.slice(0, info.sliceStart);
+        const spaces = isOnlyWhitespace(before) ? before : "";
+        // How far this line was moved from where it is in the source.
+        const shift = info.indent - countSpaces(spaces, from);
+        const tabs = Math.trunc(shift / from);
+
+        return {
+          ...info,
+          indent: countSpaces(spaces, to) + tabs * to + (shift - tabs * from),
+        };
+      }),
+    );
+
+    return this.reindentMappings(lines);
+  }
+
   // Copies this.mappings into the given reindented Lines, shifting each
   // mapping by however far its own lines actually moved.
   private reindentMappings(lines: Lines) {
@@ -382,11 +407,16 @@ export class Lines {
 
     let balance = 0;
 
-    for (const { line, locked, sliceStart, sliceEnd } of this.infos) {
+    this.infos.forEach(({ line, locked, sliceStart, sliceEnd }, i) => {
       // The whitespace in a template literal or a continued string is not
-      // indentation, and whitespace-only lines are often left over.
-      if (locked || isOnlyWhitespace(line.slice(sliceStart, sliceEnd))) {
-        continue;
+      // indentation, and whitespace-only lines are often left over. The later
+      // lines of a comment can be indented in another way than the code.
+      if (
+        locked ||
+        isOnlyWhitespace(line.slice(sliceStart, sliceEnd)) ||
+        this.commentLines?.has(i + 1)
+      ) {
+        return;
       }
 
       if (line[0] === "\t") {
@@ -395,7 +425,7 @@ export class Lines {
         // A single space is most likely the one before the * of a comment.
         --balance;
       }
-    }
+    });
 
     return (this.cachedUseTabs = balance > 0);
   }

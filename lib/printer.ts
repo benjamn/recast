@@ -197,7 +197,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     rememberSource(path);
 
-    if (!explicitTabWidth && !keepTabs) {
+    if (keepTabs) {
+      // The source of this node may count a tab as another number of columns
+      // than the source of its parent.
+      config.tabWidth = path.getNode().loc?.lines?.tabWidth ?? oldTabWidth;
+    } else if (!explicitTabWidth) {
       const loc = path.getNode().loc;
       if (loc && loc.lines && loc.lines.guessTabWidth) {
         config.tabWidth = loc.lines.guessTabWidth();
@@ -238,9 +242,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           }),
         );
 
+    const newTabWidth = config.tabWidth;
     config.tabWidth = oldTabWidth;
 
-    return lines;
+    return keepTabs ? lines.changeTabWidth(newTabWidth, oldTabWidth) : lines;
   }
 
   this.print = function (ast) {

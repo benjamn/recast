@@ -2486,6 +2486,18 @@ describe("printer", function () {
       assert.strictEqual(recast.print(ast, { useTabs: true }).code, expected);
     });
 
+    it("does not guess the tabs from comments", function () {
+      const code = ["/*", "\ta", "\tb", "*/", "function f() {", "  c;", "}"];
+      const ast = parse(code.join(eol));
+      ast.program.body[0].body.body.push(newStatement());
+      assert.strictEqual(
+        recast.print(ast).code,
+        [...code.slice(0, -1), "", "  if (y) {", "    z;", "  }", "}"].join(
+          eol,
+        ),
+      );
+    });
+
     it("uses spaces if most of the source does", function () {
       const code = [
         "function f() {",
@@ -2546,6 +2558,49 @@ describe("printer", function () {
             `${parseWidth} ${tabWidth}`,
           );
         });
+      });
+    });
+
+    it("keeps the tabs of sources with different tabWidths", function () {
+      const inner = ["\t{", "\t\tc;", "\t}"];
+      const outer = ["{", "\ta(x,", "\t  y);", ...inner, "}"];
+      const print = (ast: any) =>
+        recast.print(ast, { sourceMapName: "all.js" }).code;
+
+      [
+        [2, 4],
+        [4, 2],
+        [3, 8],
+      ].forEach((tabWidths) => {
+        const [first, second] = tabWidths.map(
+          (tabWidth) =>
+            parse(outer.join(eol), {
+              tabWidth,
+              sourceFileName: `${tabWidth}.js`,
+            }).program.body[0],
+        );
+        const program = b.program([first, second]);
+        const message = String(tabWidths);
+        assert.strictEqual(
+          print(program),
+          [...outer, ...outer].join(eol),
+          message,
+        );
+
+        // Edit the inner block of the second source, and move it to that of
+        // the first one.
+        second.body[1].body.push(newStatement());
+        first.body[1].body.push(second.body.pop());
+        assert.strictEqual(
+          print(program),
+          [
+            ...["{", "\ta(x,", "\t  y);", "\t{", "\t\tc;"],
+            ...["\t\t{", "\t\t\tc;", ""],
+            ...newLines.map((line) => "\t\t\t" + line),
+            ...["\t\t}", "\t}", "}", "{", "\ta(x,", "\t  y);", "}"],
+          ].join(eol),
+          message,
+        );
       });
     });
 
