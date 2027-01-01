@@ -208,6 +208,17 @@ function hasNewComments(newNode: any, oldNode: any) {
   );
 }
 
+// Whether newNode has new comments, and not just block comments behind it, which
+// are printed on the same line.
+function hasNewCommentsInFront(newNode: any, oldNode: any) {
+  return (
+    hasNewComments(newNode, oldNode) &&
+    getSurroundingComments(newNode).some(
+      ({ leading, type }: any) => leading || !type.endsWith("Block"),
+    )
+  );
+}
+
 Pp.deleteComments = function (node) {
   if (!node.comments) {
     return;
@@ -1228,7 +1239,34 @@ function findReprintsWithin(
     return false;
   }
 
+  // So do most modifiers of a class member, with a new comment on its name.
+  if (
+    oldNode.loc &&
+    oldNode.key?.loc?.tokens &&
+    followsModifier(oldNode) &&
+    hasNewCommentsInFront(newNode.key, oldNode.key)
+  ) {
+    return false;
+  }
+
   return true;
+}
+
+// Whether the name of a member comes directly after a modifier such as `async`.
+function followsModifier({ loc, key, decorators }: any) {
+  let index = key.loc.start.token - 1;
+  while (isCommentToken(loc.tokens[index])) {
+    index--;
+  }
+  const token = loc.tokens[index];
+  const start = decorators?.length
+    ? decorators[decorators.length - 1].loc.end
+    : loc.start;
+  return (
+    !!token &&
+    /^\w+$/.test(token.value) &&
+    comparePos(start, token.loc.start) <= 0
+  );
 }
 
 // The keyword of a variable declaration is not a node, but its token has a
