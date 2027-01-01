@@ -1,4 +1,6 @@
 import assert from "assert";
+import { spawnSync } from "child_process";
+import path from "path";
 import * as recast from "../main";
 import getBabelOptions from "../parsers/_babel_options";
 
@@ -57,6 +59,43 @@ describe("Babel options", function () {
       const printed = recast.prettyPrint(ast).code;
       assert.strictEqual(printed, code);
       assert.doesNotThrow(() => versions[8].parse(printed, options));
+    }
+  });
+
+  it("lets the built-in parsers find an installed Babel 8", function () {
+    // A new Node process resolves @babel/parser to Babel 8 and loads the
+    // parser modules with no version override. This process keeps Babel 7.
+    const code = 'import a from "a" with { type: "json" };\nconst b = a |> c;';
+    const names = ["babel", "babel-ts", "flow", "typescript"];
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `const Module = require("module");
+         const resolve = Module._resolveFilename;
+         Module._resolveFilename = function (request, ...rest) {
+           request = request.replace(/^@babel\\/parser(?=\\/|$)/, "babel-parser-8");
+           return resolve.call(this, request, ...rest);
+         };
+         const recast = require(${JSON.stringify(require.resolve("../main"))});
+         const babel = require(${JSON.stringify(require.resolve("../parsers/babel"))});
+         const printed = {};
+         for (const name of ${JSON.stringify(names)}) {
+           const parser = require(${JSON.stringify(path.join(__dirname, "..", "parsers"))} + "/" + name);
+           printed[name] = recast.print(recast.parse(${JSON.stringify(code)}, { parser })).code;
+         }
+         console.log(JSON.stringify({
+           babel8: babel.parser === require("babel-parser-8"),
+           printed,
+         }));`,
+      ],
+      { cwd: path.join(__dirname, ".."), encoding: "utf8" },
+    );
+    assert.strictEqual(result.status, 0, result.stderr);
+    const { babel8, printed } = JSON.parse(result.stdout);
+    assert.strictEqual(babel8, true);
+    for (const name of names) {
+      assert.strictEqual(printed[name], code, name);
     }
   });
 
