@@ -86,7 +86,7 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   } else if (isObject.check(node)) {
     names = isEnumPart(node)
       ? ["id", "init", "members"]
-      : types.getFieldNames(node);
+      : types.getFieldNames(node).filter((name) => isEnumerable(node, name));
     if ((node as any).type === "FunctionTypeAnnotation") {
       // ast-types doesn't know the `this` parameter.
       names = [...names, "this"];
@@ -113,6 +113,12 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   }
 
   return resultArray;
+}
+
+// The deprecated properties of typescript-eslint are not enumerable. They
+// return copies of nodes, and comments attached to those would be lost.
+function isEnumerable(node: object, name: string) {
+  return Object.prototype.propertyIsEnumerable.call(node, name);
 }
 
 function getExportedDeclaration(node: any) {
@@ -227,7 +233,10 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
 // Finds the call or function whose parentheses may hold the given comment.
 function getParensOwner(comment: ParsedComment) {
   const owner = comment.enclosingNode;
-  return n.Function.check(owner?.value) ? owner.value : owner;
+  return n.Function.check(owner?.value) ||
+    owner?.value?.type === "TSEmptyBodyFunctionExpression"
+    ? owner.value
+    : owner;
 }
 
 function getParensContents(owner: any) {
@@ -357,6 +366,11 @@ function canHaveModifiers(node: any) {
     case "ClassProperty":
     case "ClassPrivateProperty":
     case "ClassAccessorProperty":
+    case "PropertyDefinition":
+    case "AccessorProperty":
+    case "TSAbstractMethodDefinition":
+    case "TSAbstractPropertyDefinition":
+    case "TSAbstractAccessorProperty":
     case "TSDeclareMethod":
       return !node.computed;
     default:
