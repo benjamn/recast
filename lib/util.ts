@@ -307,6 +307,7 @@ export function fixFaultyLocations(node: any, lines: Lines) {
   fixForLoopHead(node, lines);
   fixTemplateLiteral(node, lines);
   fixConditionalType(node, lines);
+  fixTypeCast(node, lines);
 
   if (node.type === "AssignmentPattern" && node.left.decorators) {
     // Babel gives the decorators of a parameter with both a type and a default
@@ -549,6 +550,41 @@ function fixConditionalType(node: any, lines: Lines) {
     length = lines.sliceString(lineStart, start, options, true).length;
   } while (length < distance);
   node.loc.start = { line, column: length - distance };
+}
+
+// Babel leaves the parentheses of a Flow type cast out of its .loc, and marks
+// them as extra instead. They are part of the syntax of the cast, which is
+// always printed with them, so include them, as flow-parser does.
+function fixTypeCast(node: any, lines: Lines) {
+  if (node.type !== "TypeCastExpression" || !isCastWithoutParens(node)) {
+    return;
+  }
+
+  const open = lines.skipSpaces(node.loc.start, true);
+  const close = lines.skipSpaces(node.loc.end);
+  if (
+    open &&
+    close &&
+    lines.prevPos(open) &&
+    lines.charAt(open) === "(" &&
+    lines.charAt(close) === ")" &&
+    lines.nextPos(close)
+  ) {
+    node.loc.start = open;
+    node.loc.end = close;
+  }
+}
+
+// Whether the .loc of a type cast from Babel leaves out its parentheses. It
+// still does after fixTypeCast if a comment comes between them and the cast.
+export function isCastWithoutParens(node: any): boolean {
+  const { loc, typeAnnotation } = node;
+  return (
+    !!loc &&
+    !!node.extra?.parenthesized &&
+    !!typeAnnotation?.loc &&
+    comparePos(loc.end, typeAnnotation.loc.end) === 0
+  );
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {

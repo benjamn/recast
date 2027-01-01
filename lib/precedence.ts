@@ -4,6 +4,7 @@ import {
   canOmitFunctionTypeParens,
   indexOfTokenAfter,
   indexOfTokenBefore,
+  isCastWithoutParens,
   isCommentToken,
 } from "./util";
 
@@ -2243,7 +2244,12 @@ function findNeedsParens(
     return false;
   }
 
-  if (node.extra && node.extra.parenthesized) {
+  // The printer always prints the parentheses of a Flow type cast, which Babel
+  // marks as extra. Only its source can be without them, see fixTypeCast.
+  if (
+    node.extra?.parenthesized &&
+    (node.type !== "TypeCastExpression" || isCastWithoutParens(node))
+  ) {
     return true;
   }
 
