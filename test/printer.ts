@@ -91,6 +91,13 @@ describe("printer", function () {
         expected: ["if (c) {", '  foo(<a b="c', '  d" />);', "}"],
       },
       {
+        name: "a JSX attribute with an entity moved into a new block",
+        parsers: ["babel", "flow"],
+        source: ['foo(<a b="c &amp;', '  d" />);'],
+        mutate: wrapInIf,
+        expected: ["if (c) {", '  foo(<a b="c &amp;', '  d" />);', "}"],
+      },
+      {
         name: "a string type with a line continuation",
         parsers: ["babel", "flow", "typescript"],
         source: ["type T = 'a\\", "b';"],
