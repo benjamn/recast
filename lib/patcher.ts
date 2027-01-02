@@ -49,7 +49,7 @@ import {
   wouldTakeArrow,
 } from "./precedence";
 import type { Frame } from "./precedence";
-import { isInLoopHead } from "./comments";
+import { isInLoopHead, isPrintedBefore } from "./comments";
 import type { ReprintFunction } from "./printer";
 const { Statement } = types.namedTypes;
 const isObject = types.builtInTypes.object;
@@ -711,9 +711,9 @@ function addMissingSemicolon(
   // expressions are printed in front of them.
   const isInComment =
     endsWithLineComment(last, codeLines) && hasCommentAfterBody(last);
-  // In source code, unlike in what is printed for a new node, a semicolon on the
-  // same line can't be in such a comment.
-  if (code.endsWith(";") && (last.original || !isInComment)) {
+  // In source code, unlike in what the printer makes of a node, a semicolon on
+  // the same line can't be in such a comment.
+  if (code.endsWith(";") && (!isInComment || reusesSource(newPath, last))) {
     return newLines;
   }
 
@@ -722,6 +722,18 @@ function addMissingSemicolon(
     isInComment ? "\n;" : ";",
     newLines.slice(codeEnd),
   ]);
+}
+
+// Returns true if the given statement, which the one at the path ends with, is
+// printed from its source. A changed one may not be, even if it has an original.
+function reusesSource(path: FastPathInstance, last: any): boolean {
+  const node: any = path.getValue();
+  if (node === last) {
+    return !!getReprinter(path);
+  }
+  const next = getLastStatement(node);
+  const name = Object.keys(node).find((key) => node[key] === next)!;
+  return path.call((nextPath: any) => reusesSource(nextPath, last), name);
 }
 
 function hasCommentAfterBody(node: any) {
@@ -743,8 +755,9 @@ function removeCommentsAfter(text: string, node: any, skipOwn: boolean) {
   for (let next = node; next; next = getLastStatement(next)) {
     if (next === node && skipOwn) continue;
     const comments: Comment[] = next.comments || [];
+    const isStatement = Statement.check(next);
     for (const comment of [...comments].reverse()) {
-      if (comment.trailing) {
+      if (comment.trailing && !isPrintedBefore(comment, isStatement)) {
         text = text.slice(0, findCommentAtEnd(text, comment));
       }
     }

@@ -571,6 +571,16 @@ export function isInLoopHead(path: FastPathInstance) {
   );
 }
 
+// Trailing line comments of expressions are printed before them as well, so that
+// they can't hide the code that follows.
+export function isPrintedBefore(comment: any, isStatement: boolean) {
+  const { leading, trailing, type } = comment;
+  return (
+    leading ||
+    (trailing && !isStatement && type !== "Block" && type !== "CommentBlock")
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -592,12 +602,11 @@ export function printComments(
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
-    const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");
     const isBlockComment =
       comment.type === "Block" || comment.type === "CommentBlock";
 
-    if (leading || (trailing && !isStatement && !isBlockComment)) {
+    if (isPrintedBefore(comment, isStatement)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));

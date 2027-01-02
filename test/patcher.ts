@@ -1194,6 +1194,25 @@ describe("statements moved within a line", function () {
       },
       "{ b = function() {}// c;\n; [0].forEach(a); }",
     ],
+    // Statements from the source are printed again if a comment is added.
+    [
+      "function f() { return function() {}; [0].forEach(a); }",
+      ({ body: [{ body }] }) => {
+        body.body[0].argument.body.comments = [
+          b.commentLine(" c", false, true),
+        ];
+      },
+      "function f() { return function() {}// c;\n; [0].forEach(a); }",
+    ],
+    // The comment is printed before the string, which ends like it.
+    [
+      "export default function f() {} export const b = 2;",
+      ({ body }) => {
+        body[0].declaration = b.literal("// c");
+        body[0].declaration.comments = [b.commentLine(' c"', false, true)];
+      },
+      'export default // c"\n"// c";\nexport const b = 2;',
+    ],
     [
       "{ a(); b = c }",
       ({ body: [{ body }] }) => {
