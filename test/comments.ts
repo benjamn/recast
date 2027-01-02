@@ -1617,6 +1617,83 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit(
+    "adds no blank lines around a new one-line statement with a comment",
+    function () {
+      const ast = recast.parse(["a;", "d;"].join(eol), { parser });
+      const statement = (name: string) =>
+        b.expressionStatement(b.identifier(name));
+      const added = [statement("b"), statement("c")];
+      added[0].comments = [b.commentLine(" new", true, false)];
+      ast.program.body.splice(1, 0, ...added);
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["a;", "// new", "b;", "c;", "d;"].join(eol),
+      );
+
+      const fn = b.functionDeclaration(
+        b.identifier("f"),
+        [],
+        b.blockStatement([statement("e")]),
+      );
+      fn.comments = [b.commentLine(" new", true, false)];
+      ast.program.body.splice(1, 2, fn);
+      assert.strictEqual(
+        recast.print(ast).code,
+        ["a;", "", "// new", "function f() {", "  e;", "}", "", "d;"].join(eol),
+      );
+    },
+  );
+
+  pit(
+    "adds no blank lines around a newly exported one-line declaration with a comment",
+    function () {
+      const source = [
+        "a;",
+        "// b",
+        "const b = 1;",
+        "// c",
+        "function c() {",
+        "  e;",
+        "}",
+        "d;",
+      ];
+      const ast = recast.parse(source.join(eol), { parser });
+      const { body } = ast.program;
+      body[1] = b.exportNamedDeclaration(body[1]);
+      assert.strictEqual(
+        recast.print(ast).code,
+        [
+          "a;",
+          "// b",
+          "export const b = 1;",
+          "// c",
+          "function c() {",
+          "  e;",
+          "}",
+          "d;",
+        ].join(eol),
+      );
+
+      body[2] = b.exportNamedDeclaration(body[2]);
+      assert.strictEqual(
+        recast.print(ast).code,
+        [
+          "a;",
+          "// b",
+          "export const b = 1;",
+          "",
+          "// c",
+          "export function c() {",
+          "  e;",
+          "}",
+          "",
+          "d;",
+        ].join(eol),
+      );
+    },
+  );
+
   pit("should preserve comments attached to EmptyStatement", function () {
     const code = [
       "removeThisStatement;",
