@@ -2256,6 +2256,32 @@ function runTestsForParser(parserId: any) {
     assert.strictEqual(recast.print(ast).code, expected.join(eol));
   });
 
+  pit("adds a comment next to the comments of a switch case", function () {
+    const code = ["switch (x) {", "case 1: // a", "case 2:", "  b();", "}"];
+    for (const [comments, expected] of [
+      [
+        (a: any) => [b.commentLine(" c", false, true), a],
+        ["case 1:", "  // c", "  // a"],
+      ],
+      [
+        (a: any) => [a, b.commentLine(" c", false, true)],
+        ["case 1: // a", "  // c"],
+      ],
+      [
+        (a: any) => [b.commentBlock(" c ", false, true), a],
+        ["case 1:", "  /* c */ // a"],
+      ],
+    ] as const) {
+      const ast = recast.parse(code.join(eol), { parser });
+      const [first] = ast.program.body[0].cases;
+      first.comments = comments(first.comments[0]);
+      assert.strictEqual(
+        recast.print(ast).code,
+        [code[0], ...expected, ...code.slice(2)].join(eol),
+      );
+    }
+  });
+
   pit("adds no line break for comment text inside a string", function () {
     for (const literal of [
       b.stringLiteral("// why"),
