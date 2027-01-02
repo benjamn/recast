@@ -2452,7 +2452,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ") => ",
-        path.call(print, getReturnTypeName(n), "typeAnnotation"),
+        printTypeWithoutColon(path, print, getReturnTypeName(n)),
       ]);
 
     case "TSConstructorType":
@@ -2462,7 +2462,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ") => ",
-        path.call(print, getReturnTypeName(n), "typeAnnotation"),
+        printTypeWithoutColon(path, print, getReturnTypeName(n)),
       ]);
 
     case "TSMappedType": {
@@ -2697,7 +2697,7 @@ function genericPrintNoParens(
       if (n.typeAnnotation) {
         parts.push(
           " is ",
-          path.call(print, "typeAnnotation", "typeAnnotation"),
+          printTypeWithoutColon(path, print, "typeAnnotation"),
         );
       }
 
@@ -3493,6 +3493,26 @@ function printTypeArguments(path: FastPathInstance, print: PrintFunction) {
 // types and signatures .returnType, and Babel 7 calls it .typeAnnotation.
 function getReturnTypeName(node: any) {
   return node.returnType ? "returnType" : "typeAnnotation";
+}
+
+// Prints the comments and the type of an annotation that has no colon, as in
+// `() => T` and `x is T`.
+function printTypeWithoutColon(
+  path: FastPathInstance,
+  print: PrintFunction,
+  name: string,
+) {
+  const annotation = path.getValue()[name];
+  return path.call(
+    (annotationPath) =>
+      printComments(annotationPath, (p) =>
+        // The comments are printed with this function too.
+        p.getValue() === annotation
+          ? p.call(print, "typeAnnotation")
+          : print(p),
+      ),
+    name,
+  );
 }
 
 function printFunctionParams(
