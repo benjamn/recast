@@ -1617,7 +1617,9 @@ function genericPrintNoParens(
     }
 
     case "JSXOpeningElement": {
-      parts.push("<", path.call(print, "name"));
+      const name = path.call(print, "name");
+      // `<` directly before `//` lexes as `</` followed by a slash in TSX.
+      parts.push(startsWith(name, "//") ? "< " : "<", name);
       const typeDefPart = path.call(print, "typeParameters");
       if (typeDefPart.length) parts.push(typeDefPart);
       parts.push(path.call(print, "typeArguments"));
@@ -1648,8 +1650,11 @@ function genericPrintNoParens(
       return concat(parts);
     }
 
-    case "JSXClosingElement":
-      return concat(["</", path.call(print, "name"), ">"]);
+    case "JSXClosingElement": {
+      const name = path.call(print, "name");
+      // `</` directly before `/*` or `//` merges into `<//`.
+      return concat([startsWith(name, "/") ? "</ " : "</", name, ">"]);
+    }
 
     case "JSXOpeningFragment":
       return fromString("<>");
@@ -2807,17 +2812,9 @@ function genericPrintNoParens(
       ) {
         params = params.concat(",");
       }
-      const first = n.params[0];
-      // A line comment before the first parameter would swallow the rest of
-      // the line, so start the parameters on a fresh line.
-      if (
-        first &&
-        first.comments &&
-        first.comments.some(
-          (c: types.namedTypes.Comment & { type: string }) =>
-            c.leading && c.type === "CommentLine",
-        )
-      ) {
+      // A line comment right after `<` turns into `<//`, which TSX lexes as
+      // `</` followed by a slash, so start the parameters on a fresh line.
+      if (startsWith(params, "//")) {
         return concat(["<\n", params.indent(options.tabWidth), "\n>"]);
       }
       return concat(["<", params, ">"]);
@@ -3925,6 +3922,15 @@ function hasLineBreakBeforeCode(lines: Lines) {
   }
   const comments = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString());
   return !!comments && comments[0].includes("\n");
+}
+
+function startsWith(lines: Lines, prefix: string): boolean {
+  for (let i = 0; i < prefix.length; i++) {
+    if (lines.charAt({ line: 1, column: i }) !== prefix[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function lastNonSpaceCharacter(lines: Lines): string | void {

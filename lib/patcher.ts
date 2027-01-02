@@ -602,6 +602,12 @@ function needsLeadingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
     return newStart.toString() === "!--";
   }
 
+  // In TSX, `<//` lexes as `</` followed by a slash.
+  if (charBeforeOldLoc === "<" && newFirstChar === "/") {
+    const { line, column } = newFirstPos;
+    return newLines.charAt({ line, column: column + 1 }) === "/";
+  }
+
   return (
     charBeforeOldLoc &&
     newFirstChar &&

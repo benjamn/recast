@@ -1230,6 +1230,64 @@ describe("TypeScript", function () {
     });
   });
 
+  it("separates < from line comments in type parameters and arguments", function () {
+    const tsEslint = require("@typescript-eslint/parser");
+    const tsxParser = {
+      parse: (source: string) =>
+        tsEslint.parse(source, {
+          loc: true,
+          range: true,
+          tokens: true,
+          comment: true,
+          jsx: true,
+        }),
+    };
+
+    for (const p of [parser, tsxParser]) {
+      [
+        [
+          "const foo: Array<\n  // c\n  number\n> = [];",
+          "const foo: Array<\n  // c\n  number\n> = [];",
+        ],
+        ["type A = Foo<Bar // c\n>;", "type A = Foo<\n  // c\n  Bar\n>;"],
+        ["class A<T // c\n> {}", "class A<\n  // c\n  T\n> {}"],
+      ].forEach(([input, expected]) => {
+        const ast = recast.parse(input, { parser: p });
+        const { code } = recast.prettyPrint(ast, {
+          tabWidth: 2,
+          lineTerminator: "\n",
+        });
+        assert.strictEqual(code, expected);
+        tsxParser.parse(code);
+      });
+    }
+
+    const ast = recast.parse("type A = Foo<Bar // c\n>;", { parser });
+    ast.program.body[0].typeAnnotation.typeParameters.params.push(
+      types.builders.tsTypeReference(types.builders.identifier("Baz")),
+    );
+    const { code } = recast.print(ast, { tabWidth: 2, lineTerminator: "\n" });
+    assert.strictEqual(code, "type A = Foo<\n  // c\n  Bar, Baz\n>;");
+    tsxParser.parse(code);
+
+    for (const p of [parser, tsxParser]) {
+      const commentedType = recast.parse("type A = Foo<Bar>;", { parser: p });
+      const typeArgs =
+        commentedType.program.body[0].typeAnnotation.typeParameters ??
+        commentedType.program.body[0].typeAnnotation.typeArguments;
+      typeArgs.params[0].comments = [
+        types.builders.commentLine(" c", true, false),
+      ];
+      const printedType = recast.print(commentedType, {
+        tabWidth: 2,
+        lineTerminator: "\n",
+      }).code;
+      assert.strictEqual(printedType, "type A = Foo< // c\nBar>;");
+      recast.parse(printedType, { parser: p });
+      tsxParser.parse(printedType);
+    }
+  });
+
   it("keeps line comments out of the head of a declaration", function () {
     [
       'type A = // one\n"a" | "b";',

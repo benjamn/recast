@@ -644,3 +644,59 @@ for (const { title, parser } of [
     });
   });
 }
+
+it("separates JSX tag delimiters from comments on the tag name", function () {
+  const tsEslint = require("@typescript-eslint/parser");
+  const tsxParser = {
+    parse: (source: string) =>
+      tsEslint.parse(source, {
+        loc: true,
+        range: true,
+        tokens: true,
+        comment: true,
+        jsx: true,
+      }),
+  };
+  const b = types.builders;
+  const printer = new Printer({ tabWidth: 2, lineTerminator: "\n" });
+
+  for (const parser of [
+    require("../parsers/babel"),
+    require("../parsers/flow"),
+    require("../parsers/esprima"),
+    tsxParser,
+  ]) {
+    for (const [input, expected] of [
+      ["<div></ /* c */ div>;", "<div></ /* c */ div>;"],
+      ["<div></\n  // c\n  div>;", "<div></ // c\ndiv>;"],
+      ["<div></div // c\n>;", "<div></ // c\ndiv>;"],
+      ["<A.B></ /* c */ A.B>;", "<A.B></ /* c */ A.B>;"],
+      ["<div // c\n/>;", "< // c\ndiv />;"],
+      ["<A.B // c\n/>;", "< // c\nA.B />;"],
+    ]) {
+      const ast = parse(input, { parser });
+      const { code } = printer.printGenerically(ast);
+      assert.strictEqual(code, expected);
+      parse(code, { parser });
+      tsxParser.parse(code);
+    }
+
+    const ast = parse("<div // c\n/>;", { parser });
+    ast.program.body[0].expression.openingElement.attributes.push(
+      b.jsxAttribute(b.jsxIdentifier("id")),
+    );
+    const { code } = printer.print(ast);
+    assert.strictEqual(code, "< // c\ndiv id />;");
+    parse(code, { parser });
+    tsxParser.parse(code);
+
+    const commented = parse("<div></div>;", { parser });
+    commented.program.body[0].expression.openingElement.name.comments = [
+      b.commentLine(" c", true, false),
+    ];
+    const printed = printer.print(commented).code;
+    assert.strictEqual(printed, "< // c\ndiv></div>;");
+    parse(printed, { parser });
+    tsxParser.parse(printed);
+  }
+});
