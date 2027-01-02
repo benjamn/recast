@@ -1953,6 +1953,32 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  if (parserName === "typescript") {
+    pit("keeps comments of return types and predicates", function () {
+      for (const [source, expected] of [
+        ["type F = (a: A) /* c */ => B;", "type F = (a: A) => /* c */ B;"],
+        ["type F = () // c\n=> A | B;", "type F = () => // c\nA | B;"],
+        ["type F = new () /* c */ => A;", "type F = new () => /* c */ A;"],
+        ["let f: (a) /* c */ => a is A;", "let f: (a) => /* c */ a is A;"],
+        ["function f(a): a is /* c */ A {}"],
+        ["function f(a): asserts a is /* c */ A {}"],
+      ]) {
+        const ast = recast.parse(source, { parser });
+        assert.strictEqual(
+          recast.prettyPrint(ast, { lineTerminator: "\n" }).code,
+          expected || source,
+        );
+      }
+
+      const ast = recast.parse("type F = () /* c */ => void;", { parser });
+      ast.program.body[0].typeAnnotation.parameters.push(b.identifier("a"));
+      assert.strictEqual(
+        recast.print(ast).code,
+        "type F = (a) => /* c */ void;",
+      );
+    });
+  }
+
   // Esprima's positions of the text next to a comment are wrong, so printing an
   // edited template with it still duplicates the ${ here.
   if (parserName !== "esprima") {
