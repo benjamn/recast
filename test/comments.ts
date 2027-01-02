@@ -2069,6 +2069,48 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  // The other parsers don't support `using` declarations.
+  if (["babel", "typescript"].includes(parserName)) {
+    pit("prints no line break between `using` and a variable", function () {
+      for (const kind of ["using", "await using"]) {
+        for (const [source, expected] of [
+          ["KIND a = b(), // one\nc = d();", "// one\nKIND a = b(), c = d();"],
+          ["KIND a = // one\nb();", "// one\nKIND a = b();"],
+          ["KIND a // one\n= b();", "// one\nKIND a = b();"],
+          ["for (KIND a // one\nof b) {}", "for (// one\nKIND a of b) {}"],
+          ["KIND /* one */ a = b();", "KIND /* one */ a = b();"],
+        ]) {
+          const code = `async () => {\n${source}\n};`.replace("KIND", kind);
+          assert.strictEqual(
+            recast.prettyPrint(recast.parse(code, { parser }), {
+              lineTerminator: "\n",
+              tabWidth: 0,
+            }).code,
+            `async () => {\n${expected}\n};`.replace("KIND", kind),
+          );
+        }
+      }
+    });
+
+    pit("adds a line comment to the variable of a `using`", function () {
+      const code = "async () => {\n  using a = b(),  c = d();\n};";
+      for (const getNode of [
+        (variable: any) => variable,
+        (variable: any) => variable.id,
+      ]) {
+        const ast = recast.parse(code, { parser });
+        const [declaration] = ast.program.body[0].expression.body.body;
+        getNode(declaration.declarations[0]).comments = [
+          b.commentLine(" one", true, false),
+        ];
+        assert.strictEqual(
+          recast.print(ast, { lineTerminator: "\n" }).code,
+          "async () => {\n  // one\n  using a = b(), c = d();\n};",
+        );
+      }
+    });
+  }
+
   pit("keeps comments in the default of a shorthand property", function () {
     const code = [
       "function load({",

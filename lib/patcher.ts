@@ -11,6 +11,7 @@ const NewExpression = types.namedTypes.NewExpression;
 const ReturnStatement = types.namedTypes.ReturnStatement;
 const SourceLocation = types.namedTypes.SourceLocation;
 const TemplateElement = types.namedTypes.TemplateElement;
+const VariableDeclaration = types.namedTypes.VariableDeclaration;
 const YieldExpression = types.namedTypes.YieldExpression;
 import {
   canOmitArrowParens,
@@ -205,6 +206,17 @@ function hasNewComments(newNode: any, oldNode: any) {
   return (
     getSurroundingComments(newNode).length > 0 &&
     (!findCommentReprints(newNode, oldNode, reprints) || reprints.length > 0)
+  );
+}
+
+function hasNewCommentsOnFirstVariable(newNode: any, oldNode: any) {
+  const [newVariable] = newNode.declarations;
+  const [oldVariable] = oldNode.declarations;
+  return (
+    newVariable &&
+    oldVariable &&
+    (hasNewComments(newVariable, oldVariable) ||
+      hasNewComments(newVariable.id, oldVariable.id))
   );
 }
 
@@ -1208,6 +1220,15 @@ function findReprintsWithin(
     newNode.label &&
     oldNode.label &&
     hasNewComments(newNode.label, oldNode.label)
+  ) {
+    return false;
+  }
+
+  // The same goes for a new comment on the first variable of a `using`.
+  if (
+    VariableDeclaration.check(newNode) &&
+    newNode.kind.endsWith("using") &&
+    hasNewCommentsOnFirstVariable(newNode, oldNode)
   ) {
     return false;
   }

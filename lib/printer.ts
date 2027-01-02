@@ -1239,15 +1239,23 @@ function genericPrintNoParens(
         parts.push("declare ");
       }
 
+      const printed = path.map(print, "declarations");
+
+      // A line break directly after `using` would make it an identifier, so
+      // the comments go before the whole declaration.
+      if (
+        printed.length > 0 &&
+        n.kind.endsWith("using") &&
+        hasLineBreakBeforeCode(printed[0])
+      ) {
+        const codeStart = getCodeStart(printed[0]);
+        parts.unshift(printed[0].slice(printed[0].firstPos(), codeStart));
+        printed[0] = printed[0].slice(codeStart);
+      }
+
       parts.push(n.kind, " ");
 
-      let maxLen = 0;
-      const printed = path.map(function (childPath) {
-        const lines = print(childPath);
-        maxLen = Math.max(lines.length, maxLen);
-        return lines;
-      }, "declarations");
-
+      const maxLen = Math.max(...printed.map((lines) => lines.length));
       if (maxLen === 1) {
         parts.push(fromString(", ").join(printed));
       } else if (printed.length > 1) {
@@ -3877,11 +3885,21 @@ function printJump(
 // Whether the comments at the start of the code contain a line break or are
 // followed by one.
 function hasLineBreakBeforeCode(lines: Lines) {
-  if (lines.length === 1 || !lines.startsWithComment()) {
-    return false;
-  }
-  const comments = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString());
-  return !!comments && comments[0].includes("\n");
+  return (
+    lines.length > 1 &&
+    lines.startsWithComment() &&
+    getCodeStart(lines).line > 1
+  );
+}
+
+// The position of the first code after the comments at the start of the lines.
+function getCodeStart(lines: Lines) {
+  const comments = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString())![0];
+  const commentLines = comments.split("\n");
+  return {
+    line: commentLines.length,
+    column: commentLines[commentLines.length - 1].length,
+  };
 }
 
 function lastNonSpaceCharacter(lines: Lines): string | void {
