@@ -249,6 +249,7 @@ function restoreStringWhitespace(node: any, lines: Lines) {
   const value = isDirective ? restored.raw : restored.cooked;
   if (value !== null) {
     node.value = value;
+    util.restoredStrings.add(node);
   }
   if (extra) {
     extra.raw = newRaw;
@@ -351,6 +352,10 @@ TCp.copy = function (node) {
   let newIndent = oldIndent;
 
   const type = node.type;
+  if (type === "JSXAttribute" && typeof node.value?.value === "string") {
+    util.jsxAttributeStrings.add(node.value);
+  }
+
   if (loc) {
     // When node is a comment, we set node.loc.indent to
     // node.loc.start.column so that, when/if we print the comment by

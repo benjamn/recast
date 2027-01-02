@@ -172,9 +172,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       parent.value === value &&
       typeof value.value === "string" &&
       (parent as any).original?.value !== value.original;
-    const reprinter = movedString
-      ? undefined
-      : getReprinter(path, options.avoidRootParens);
+    const reprinter =
+      movedString || !canReuseString(value, parent)
+        ? undefined
+        : getReprinter(path, options.avoidRootParens);
     const lines = reprinter
       ? // Since the print function that we pass to the reprinter will
         // be used to print "new" nodes, it's tempting to think we
@@ -1153,7 +1154,7 @@ function genericPrintNoParens(
       if (namedTypes.JSXAttribute.check(path.getParentNode())) {
         return jsxAttributeStr(path, options);
       }
-      return fromString(nodeStr(n.value, options));
+      return fromString(nodeStr(jsStringValue(n), options));
 
     case "BooleanLiteral": // Babel 6 Literal split
     case "Literal":
@@ -1164,8 +1165,10 @@ function genericPrintNoParens(
         return jsxAttributeStr(path, options);
       }
       return fromString(
-        getPossibleRaw(n) ||
-          (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
+        (canReuseString(n, path.getParentNode()) && getPossibleRaw(n)) ||
+          (typeof n.value === "string"
+            ? nodeStr(jsStringValue(n), options)
+            : n.value),
         options,
       );
 
@@ -3973,6 +3976,56 @@ function nodeStr(str: string, options: NormalizedOptions) {
     default:
       return jsSafeStringify(str);
   }
+}
+
+// Whether the source of this node can be reused here. Not if it is a JSX
+// attribute string that was moved into JS code, unless its source has the same
+// value there.
+function canReuseString(node: any, parent: any): boolean {
+  const original = node?.original;
+  if (
+    !util.jsxAttributeStrings.has(original) ||
+    parent?.type === "JSXAttribute"
+  ) {
+    return true;
+  }
+  const raw = original.extra?.raw ?? original.raw;
+  return (
+    typeof raw === "string" &&
+    !/[\\\r\n\u2028\u2029]/.test(raw) &&
+    raw.slice(1, -1) === original.value
+  );
+}
+
+// The value of a string to print in JS code. The parser saw expanded indentation
+// (see sourceWithoutTabs), so restore the original indentation for unchanged
+// JSX attribute strings whose value the parser could not already restore.
+function jsStringValue(node: any): string {
+  const { original, value } = node;
+  const loc = original?.loc;
+  if (
+    !util.jsxAttributeStrings.has(original) ||
+    util.restoredStrings.has(original) ||
+    original.value !== value ||
+    !loc?.lines
+  ) {
+    return value;
+  }
+  // An entity such as &#10; can add a line break to the value.
+  const breaks = value.match(/[\r\n\u2028\u2029]/g) ?? [];
+  if (breaks.length !== loc.end.line - loc.start.line) return value;
+
+  let line = loc.start.line;
+  return value.replace(
+    /([\r\n\u2028\u2029])( *)/g,
+    (text: string, lineBreak: string, spaces: string) => {
+      const indent = loc.lines.getIndentAt(++line);
+      if (spaces.length < indent) return text;
+      return (
+        lineBreak + loc.lines.getLeadingWhitespace(line) + spaces.slice(indent)
+      );
+    },
+  );
 }
 
 // Parsers decode HTML entities in the value of JSX text and attribute strings,
