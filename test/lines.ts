@@ -492,6 +492,13 @@ describe("lines", function () {
     );
   });
 
+  it("keeps the remaining columns of a partially removed tab", function () {
+    const lines = fromString("a;\n\t\tb;", { tabWidth: 4 }).indentTail(-2);
+    const narrower = lines.changeTabWidth(4, 2);
+    assert.strictEqual(narrower.getIndentAt(2), 4);
+    assert.strictEqual(narrower.changeTabWidth(2, 8).getIndentAt(2), 10);
+  });
+
   it("SliceInsideLockedIndentation", function () {
     const code = ["x", " \t  y"].join(eol);
     const lines = fromString(code, { tabWidth: 4 });

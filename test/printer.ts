@@ -2604,6 +2604,59 @@ describe("printer", function () {
       });
     });
 
+    it("keeps the relative indentation of a moved block with mixed whitespace", function () {
+      const target = ["{", "\ta;", "}"];
+      for (const [tabWidth, margin, indent] of [
+        [2, "  \t", "\t\t"],
+        [3, "    ", "    \t"],
+      ] as const) {
+        const first = parse(target.join(eol), { tabWidth }).program.body[0];
+        const source = [
+          "{",
+          `${margin}{`,
+          `${indent}c;`,
+          "",
+          `${margin}}`,
+          "}",
+        ];
+        const second = parse(source.join(eol), { tabWidth: 4 }).program.body[0];
+
+        assert.strictEqual(
+          recast.print(b.program([first, second.body[0]])).code,
+          [...target, "{", "\tc;", "", "}"].join(eol),
+        );
+      }
+    });
+
+    it("prints standalone parsed comments", function () {
+      for (const [indent, tabWidth] of [
+        ["\t", 2],
+        ["    ", undefined],
+      ] as const) {
+        const source = ["{", "\t/*", "\t\tcomment", "\t*/", "\ta;", "}"]
+          .join(eol)
+          .replace(/\t/g, indent);
+        const ast = parse(source, { tabWidth: 4 });
+        const { comments } = ast.program.body[0].body[0];
+        assert.strictEqual(
+          recast.print(comments[0], { tabWidth }).code,
+          ["/*", `${indent}comment`, "*/"].join(eol),
+        );
+      }
+    });
+
+    it("uses the source tab width of a moved comment", function () {
+      const source = ["{", "\t/*", "\t\tcomment", "\t*/", "\ta;", "}"];
+      const ast = parse(source.join(eol), { tabWidth: 4 });
+      const { comments } = ast.program.body[0].body[0];
+      const target = parse(["{", "\tb;", "}"].join(eol), { tabWidth: 2 });
+      target.program.body[0].body[0].comments = comments;
+      assert.strictEqual(
+        recast.print(target).code,
+        [...source.slice(0, -2), "\tb;", "}"].join(eol),
+      );
+    });
+
     it("never changes the text of literals", function () {
       const code = [
         "\tf(`",

@@ -197,20 +197,18 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     rememberSource(path);
 
+    const value = path.getValue();
+    const originalLines = value?.loc?.lines;
     if (keepTabs) {
-      // The source of this node may count a tab as another number of columns
-      // than the source of its parent.
-      config.tabWidth = path.getNode().loc?.lines?.tabWidth ?? oldTabWidth;
-    } else if (!explicitTabWidth) {
-      const loc = path.getNode().loc;
-      if (loc && loc.lines && loc.lines.guessTabWidth) {
-        config.tabWidth = loc.lines.guessTabWidth();
-      }
+      // This node or comment may count a tab as a different number of
+      // columns than its parent does.
+      config.tabWidth = originalLines?.tabWidth ?? oldTabWidth;
+    } else if (!explicitTabWidth && originalLines?.guessTabWidth) {
+      config.tabWidth = originalLines.guessTabWidth();
     }
 
     // A JS string moved into a JSX attribute needs JSX quoting.
     const parent = path.getParentNode();
-    const value = path.getValue();
     const movedString =
       namedTypes.JSXAttribute.check(parent) &&
       parent.value === value &&

@@ -23,6 +23,9 @@ type LineInfo = {
   // literal in the original source. Other locked lines are often new code, such
   // as that in the expressions of a template literal.
   readonly verbatim?: boolean;
+  // The original indentation remaining after a slice or a dedent, as used
+  // for tab width conversion. The line itself is still used for printing.
+  readonly tabIndent?: string;
   readonly sliceStart: number;
   readonly sliceEnd: number;
   // The U+2028 or U+2029 before this line, if it follows one.
@@ -282,14 +285,26 @@ export class Lines {
     const lines = new Lines(
       this.infos.map((info) => {
         const before = info.line.slice(0, info.sliceStart);
-        const spaces = isOnlyWhitespace(before) ? before : "";
-        // How far this line was moved from where it is in the source.
-        const shift = info.indent - countSpaces(spaces, from);
+        const whitespace =
+          info.tabIndent ?? (isOnlyWhitespace(before) ? before : "");
+        const originalIndent = countSpaces(whitespace, from);
+        // Dedenting cuts into the source whitespace before its tabs are
+        // converted. Any additional shift comes from moving this line.
+        const removed = Math.min(
+          originalIndent,
+          Math.max(0, originalIndent - info.indent),
+        );
+        const remaining = removed
+          ? trimIndent(whitespace, removed, from)
+          : whitespace;
+        const shift = info.indent - originalIndent + removed;
         const tabs = Math.trunc(shift / from);
 
         return {
           ...info,
-          indent: countSpaces(spaces, to) + tabs * to + (shift - tabs * from),
+          tabIndent: removed ? remaining : info.tabIndent,
+          indent:
+            countSpaces(remaining, to) + tabs * to + (shift - tabs * from),
         };
       }),
     );
@@ -786,6 +801,7 @@ export class Lines {
           // be converted to tabs later.
           prevInfo.line = info.line.slice(info.sliceStart, info.sliceEnd);
           prevInfo.indent = info.indent;
+          prevInfo.tabIndent = info.tabIndent;
           prevInfo.sliceStart = 0;
         } else {
           prevInfo.line =
@@ -863,7 +879,14 @@ const hasOwn = fromStringCache.hasOwnProperty;
 const maxCacheKeyLen = 10;
 
 export function countSpaces(spaces: string, tabWidth?: number) {
-  let count = 0;
+  return countSpaceColumns(spaces, tabWidth, 0);
+}
+
+function countSpaceColumns(
+  spaces: string,
+  tabWidth: number | undefined,
+  count: number,
+) {
   const len = spaces.length;
 
   for (let i = 0; i < len; ++i) {
@@ -871,15 +894,10 @@ export function countSpaces(spaces: string, tabWidth?: number) {
       case 9: {
         // '\t'
         invariant(typeof tabWidth === "number");
-        invariant(tabWidth! > 0);
+        invariant(tabWidth > 0);
 
-        const next = Math.ceil(count / tabWidth!) * tabWidth!;
-        if (next === count) {
-          count += tabWidth!;
-        } else {
-          count = next;
-        }
-
+        const next = Math.ceil(count / tabWidth) * tabWidth;
+        count = next === count ? count + tabWidth : next;
         break;
       }
 
@@ -890,7 +908,6 @@ export function countSpaces(spaces: string, tabWidth?: number) {
         // These characters contribute nothing to indentation.
         break;
 
-      case 32: // ' '
       default:
         // Treat all other whitespace like ' '.
         count += 1;
@@ -899,6 +916,22 @@ export function countSpaces(spaces: string, tabWidth?: number) {
   }
 
   return count;
+}
+
+function trimIndent(whitespace: string, margin: number, tabWidth: number) {
+  let index = 0;
+  let column = 0;
+
+  // Keep the remaining tabs aligned to a tab stop. Any columns between the
+  // cut and that stop become spaces after counting the remaining tabs.
+  while (
+    index < whitespace.length &&
+    (column < margin || column % tabWidth !== 0)
+  ) {
+    column = countSpaceColumns(whitespace[index++], tabWidth, column);
+  }
+
+  return whitespace.slice(index) + " ".repeat(column - margin);
 }
 
 // Any other whitespace, such as a non-breaking space, is not used to indent
@@ -1093,6 +1126,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
     // trimming only the end of the line does not.
     locked: keepsLineStart && info.locked,
     verbatim: verbatim,
+    tabIndent: !keepsLineStart && indent === 0 ? "" : info.tabIndent,
     sliceStart: sliceStart,
     sliceEnd: sliceEnd,
     separator: info.separator,
