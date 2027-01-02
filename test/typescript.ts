@@ -1236,12 +1236,31 @@ describe("TypeScript", function () {
     );
   });
 
+  it("adds no modifier to a comment that is indented with tabs", function () {
+    for (const tabWidth of [2, 4, 8]) {
+      const ast = recast.parse(
+        ["class A {", "@b()", "/* c", "\t*/ d() {}", "}"].join(eol),
+        { parser, tabWidth },
+      );
+      ast.program.body[0].body.body[0].async = true;
+      assert.strictEqual(
+        recast.print(ast, { tabWidth }).code,
+        ["class A {", "@b()", "/* c", "\t*/ async d() {}", "}"].join(eol),
+      );
+    }
+  });
+
   it("puts a new comment on a member's name before its modifiers", function () {
     const b = types.builders;
 
-    function check(source: string[], comment: any, expected: string[]) {
+    function check(
+      source: string[],
+      comment: any,
+      expected: string[],
+      getName = (member: any) => member.key,
+    ) {
       const ast = recast.parse(source.join(eol), { parser });
-      ast.program.body[0].body.body[0].key.comments = [comment];
+      getName(ast.program.body[0].body.body[0]).comments = [comment];
       assert.strictEqual(recast.print(ast).code, expected.join(eol));
     }
 
@@ -1260,6 +1279,37 @@ describe("TypeScript", function () {
       ["class A {", "  @a() b( c ) {}", "}"],
       b.commentLine(" d", true, false),
       ["class A {", "  @a() // d", "  b( c ) {}", "}"],
+    );
+
+    for (const getName of [
+      (method: any) => method.params[0].parameter,
+      (method: any) => method.params[0].parameter.left,
+    ]) {
+      check(
+        [
+          "class A {",
+          "  constructor(",
+          "    private readonly b = 1,",
+          "  ) {}",
+          "}",
+        ],
+        b.commentLine(" c", true, false),
+        [
+          "class A {",
+          "  constructor(",
+          "    // c",
+          "    private readonly b = 1,",
+          "  ) {}",
+          "}",
+        ],
+        getName,
+      );
+    }
+    check(
+      ["class A {", "  constructor( readonly  b = 1 ) {}", "}"],
+      b.commentBlock(" c ", false, true),
+      ["class A {", "  constructor( readonly  b = 1/* c */ ) {}", "}"],
+      (method) => method.params[0].parameter,
     );
   });
 

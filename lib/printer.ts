@@ -3844,7 +3844,10 @@ function hasLineBreakBeforeCode(lines: Lines) {
 
 // The position after the comments at the start of the code.
 function getCodeStart(lines: Lines) {
-  const [comments] = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString())!;
+  // A tab at the start of a line would count as one column here, but as several
+  // in the positions of the lines.
+  const code = lines.toString({ reuseWhitespace: false });
+  const [comments] = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(code)!;
   const commentLines = comments.split("\n");
   return {
     line: commentLines.length,

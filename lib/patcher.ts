@@ -1239,12 +1239,19 @@ function findReprintsWithin(
     return false;
   }
 
-  // So do most modifiers of a class member, with a new comment on its name.
+  // So do most modifiers of a class member or a parameter property, with a new
+  // comment on its name.
+  const newName = newNode.key || newNode.parameter;
+  const oldName = oldNode.key || oldNode.parameter;
   if (
+    newName &&
     oldNode.loc &&
-    oldNode.key?.loc?.tokens &&
-    followsModifier(oldNode) &&
-    hasNewCommentsInFront(newNode.key, oldNode.key)
+    oldName?.loc?.tokens &&
+    followsModifier(oldNode, oldName) &&
+    (hasNewCommentsInFront(newName, oldName) ||
+      // The name in `readonly a = 1` is the left side of a pattern.
+      (newName.left &&
+        hasNewCommentsInFront(newName.left, oldName.left || oldName)))
   ) {
     return false;
   }
@@ -1253,8 +1260,8 @@ function findReprintsWithin(
 }
 
 // Whether the name of a member comes directly after a modifier such as `async`.
-function followsModifier({ loc, key, decorators }: any) {
-  let index = key.loc.start.token - 1;
+function followsModifier({ loc, decorators }: any, name: any) {
+  let index = name.loc.start.token - 1;
   while (isCommentToken(loc.tokens[index])) {
     index--;
   }
