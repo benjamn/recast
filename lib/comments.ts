@@ -616,6 +616,16 @@ export function isInLoopHead(path: FastPathInstance) {
   );
 }
 
+// Trailing line comments of expressions are printed before them as well, so that
+// they can't hide the code that follows.
+export function isPrintedBefore(comment: any, isStatement: boolean) {
+  const { leading, trailing, type } = comment;
+  return (
+    leading ||
+    (trailing && !isStatement && type !== "Block" && type !== "CommentBlock")
+  );
+}
+
 // Whether this is a declaration that was not exported in the source. Its comments
 // belong around the whole export, as in `/* a */ export const b = 1`.
 export function isNewlyExported(path: FastPathInstance) {
@@ -651,12 +661,11 @@ export function printComments(
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
-    const leading = types.getFieldValue(comment, "leading");
     const trailing = types.getFieldValue(comment, "trailing");
     const isBlockComment =
       comment.type === "Block" || comment.type === "CommentBlock";
 
-    if (leading || (trailing && !isStatement && !isBlockComment)) {
+    if (isPrintedBefore(comment, isStatement)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
       trailingParts.push(printTrailingComment(commentPath, print));

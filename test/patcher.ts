@@ -1066,3 +1066,316 @@ describe("functions of methods, getters and setters", function () {
     }
   });
 });
+
+describe("statements moved within a line", function () {
+  const swap = (list: any[]) => list.reverse();
+  const cases: [string, (program: any) => void, string][] = [
+    [
+      "function f() { a(); b() }",
+      (program) => swap(program.body[0].body.body),
+      "function f() { b(); a(); }",
+    ],
+    [
+      "{ var f = function() {}; var x = 1 }",
+      (program) => swap(program.body[0].body),
+      "{ var x = 1; var f = function() {}; }",
+    ],
+    [
+      "{ if (x) { a() } if (y) b() }",
+      (program) => swap(program.body[0].body),
+      "{ if (y) b(); if (x) { a() } }",
+    ],
+    [
+      "if (x) a(); else b()",
+      ({ body: [node] }) => {
+        [node.consequent, node.alternate] = [node.alternate, node.consequent];
+      },
+      "if (x) b(); else a();",
+    ],
+    [
+      "{ a(); /* c */ b() /* d */ }",
+      (program) => swap(program.body[0].body),
+      "{ /* c */ b(); /* d */ a(); }",
+    ],
+    [
+      "{ a(); // c\n b() }",
+      (program) => swap(program.body[0].body),
+      "{ b()\n a(); // c\n }",
+    ],
+    // The semicolon goes before the comment, and is needed after it as well.
+    [
+      "{ [0].forEach(a); b() // c\n }",
+      (program) => swap(program.body[0].body),
+      "{ b(); // c\n[0].forEach(a);\n }",
+    ],
+    // Comments can contain the text of others.
+    [
+      "{ [0].forEach(a); b() /* c\n/* c */ }",
+      (program) => swap(program.body[0].body),
+      "{ b(); /* c\n/* c */ [0].forEach(a); }",
+    ],
+    [
+      "{ a(); b = function () { //\n } || /\\// // c\n }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { //\n } || /\\//; // c\na();\n }",
+    ],
+    [
+      "{ a(); b = function () { /*]c*/ } || /[/*]c*/ }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { /*]c*/ } || /[/*]c*/; a(); }",
+    ],
+    [
+      "{ a(); /* /*// */ }",
+      (program) => swap(program.body[0].body),
+      "{ /* /*// */; a(); }",
+    ],
+    // Strings and templates can end like a comment too.
+    [
+      '{ a(); b = function () { // c"\n } && "// c" }',
+      (program) => swap(program.body[0].body),
+      '{ b = function () { // c"\n } && "// c";\na(); }',
+    ],
+    [
+      "{ a(); b = function () { // c}`\n } && `${`}`}// c}` }",
+      (program) => swap(program.body[0].body),
+      "{ b = function () { // c}`\n } && `${`}`}// c}`;\na(); }",
+    ],
+    [
+      "{ a(); b = ['// c', 'd'// c'\n] || 'd'// c'\n }",
+      (program) => swap(program.body[0].body),
+      "{ b = ['// c', 'd'// c'\n] || 'd';// c'\na();\n }",
+    ],
+    // The comment is moved together with the line break after it.
+    [
+      "{ a(); /* c */\nb() }",
+      (program) => swap(program.body[0].body),
+      "{ /* c */\nb(); a(); }",
+    ],
+    // The comments belong to d(), not to the statement that is moved.
+    ...["Block", "Line"].map((type): (typeof cases)[number] => [
+      "if (o) if (x) a(); else b(); else if (y) c(); else d();",
+      ({ body: [node] }) => {
+        const comment = type === "Block" ? b.commentBlock : b.commentLine;
+        node.alternate.alternate.comments = [comment(" c", false, true)];
+        [node.consequent, node.alternate] = [node.alternate, node.consequent];
+      },
+      type === "Block"
+        ? "if (o) if (y) c(); else d();/* c*/ else if (x) a(); else b();"
+        : "if (o) if (y) c(); else d();// c\nelse if (x) a(); else b();",
+    ]),
+    // The comment belongs to the body of the function.
+    [
+      "function f() {} function g() {}",
+      ({ body }) => {
+        body[1].body.comments = [b.commentLine(" c", false, true)];
+        swap(body);
+      },
+      "function g() {}// c\nfunction f() {}",
+    ],
+    // The same where a semicolon is needed after it.
+    [
+      "{ [0].forEach(a); b = function () {} }",
+      ({ body: [{ body }] }) => {
+        body[1].expression.right.body.comments = [
+          b.commentLine(" c", false, true),
+        ];
+        swap(body);
+      },
+      "{ b = function () {}// c\n; [0].forEach(a); }",
+    ],
+    [
+      "{ a(); [0].forEach(a); }",
+      ({ body: [{ body }] }) => {
+        const expression = b.functionExpression(null, [], b.blockStatement([]));
+        expression.body.comments = [b.commentLine(" c", false, true)];
+        body[0] = b.expressionStatement(
+          b.assignmentExpression("=", b.identifier("b"), expression),
+        );
+      },
+      "{ b = function() {}// c;\n; [0].forEach(a); }",
+    ],
+    // Statements from the source are printed again if a comment is added.
+    [
+      "function f() { return function() {}; [0].forEach(a); }",
+      ({ body: [{ body }] }) => {
+        body.body[0].argument.body.comments = [
+          b.commentLine(" c", false, true),
+        ];
+      },
+      "function f() { return function() {}// c;\n; [0].forEach(a); }",
+    ],
+    // The comment is printed before the string, which ends like it.
+    [
+      "export default function f() {} export const b = 2;",
+      ({ body }) => {
+        body[0].declaration = b.literal("// c");
+        body[0].declaration.comments = [b.commentLine(' c"', false, true)];
+      },
+      'export default // c"\n"// c";\nexport const b = 2;',
+    ],
+    [
+      "{ a(); b = c }",
+      ({ body: [{ body }] }) => {
+        body[1].expression.right.comments = [
+          b.commentBlock(" d ", false, true),
+        ];
+        swap(body);
+      },
+      "{ b = c/* d */; a(); }",
+    ],
+    // The tab is printed as spaces.
+    [
+      "function f() {} function g() {}",
+      ({ body }) => {
+        body[1].body.comments = [b.commentLine("\tc", false, true)];
+        swap(body);
+      },
+      "function g() {}//  c\nfunction f() {}",
+    ],
+    // The semicolon after the comment is part of it.
+    [
+      "export const a = 1; export const b = 2",
+      ({ body }) => {
+        body[1].declaration.comments = [b.commentLine(" c", false, true)];
+        swap(body);
+      },
+      "export const b = 2;// c;\nexport const a = 1;",
+    ],
+    // Nothing is needed here.
+    [
+      "{\n  a(); // c\n  b()\n}",
+      (program) => swap(program.body[0].body),
+      "{\n  b()\n  a(); // c\n}",
+    ],
+    [
+      "for (var i of x) ; for (var j of y) ;",
+      ({ body: [first, second] }) => {
+        [first.left, second.left] = [second.left, first.left];
+      },
+      "for (var j of x) ; for (var i of y) ;",
+    ],
+  ];
+
+  for (const parserName of ["acorn", "babel", "flow", "typescript"]) {
+    it(`keeps them apart with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      for (const [source, change, expected] of cases) {
+        const ast = recast.parse(source, { parser });
+        change(ast.program);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+    });
+  }
+
+  const changeLiteral = (program: any, change: (literal: any) => void) => {
+    change(program.body[0].body[1].expression.right);
+    swap(program.body[0].body);
+  };
+
+  for (const parserName of ["babel", "flow", "typescript"]) {
+    it(`handles changed regular expressions with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse("{ a(); b = /x/ }", { parser });
+      changeLiteral(ast.program, (literal) => {
+        literal.pattern = "a/";
+      });
+      assert.strictEqual(recast.print(ast).code, "{ b = /a\\//; a(); }");
+    });
+  }
+
+  for (const parserName of ["babel", "flow"]) {
+    it(`handles JSX with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      let ast = recast.parse(
+        "{ a(); b = function () {}//x</a>\n || <a>//x</a> //c\n }",
+        { parser },
+      );
+      swap(ast.program.body[0].body);
+      assert.strictEqual(
+        recast.print(ast).code,
+        "{ b = function () {}//x</a>\n || <a>//x</a>; //c\na();\n }",
+      );
+
+      ast = recast.parse('{ a(); b = <a c="x"/> }', { parser });
+      changeLiteral(ast.program, ({ openingElement }) => {
+        openingElement.attributes[0].value.value = "// &\\";
+      });
+      assert.strictEqual(
+        recast.print(ast).code,
+        '{ b = <a c="// &amp;\\"/>; a(); }',
+      );
+    });
+  }
+
+  const casesByParser: [string, string, string[]][] = [
+    ['"a"; "b"', '"b"; "a";', ["babel", "flow", "typescript"]],
+    [
+      "class A { a = 1; b = 2 }",
+      "class A { b = 2; a = 1; }",
+      ["babel", "flow", "typescript"],
+    ],
+    [
+      "abstract class A { abstract a(): void; abstract b(): void }",
+      "abstract class A { abstract b(): void; abstract a(): void; }",
+      ["typescript"],
+    ],
+    [
+      "class A { [a: string]: 1; static [b: number]: 2 }",
+      "class A { static [b: number]: 2; [a: string]: 1; }",
+      ["typescript"],
+    ],
+    [
+      "declare function a(): void; declare function b(): void",
+      "declare function b(): void; declare function a(): void;",
+      ["flow", "typescript"],
+    ],
+    [
+      "import a = x.a; import b = x.b",
+      "import b = x.b; import a = x.a;",
+      ["typescript"],
+    ],
+    [
+      'declare module "a"; declare module "b"',
+      'declare module "b"; declare module "a";',
+      ["typescript"],
+    ],
+    [
+      "declare var a: number; declare var b: string",
+      "declare var b: string; declare var a: number;",
+      ["flow"],
+    ],
+    [
+      "opaque type A = number; opaque type B = string",
+      "opaque type B = string; opaque type A = number;",
+      ["flow"],
+    ],
+    // None of the text is a comment, and the backslash is not an escape.
+    [
+      "a(); b = <a c='\\'>it's // d</a>",
+      "b = <a c='\\'>it's // d</a>; a();",
+      ["babel", "flow"],
+    ],
+    [
+      "a(); b = <a>// c</a> || <a/>// c {\n",
+      "b = <a>// c</a> || <a/>;// c {\na();\n",
+      ["babel", "flow"],
+    ],
+  ];
+
+  for (const [source, expected, parserNames] of casesByParser) {
+    it(`keeps them apart in ${source}`, function () {
+      for (const parserName of parserNames) {
+        const parser = require("../parsers/" + parserName);
+        const ast = recast.parse(source, { parser });
+        const { program } = ast;
+        const list = program.directives?.length
+          ? program.directives
+          : program.body.length > 1
+            ? program.body
+            : program.body[0].body.body;
+        swap(list);
+        assert.strictEqual(recast.print(ast).code, expected);
+      }
+    });
+  }
+});
