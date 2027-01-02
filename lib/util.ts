@@ -141,7 +141,7 @@ export function composeSourceMaps(
       source: sourceName,
       original: copyPos(origPos),
       generated,
-      name: mapping.name,
+      name: origPos.name ?? mapping.name,
     });
 
     const sourceContent = smcFormer.sourceContentFor(sourceName);
@@ -306,6 +306,7 @@ export function fixFaultyLocations(node: any, lines: Lines) {
 
   fixForLoopHead(node, lines);
   fixTemplateLiteral(node, lines);
+  fixConditionalType(node, lines);
 
   if (node.type === "AssignmentPattern" && node.left.decorators) {
     // Babel gives the decorators of a parameter with both a type and a default
@@ -446,7 +447,10 @@ function fixForLoopHead(node: any, lines: Lines) {
 }
 
 function fixTemplateLiteral(node: any, lines: Lines) {
-  if (node.type !== "TemplateLiteral") {
+  if (
+    node.type !== "TemplateLiteral" &&
+    node.type !== "TSTemplateLiteralType"
+  ) {
     return;
   }
 
@@ -480,7 +484,9 @@ function fixTemplateLiteral(node: any, lines: Lines) {
 
   // Now we need to exclude ${ and } characters from the .loc's of all
   // quasi elements, since some parsers accidentally include them.
-  node.expressions.forEach(function (expr: Printable, i: number) {
+  const expressions =
+    node.type === "TemplateLiteral" ? node.expressions : node.types;
+  expressions.forEach(function (expr: Printable, i: number) {
     // Rewind from expr.loc.start over any whitespace and the ${ that
     // precedes the expression. The position of the $ should be the same
     // as the .loc.end of the preceding quasi element, but some parsers
@@ -510,6 +516,39 @@ function fixTemplateLiteral(node: any, lines: Lines) {
       }
     }
   });
+}
+
+// Babel 8 starts `(A) extends B ? C : D` at the A, leaving out the parentheses
+// that the end of the type still needs.
+function fixConditionalType(node: any, lines: Lines) {
+  if (node.type !== "TSConditionalType" || !node.loc) {
+    return;
+  }
+
+  // The offset of the outermost parenthesis around the check type.
+  const parenStart = node.checkType.extra?.parenStart;
+  if (typeof parenStart !== "number") {
+    return;
+  }
+
+  // Conditional types can start too late themselves, so count back from the
+  // first type that isn't one.
+  let first = node.checkType;
+  while (first.type === "TSConditionalType") {
+    first = first.checkType;
+  }
+
+  // Measure the source as the parser saw it (see toParserInput).
+  const { start } = first.loc;
+  const options = { reuseWhitespace: false, useTabs: false };
+  const distance = first.start - parenStart;
+  let line = start.line + 1;
+  let length: number;
+  do {
+    const lineStart = { line: --line, column: 0 };
+    length = lines.sliceString(lineStart, start, options, true).length;
+  } while (length < distance);
+  node.loc.start = { line, column: length - distance };
 }
 
 export function isExportDeclaration(node: Node | null | undefined) {

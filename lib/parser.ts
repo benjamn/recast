@@ -303,7 +303,8 @@ const originalProperty: PropertyDescriptor = {
 // Whether the node is a method, getter or setter with its function in .value.
 function isMethodWithValue(node: any) {
   return (
-    n.FunctionExpression.check(node.value) &&
+    (n.FunctionExpression.check(node.value) ||
+      node.value?.type === "TSEmptyBodyFunctionExpression") &&
     (n.MethodDefinition.check(node) ||
       (n.Property.check(node) &&
         (node.method || node.kind === "get" || node.kind === "set")))
