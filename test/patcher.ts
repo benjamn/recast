@@ -106,6 +106,330 @@ describe("patcher", function () {
     }
   });
 
+  it("indents nodes in a chain like the line they start on", function () {
+    const code = [
+      "  object",
+      '      .state("map", {',
+      '          foo: "bar"',
+      "      })",
+      "      .then(callback);",
+    ];
+
+    const parseChain = () => {
+      const file = parse(code.join(eol));
+      const then = file.program.body[0].expression;
+      return { file, then, state: then.callee.object };
+    };
+
+    // Reprint a node that spans several lines.
+    const changed = parseChain();
+    changed.state.arguments[1].properties.push(
+      b.property("init", b.identifier("baz"), b.literal(1)),
+    );
+    assert.strictEqual(
+      recast.print(changed.file).code,
+      [
+        "  object",
+        '      .state("map", {',
+        '          foo: "bar",',
+        "          baz: 1",
+        "      })",
+        "      .then(callback);",
+      ].join(eol),
+    );
+
+    // Replace a node on a single line with one that spans several lines.
+    const replaced = parseChain();
+    replaced.then.arguments[0] = b.functionExpression(
+      null,
+      [],
+      b.blockStatement([b.returnStatement(null)]),
+    );
+    assert.strictEqual(
+      recast.print(replaced.file).code,
+      [
+        ...code.slice(0, 4),
+        "      .then(function() {",
+        "          return;",
+        "      });",
+      ].join(eol),
+    );
+
+    // Reuse the arguments of a call that is itself reprinted.
+    const extended = parseChain();
+    extended.state.arguments.push(b.identifier("baz"));
+    assert.strictEqual(
+      recast.print(extended.file).code,
+      [...code.slice(0, 3), "      }, baz)", "      .then(callback);"].join(
+        eol,
+      ),
+    );
+
+    // The same for a call inside of a node that is indented like its line.
+    const nested = parse(
+      [
+        "promise",
+        "    .then(() => object",
+        "        .state({",
+        "            foo: 1",
+        "        }));",
+      ].join(eol),
+    );
+    nested.program.body[0].expression.arguments[0].body.arguments.push(
+      b.identifier("baz"),
+    );
+    assert.strictEqual(
+      recast.print(nested).code,
+      [
+        "promise",
+        "    .then(() => object",
+        "        .state({",
+        "            foo: 1",
+        "        }, baz));",
+      ].join(eol),
+    );
+  });
+
+  it("strips the indentation of nodes moved out of a chain", function () {
+    const work = ["    .then(function() {", "        work();", "    });"];
+    const move = (from: any, to: any) => {
+      to.expression.arguments[0] = from.expression.arguments[0];
+    };
+
+    // Between files.
+    const source = parse(["source", ...work].join(eol));
+    const target = parse(["target", "    .then(callback);"].join(eol));
+    move(source.program.body[0], target.program.body[0]);
+    assert.strictEqual(
+      recast.print(target).code,
+      ["target", ...work].join(eol),
+    );
+
+    // Between statements, also when the target is not in a chain.
+    const file = parse(
+      ["source", ...work, "a", "    .then(b);", "c(d);"].join(eol),
+    );
+    const [from, chain, call] = file.program.body;
+    move(from, chain);
+    move(from, call);
+    assert.strictEqual(
+      recast.print(file).code,
+      [
+        "source",
+        ...work,
+        "a",
+        ...work,
+        "c(function() {",
+        "    work();",
+        "});",
+      ].join(eol),
+    );
+
+    // From the middle of a line that does not continue a chain.
+    const wrapped = parse(
+      [
+        "source(a,",
+        "    b, function() {",
+        "        work();",
+        "    });",
+        "target",
+        "    .then(callback);",
+      ].join(eol),
+    );
+    const [wrappedCall, wrappedTarget] = wrapped.program.body;
+    wrappedTarget.expression.arguments[0] = wrappedCall.expression.arguments[2];
+    assert.strictEqual(
+      recast.print(wrapped).code.split(eol).slice(4).join(eol),
+      ["target", ...work].join(eol),
+    );
+
+    // The same callback, changed and printed by itself or in place.
+    const appended = parse(
+      ["source(a,", "    b, function() {", "        work();", "    });"].join(
+        eol,
+      ),
+    );
+    const last = appended.program.body[0].expression.arguments[2];
+    last.body.body.push(b.returnStatement(null));
+    assert.strictEqual(
+      recast.print(last, { tabWidth: 4 }).code,
+      ["function() {", "    work();", "    return;", "}"].join(eol),
+    );
+    assert.strictEqual(
+      recast.print(appended, { tabWidth: 4 }).code,
+      [
+        "source(a,",
+        "    b, function() {",
+        "        work();",
+        "        return;",
+        "    });",
+      ].join(eol),
+    );
+
+    // Printed by itself, unchanged and changed.
+    const chained = parse(["source", ...work].join(eol));
+    const callback = chained.program.body[0].expression.arguments[0];
+    assert.strictEqual(
+      recast.print(callback).code,
+      ["function() {", "    work();", "}"].join(eol),
+    );
+    callback.body.body = [b.returnStatement(null)];
+    assert.strictEqual(
+      recast.print(callback, { tabWidth: 4 }).code,
+      ["function() {", "    return;", "}"].join(eol),
+    );
+  });
+
+  it("keeps the indentation of comments in reprinted nodes", function () {
+    const ast = parse(
+      ["const x = { /* comment", "               more */", "  a: 1", "};"].join(
+        eol,
+      ),
+    );
+    ast.program.body[0].declarations[0].init.properties.push(
+      b.property("init", b.identifier("b"), b.literal(2)),
+    );
+    assert.strictEqual(
+      recast.print(ast, { tabWidth: 2 }).code,
+      [
+        "const x = {",
+        "  /* comment",
+        "     more */",
+        "  a: 1,",
+        "",
+        "  b: 2",
+        "};",
+      ].join(eol),
+    );
+  });
+
+  it("does not indent bodies like the end of a wrapped header", function () {
+    const check = (lines: string[], expected: string[], parser?: any) => {
+      const ast = parse(lines.join(eol), parser && { parser });
+      recast.visit(ast, {
+        visitBlockStatement(path) {
+          path.node.body.push(b.returnStatement(null));
+          return false;
+        },
+        visitObjectExpression(path) {
+          path.node.properties.push(
+            b.property("init", b.identifier("a"), b.literal(1)),
+          );
+          return false;
+        },
+        visitTSModuleBlock(path) {
+          path.node.body.push(b.returnStatement(null));
+          return false;
+        },
+        visitObjectTypeAnnotation(path) {
+          path.node.properties.push(
+            b.objectTypeProperty(
+              b.identifier("a"),
+              b.numberTypeAnnotation(),
+              false,
+            ),
+          );
+          return false;
+        },
+      });
+      assert.strictEqual(
+        recast.print(ast, { tabWidth: 4 }).code,
+        expected.join(eol),
+      );
+    };
+
+    check(
+      ["function foo(", "    bar) {}"],
+      ["function foo(", "    bar) {", "    return;", "}"],
+    );
+    check(
+      ["if (a &&", "    b) foo({});"],
+      ["if (a &&", "    b) foo({", "    a: 1", "});"],
+    );
+    check(
+      ["foo = (a,", "    b) => ({});"],
+      ["foo = (a,", "    b) => ({", "    a: 1", "});"],
+    );
+    check(
+      ["class A extends", "    B { foo() {} }"],
+      ["class A extends", "    B { foo() {", "    return;", "} }"],
+    );
+
+    check(
+      ["if (a &&", "    b", "    ) {}"],
+      ["if (a &&", "    b", "    ) {", "    return;", "}"],
+    );
+    check(
+      ["if (a", "    .b) foo({});"],
+      ["if (a", "    .b) foo({", "    a: 1", "});"],
+    );
+
+    const typescript = require("../parsers/typescript");
+    check(
+      ["const f = <T extends", "    object>() => ({});"],
+      ["const f = <T extends", "    object>() => ({", "    a: 1", "});"],
+      typescript,
+    );
+    check(
+      ["namespace A", "    .B {}"],
+      ["namespace A", "    .B {", "    return;", "}"],
+      typescript,
+    );
+    check(
+      ["interface A extends", "    B { b: number }"],
+      [
+        "interface A extends",
+        "    B {",
+        "    b: number,",
+        "    a: number,",
+        "}",
+      ],
+      require("../parsers/flow"),
+    );
+
+    check(
+      ["if (a &&", "    b", "    ) var x = {};"],
+      ["if (a &&", "    b", "    ) var x = {", "    a: 1", "};"],
+    );
+
+    check(
+      ["switch (a", "    ) { case 1: foo({}); }"],
+      ["switch (a", "    ) { case 1: foo({", "    a: 1", "}); }"],
+    );
+
+    // The brackets in a string or template do not count.
+    check(
+      ["foo", "    .bar(')', `)${a})`, {});"],
+      ["foo", "    .bar(')', `)${a})`, {", "        a: 1", "    });"],
+    );
+
+    // This line starts with the bracket, so its indentation is the right one.
+    check(
+      ["foo", "    .bar({", "        b: 2", "    }, function() {});"],
+      [
+        "foo",
+        "    .bar({",
+        "        b: 2,",
+        "        a: 1",
+        "    }, function() {",
+        "        return;",
+        "    });",
+      ],
+    );
+    check(
+      ["foo", "    .bar({", "        b: 2", "    } ).then(() => {});"],
+      [
+        "foo",
+        "    .bar({",
+        "        b: 2,",
+        "        a: 1",
+        "    } ).then(() => {",
+        "        return;",
+        "    });",
+      ],
+    );
+  });
+
   it("should patch return/throw/etc. arguments correctly", function () {
     const strAST = parse('return"foo"');
     const returnStmt = strAST.program.body[0];

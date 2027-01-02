@@ -269,6 +269,10 @@ interface TreeCopierType {
   startTokenIndex: number;
   endTokenIndex: number;
   indent: number;
+  indentLine: number;
+  tailIndent: number;
+  continuations: Map<number, number>;
+  bodyLine: number;
   seen: Map<object, any>;
   copy(node: any): any;
   findTokenRange(loc: util.TokenizedLoc): void;
@@ -289,10 +293,80 @@ const TreeCopier = function TreeCopier(
   this.startTokenIndex = 0;
   this.endTokenIndex = tokens.length;
   this.indent = 0;
+  this.indentLine = 0;
+  this.tailIndent = 0;
+  this.continuations = findContinuations(lines, tokens);
+  this.bodyLine = 0;
   this.seen = new Map();
 } as unknown as TreeCopierConstructor;
 
 const TCp: TreeCopierType = TreeCopier.prototype;
+
+// Finds the lines that start with punctuation, and so continue an expression:
+//
+//   object
+//     .method({}, {})
+//
+// Nodes later on such a line are indented like the line, up to the column this
+// maps it to. That is where a bracket from an earlier line is closed, as in
+//
+//   if (object
+//     .property) {}
+//
+// unless the line starts with that bracket.
+function findContinuations(lines: Lines, tokens: util.Token[]) {
+  const continuations = new Map<number, number>();
+  const openLines: number[] = [];
+  // The line that so far has nothing but closing brackets.
+  let closingLine = 0;
+
+  for (const { type, value, loc } of tokens) {
+    const { line, column } = loc.start;
+    const isFirst = column === lines.getIndentAt(line);
+    const isLeading = isFirst || line === closingLine;
+    closingLine = 0;
+
+    // The value of a string or template token can be punctuation as well.
+    if (
+      (type !== "Punctuator" && (type as any)?.label !== value) ||
+      /^\w/.test(value)
+    ) {
+      continue;
+    }
+
+    if (isFirst) {
+      continuations.set(line, Infinity);
+    }
+
+    if (value === "(" || value === "[" || value === "{" || value === "${") {
+      openLines.push(line);
+    } else if (value === ")" || value === "]" || value === "}") {
+      const openLine = openLines.pop();
+      if (isLeading) {
+        closingLine = line;
+      } else if (
+        openLine !== undefined &&
+        openLine < line &&
+        continuations.get(line) === Infinity
+      ) {
+        continuations.set(line, column);
+      }
+    }
+  }
+
+  return continuations;
+}
+
+function endsWithBraceOnOwnLine({ type, body, loc }: any, lines: Lines) {
+  return (
+    loc.end.line > loc.start.line &&
+    (type === "ObjectExpression" ||
+      type === "ClassExpression" ||
+      type === "BlockStatement" ||
+      body?.type === "BlockStatement") &&
+    lines.getIndentAt(loc.end.line) === loc.end.column - 1
+  );
+}
 
 const originalProperty: PropertyDescriptor = {
   configurable: false,
@@ -348,7 +422,9 @@ TCp.copy = function (node) {
 
   const loc = node.loc;
   const oldIndent = this.indent;
-  let newIndent = oldIndent;
+  const oldIndentLine = this.indentLine;
+  const oldTailIndent = this.tailIndent;
+  const oldBodyLine = this.bodyLine;
 
   const type = node.type;
   if (loc) {
@@ -364,14 +440,46 @@ TCp.copy = function (node) {
       type === "CommentLine" ||
       this.lines.isPrecededOnlyByWhitespace(loc.start)
     ) {
-      newIndent = this.indent = loc.start.column;
+      this.indent = this.tailIndent = loc.start.column;
+      this.indentLine = loc.start.line;
+    } else {
+      // A node in the middle of a line can still be indented further than its
+      // closest ancestor that starts a line, as in a chain of method calls:
+      //
+      //   object
+      //     .method({
+      //       key: value,
+      //     });
+      //
+      // Only trust the indentation of this line if the last line of the node
+      // agrees with it. A body or nested statement is indented like the node
+      // it belongs to.
+      const { line, column } = loc.start;
+      if (n.Statement.check(node as any) || type === "SwitchCase") {
+        this.bodyLine = line;
+      }
+      const lineIndent = this.lines.getIndentAt(line);
+      if (endsWithBraceOnOwnLine(node, this.lines)) {
+        // The other lines of the node are indented relative to its last one.
+        this.tailIndent = loc.end.column - 1;
+      } else if (
+        line !== this.bodyLine &&
+        column < (this.continuations.get(line) ?? 0) &&
+        lineIndent === this.lines.getIndentAt(loc.end.line)
+      ) {
+        this.tailIndent = lineIndent;
+      }
     }
 
     // Every node.loc has a reference to the original source lines as well
     // as a complete list of source tokens.
     loc.lines = this.lines;
     loc.tokens = this.tokens;
-    loc.indent = newIndent;
+    loc.indent = this.indent;
+    // The line that has this indentation, and the indentation to give to the
+    // lines of a new node that replaces this one. See getReprinter.
+    loc.indentLine = this.indentLine;
+    loc.tailIndent = this.tailIndent;
 
     // Set loc.start.token and loc.end.token such that
     // loc.tokens.slice(loc.start.token, loc.end.token) returns a list of
@@ -411,6 +519,9 @@ TCp.copy = function (node) {
       copy.tokens = node.tokens;
     } else {
       const value = node[key];
+      if (key === "body" && value?.loc) {
+        this.bodyLine = value.loc.start.line;
+      }
       copy[key] =
         typeof value === "object" && value !== null ? this.copy(value) : value;
     }
@@ -425,6 +536,9 @@ TCp.copy = function (node) {
   }
 
   this.indent = oldIndent;
+  this.indentLine = oldIndentLine;
+  this.tailIndent = oldTailIndent;
+  this.bodyLine = oldBodyLine;
   this.startTokenIndex = oldStartTokenIndex;
   this.endTokenIndex = oldEndTokenIndex;
 

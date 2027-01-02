@@ -315,6 +315,9 @@ function removeDecorators(
   });
 }
 
+// The location of the node that is being replaced by the lines being printed.
+let replacedLoc: any = null;
+
 export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
   invariant(path instanceof FastPath);
 
@@ -397,22 +400,34 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
       reprint.newPath.held = reprint.newPath.stack.length;
       reprint.oldPath.held = reprint.oldPath.stack.length;
       rememberParens(reprint.newPath, reprint.oldPath);
-      let newLines = print(reprint.newPath, {
-        includeComments: needToPrintNewPathWithComments,
-        // If the oldNode we're replacing already had parentheses, we may
-        // not need to print the new node with any extra parentheses,
-        // because the existing parentheses will suffice. However, if the
-        // newNode has a different type than the oldNode, let the printer
-        // decide if reprint.newPath needs parentheses, as usual.
-        avoidRootParens:
-          hasGroupingParens ||
-          (oldNode.type === newNode.type &&
-            (reprint.oldPath.hasParens() ||
-              // The source shows which parentheses its parser can do without.
-              (newNode.type === "FunctionTypeAnnotation" &&
-                !newNode.extra?.parenthesized &&
-                !functionTypeNeedsParens(reprint.newPath, reprint.oldPath)))),
-      }).indentTail(oldNode.loc.indent);
+
+      // The tail of newLines is about to be indented by tailIndent, so that is
+      // also what must be stripped from any reused nodes inside newNode whose
+      // indentation comes from the same line as that of oldNode.
+      const oldReplacedLoc = replacedLoc;
+      replacedLoc = oldNode.loc;
+
+      let newLines: Lines;
+      try {
+        newLines = print(reprint.newPath, {
+          includeComments: needToPrintNewPathWithComments,
+          // If the oldNode we're replacing already had parentheses, we may
+          // not need to print the new node with any extra parentheses,
+          // because the existing parentheses will suffice. However, if the
+          // newNode has a different type than the oldNode, let the printer
+          // decide if reprint.newPath needs parentheses, as usual.
+          avoidRootParens:
+            hasGroupingParens ||
+            (oldNode.type === newNode.type &&
+              (reprint.oldPath.hasParens() ||
+                // The source shows which parentheses its parser can do without.
+                (newNode.type === "FunctionTypeAnnotation" &&
+                  !newNode.extra?.parenthesized &&
+                  !functionTypeNeedsParens(reprint.newPath, reprint.oldPath)))),
+        }).indentTail(oldNode.loc.tailIndent ?? oldNode.loc.indent);
+      } finally {
+        replacedLoc = oldReplacedLoc;
+      }
 
       if (
         keepsParensAroundParam(reprint.newPath, reprint.oldPath) &&
@@ -490,7 +505,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     // Recall that origLoc is the .loc of an ancestor node that is
     // guaranteed to contain all the reprinted nodes and comments.
-    const patchedLines = patcher.get(origLoc).indentTail(-orig.loc.indent);
+    const patchedLines = patcher.get(origLoc).indentTail(-getIndent(orig));
 
     if (!avoidRootParens && path.needsParens()) {
       const pairs = needsTwoPairsOfParens(path) ? 2 : 1;
@@ -503,6 +518,26 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
 
     return patchedLines;
   };
+}
+
+// The indentation to strip from the source of a node before it is reused.
+function getIndent({ type, loc }: any): number {
+  // The indentation of a comment is always its own, see TreeCopier.
+  if (/^(Comment)?(Block|Line)$/.test(type)) return loc.indent;
+
+  if (
+    !replacedLoc ||
+    loc.lines !== replacedLoc.lines ||
+    comparePos(loc.start, replacedLoc.start) < 0 ||
+    comparePos(replacedLoc.end, loc.end) < 0
+  ) {
+    // The node is printed by itself, or was moved here from somewhere else.
+    return loc.tailIndent ?? loc.indent;
+  }
+
+  return loc.indentLine === replacedLoc.indentLine
+    ? (replacedLoc.tailIndent ?? loc.indent)
+    : loc.indent;
 }
 
 // Whether what was printed for a node ends in one of its //-style comments.
