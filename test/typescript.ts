@@ -1213,6 +1213,34 @@ describe("TypeScript", function () {
     assert.strictEqual(recast.print(ast).code, "(foo as any).bar;");
   });
 
+  it("prints no empty lists of type parameters or arguments", function () {
+    for (const [source, expected] of [
+      ["function a<T>( b ) {}", "function a( b ) {}"],
+      ["a<T>( b );", "a( b );"],
+      ["new A<T>( b );", "new A( b );"],
+      ["const a = <T,>( b, c ) => d;", "const a = ( b, c ) => d;"],
+      ["type A<T> = B<T>[ ];", "type A = B[ ];"],
+      ["class A<T>extends B<T>{ c; }", "class A extends B{ c; }"],
+    ]) {
+      const ast = recast.parse(source, { parser });
+      types.visit(ast, {
+        visitTSTypeParameterDeclaration({ node }) {
+          node.params = [];
+          return false;
+        },
+        visitTSTypeParameterInstantiation({ node }) {
+          node.params = [];
+          return false;
+        },
+      });
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(
+        recast.prettyPrint(ast).code,
+        recast.prettyPrint(recast.parse(expected, { parser })).code,
+      );
+    }
+  });
+
   it("type parameters: leading line comment on first parameter", function () {
     [
       {
