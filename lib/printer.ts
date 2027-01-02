@@ -2164,7 +2164,7 @@ function genericPrintNoParens(
       return fromString("number", options);
 
     case "ObjectTypeCallProperty":
-      return path.call(print, "value");
+      return concat([n.static ? "static " : "", path.call(print, "value")]);
 
     case "ObjectTypeIndexer":
       if (n.static) {
@@ -2184,6 +2184,7 @@ function genericPrintNoParens(
     case "ObjectTypeProperty":
       return concat([
         n.static ? "static " : "",
+        n.proto ? "proto " : "",
         n.kind === "get" || n.kind === "set" ? n.kind + " " : "",
         printVariance(path, print),
         path.call(print, "key"),
