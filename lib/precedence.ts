@@ -54,8 +54,10 @@ type Level = number | ((node: any) => number);
 const binaryLevel = (node: any) =>
   node.operator in PRECEDENCE ? BINARY + PRECEDENCE[node.operator] : BINARY;
 
-// Babel remembers parentheses that aren't needed, and they are printed as well.
-const keepsParens = (node: any): boolean => !!node.extra?.parenthesized;
+// Babel remembers parentheses that aren't needed, and they are printed as well,
+// except around identifiers (see findNeedsParens).
+const keepsParens = (node: any): boolean =>
+  node.type !== "Identifier" && !!node.extra?.parenthesized;
 
 const memberLevel = (node: any) => (hasCallHead(node) ? CALL : MEMBER);
 

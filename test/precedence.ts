@@ -1541,12 +1541,15 @@ describe("operator precedence", function () {
       "(let as T).p;",
       "for (let.p in y) {}",
     ].forEach((source) => {
-      const ast = babelParser.parse(source, {
-        sourceType: "script",
-        plugins: ["typescript"],
-      });
-      const { code } = recast.prettyPrint(forgetParens(ast));
-      assert.strictEqual(code, source);
+      // The answer doesn't depend on the parentheses that Babel remembers.
+      for (const prepare of [forgetParens, (ast: any) => ast]) {
+        const ast = babelParser.parse(source, {
+          sourceType: "script",
+          plugins: ["typescript"],
+        });
+        const { code } = recast.prettyPrint(prepare(ast));
+        assert.strictEqual(code, source);
+      }
     });
   });
 
