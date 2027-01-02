@@ -753,6 +753,40 @@ describe("type syntax", function () {
       check("var f = (a): ?(() => void) => a;", flowParserParseOptions);
       check("var f = (a): A | (() => void) => a;", flowParserParseOptions);
     });
+
+    it("prints one pair of parentheses around a type cast", () => {
+      const b = types.builders;
+      [flowParserParseOptions, { parser: require("../parsers/flow") }].forEach(
+        (options) => {
+          check("foo((a: A), ((b: B): C));", options);
+
+          // Adding an argument reprints the others.
+          const call = parse("foo(( a: A ), ((b: B): C));", options);
+          call.program.body[0].expression.arguments.push(b.identifier("d"));
+          assert.strictEqual(
+            new Printer().print(call).code,
+            "foo(( a: A ), ((b: B): C), d);",
+          );
+
+          const ast = parse(
+            ["const x = (a: A);", "const y = (b: B);"].join(eol),
+            options,
+          );
+          const [x, y] = ast.program.body.map(
+            (node: any) => node.declarations[0],
+          );
+          x.init = b.memberExpression(x.init, b.identifier("p"));
+          y.init = b.typeCastExpression(
+            b.identifier("c"),
+            b.typeAnnotation(b.genericTypeAnnotation(b.identifier("C"), null)),
+          );
+          assert.strictEqual(
+            new Printer().print(ast).code,
+            ["const x = (a: A).p;", "const y = (c: C);"].join(eol),
+          );
+        },
+      );
+    });
   });
 
   describe("a function type that moves", () => {
