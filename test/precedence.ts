@@ -1460,6 +1460,7 @@ describe("operator precedence", function () {
       check(source, "@HOLE class C {}", `@(${source}) class C {}`);
     }
     check("a.b", "@HOLE class C {}", "@a.b class C {}");
+    check("(a).b", "@HOLE class C {}", "@((a).b) class C {}");
     check("a( b )", "@HOLE class C {}", "@a( b ) class C {}");
   });
 

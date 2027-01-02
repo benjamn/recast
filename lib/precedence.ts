@@ -54,10 +54,8 @@ type Level = number | ((node: any) => number);
 const binaryLevel = (node: any) =>
   node.operator in PRECEDENCE ? BINARY + PRECEDENCE[node.operator] : BINARY;
 
-// Babel remembers parentheses that aren't needed, and they are printed as well,
-// except around identifiers (see findNeedsParens).
-const keepsParens = (node: any): boolean =>
-  node.type !== "Identifier" && !!node.extra?.parenthesized;
+// Babel remembers parentheses that aren't needed, and they are printed as well.
+const keepsParens = (node: any): boolean => !!node.extra?.parenthesized;
 
 const memberLevel = (node: any) => (hasCallHead(node) ? CALL : MEMBER);
 
@@ -800,6 +798,9 @@ function getLocal(frame: Frame): boolean {
   return frame.local;
 }
 
+const isLet = (node: any): boolean =>
+  node.type === "Identifier" && node.name === "let";
+
 // Does the node get parentheses that separate it from what is around it?
 function isSeparate(frame: Frame): boolean {
   return keepsParens(frame.node) || getLocal(frame);
@@ -888,10 +889,11 @@ function deriveStart(frame: Frame, up: Frame): Start {
           ? Start.None
           : Start.PipelineBody;
       }
-      // In `(let as T).p`, the statement starts with a parenthesis.
+      // In `(let as T).p`, the statement starts with a parenthesis. The ones that
+      // Babel remembers around `let` itself are not printed unless it needs them.
       return up.start !== Start.None &&
         isLeftmost(parent, hop, frame.hopIndex) &&
-        !isSeparate(frame)
+        !(isLet(frame.node) ? getLocal(frame) : isSeparate(frame))
         ? up.start!
         : Start.None;
   }
