@@ -87,6 +87,25 @@ PRp.toString = function () {
 
 const emptyPrintResult = new PrintResult("");
 
+// Finds the original source of the given node, or else that of the first node
+// or comment in it that has one.
+function findSourceLines(
+  value: any,
+  seen: Set<object> = new Set(),
+): Lines | null {
+  if (!value || typeof value !== "object" || seen.has(value)) return null;
+  if (value.loc?.lines) return value.loc.lines;
+  seen.add(value);
+
+  for (const key of Object.keys(value)) {
+    if (key === "loc" || key === "tokens") continue;
+    const lines = findSourceLines(value[key], seen);
+    if (lines) return lines;
+  }
+
+  return null;
+}
+
 interface PrinterType {
   print(ast: any): PrintResultType;
   printGenerically(ast: any): PrintResultType;
@@ -100,6 +119,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   invariant(this instanceof Printer);
 
   const explicitTabWidth = userConfig && userConfig.tabWidth;
+  const explicitUseTabs = userConfig?.useTabs;
   const explicitLineTerminator = userConfig?.lineTerminator;
   const config = normalizeOptions(userConfig);
 
@@ -108,6 +128,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   // can be confused by) config.sourceFileName, so we null it out.
   config.sourceFileName = null;
 
+  const { tabWidth: defaultTabWidth, useTabs: defaultUseTabs } = config;
+
   // The original source of the first node or comment we print that has one.
   // This is usually the source of the root node, unless the root node is new.
   let sourceLines: Lines | null = null;
@@ -115,6 +137,24 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
   function rememberSource(path: FastPathInstance) {
     // Comments are not nodes, so path.getNode() would skip them.
     sourceLines ??= path.getValue()?.loc?.lines ?? null;
+  }
+
+  // Whether the output is indented with tabs because the original source is.
+  let keepTabs = false;
+
+  // Unless told otherwise, indent with tabs if the original source does. The
+  // reused lines count a tab as lines.tabWidth columns, so any other width
+  // would change their indentation. New code may be printed before the first
+  // node that has a source, so this can't wait for rememberSource.
+  function guessTabs(ast: any) {
+    const lines = findSourceLines(ast);
+    keepTabs = !!(
+      lines?.tabWidth &&
+      (explicitUseTabs ?? true) &&
+      lines.guessUseTabs()
+    );
+    config.useTabs = keepTabs || defaultUseTabs;
+    config.tabWidth = keepTabs ? lines!.tabWidth! : defaultTabWidth;
   }
 
   // Unless told otherwise, use the same line terminator as the original
@@ -157,16 +197,18 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     rememberSource(path);
 
-    if (!explicitTabWidth) {
-      const loc = path.getNode().loc;
-      if (loc && loc.lines && loc.lines.guessTabWidth) {
-        config.tabWidth = loc.lines.guessTabWidth();
-      }
+    const value = path.getValue();
+    const originalLines = value?.loc?.lines;
+    if (keepTabs) {
+      // This node or comment may count a tab as a different number of
+      // columns than its parent does.
+      config.tabWidth = originalLines?.tabWidth ?? oldTabWidth;
+    } else if (!explicitTabWidth && originalLines?.guessTabWidth) {
+      config.tabWidth = originalLines.guessTabWidth();
     }
 
     // A JS string moved into a JSX attribute needs JSX quoting.
     const parent = path.getParentNode();
-    const value = path.getValue();
     const movedString =
       namedTypes.JSXAttribute.check(parent) &&
       parent.value === value &&
@@ -198,9 +240,10 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           }),
         );
 
+    const newTabWidth = config.tabWidth;
     config.tabWidth = oldTabWidth;
 
-    return lines;
+    return keepTabs ? lines.changeTabWidth(newTabWidth, oldTabWidth) : lines;
   }
 
   this.print = function (ast) {
@@ -212,6 +255,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
 
     const path = FastPath.from(ast);
     path.changes = new Map();
+    guessTabs(path.getValue());
     const lines = print(path, {
       includeComments: true,
       avoidRootParens: false,
@@ -254,6 +298,8 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     // Do not reuse whitespace (or anything else, for that matter)
     // when printing generically.
     config.reuseWhitespace = false;
+    config.useTabs = defaultUseTabs;
+    config.tabWidth = defaultTabWidth;
 
     sourceLines = null;
 

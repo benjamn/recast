@@ -50,7 +50,10 @@ export interface Options extends DeprecatedOptions {
 
   /**
    * If you really want the pretty-printer to use tabs instead of spaces,
-   * make this option true.
+   * make this option true. If you do not pass this option explicitly,
+   * recast.print will use tabs if most of the original code does. When the
+   * original code has tabs and recast.print uses them, too, tabWidth has no
+   * effect on the output.
    * @default false
    */
   useTabs?: boolean;

@@ -492,6 +492,48 @@ describe("lines", function () {
     );
   });
 
+  it("keeps the remaining columns of a partially removed tab", function () {
+    const lines = fromString("a;\n\t\tb;", { tabWidth: 4 }).indentTail(-2);
+    const narrower = lines.changeTabWidth(4, 2);
+    assert.strictEqual(narrower.getIndentAt(2), 4);
+    assert.strictEqual(narrower.changeTabWidth(2, 8).getIndentAt(2), 10);
+  });
+
+  it("SliceInsideLockedIndentation", function () {
+    const code = ["x", " \t  y"].join(eol);
+    const lines = fromString(code, { tabWidth: 4 });
+    lines.lockIndentation(2, 2);
+    const start = lines.firstPos();
+
+    [0, 1, 2, 5].forEach((column) => {
+      const end = { line: 2, column };
+      const expected = ["x", " ".repeat(column)].join(eol);
+      assert.strictEqual(lines.slice(start, end).toString(), expected);
+      assert.strictEqual(lines.sliceString(start, end), expected);
+    });
+
+    const end = { line: 2, column: 6 };
+    assert.strictEqual(
+      lines.slice(start, end).toString(),
+      ["x", " \t  "].join(eol),
+    );
+    assert.strictEqual(lines.slice(start, lines.lastPos()).toString(), code);
+  });
+
+  it("GuessUseTabs", function () {
+    const guess = (...lines: string[]) =>
+      fromString(lines.join(eol), { tabWidth: 4 }).guessUseTabs();
+
+    assert.strictEqual(guess("a"), false);
+    assert.strictEqual(guess("{", "\ta", "}"), true);
+    assert.strictEqual(guess("{", "  a", "}"), false);
+    assert.strictEqual(guess("{", "\ta", "  b", "}"), false);
+    assert.strictEqual(guess("{", "\ta", "\t  b", "  c", "}"), true);
+    // Neither comments nor blank lines count.
+    assert.strictEqual(guess("/*", " * a", " * b", " */", "{", "\tc"), true);
+    assert.strictEqual(guess("{", "\t", "\t\t", "  a", "}"), false);
+  });
+
   it("GuessTabWidth", function GuessTabWidthTest(done) {
     let lines;
     lines = fromString(

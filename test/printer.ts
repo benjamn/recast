@@ -2361,6 +2361,17 @@ describe("printer", function () {
       );
     });
 
+    it("prefers the source of the directives in a new program", function () {
+      const parser = require("../parsers/babel");
+      const { directives } = parse('"use strict";\r\na;', { parser }).program;
+      const { body } = parse("b;\nc;", { parser }).program;
+      // The directives are printed first, but may come after the body here.
+      const program = b.program.from({ body, directives });
+      const expected = '"use strict";\r\nb;\r\nc;';
+      assert.strictEqual(printer.print(program).code, expected);
+      assert.strictEqual(printer.printGenerically(program).code, expected);
+    });
+
     it("uses the source of a comment if no node has one", function () {
       ["\n", "\r\n"].forEach((terminator) => {
         const comment = ["/*", " * a", " */", ""].join(terminator);
@@ -2391,6 +2402,340 @@ describe("printer", function () {
 
     it("uses os.EOL if there is no source", function () {
       assert.strictEqual(printer.print(newFunction()).code, newLines.join(eol));
+    });
+  });
+
+  // See issue #185.
+  describe("without options.useTabs", function () {
+    const source = [
+      "function f(x) {",
+      "\tif (x) {",
+      "\t\treturn `",
+      "\t\t\ta`;",
+      "\t}",
+      "}",
+    ];
+    const newStatement = () =>
+      b.ifStatement(
+        b.identifier("y"),
+        b.blockStatement([b.expressionStatement(b.identifier("z"))]),
+      );
+    const newLines = ["if (y) {", "\tz;", "}"];
+    const edited = [
+      source[0],
+      ...newLines.map((line) => "\t" + line),
+      "",
+      ...source.slice(1),
+    ].join(eol);
+    const edit = (ast: any) =>
+      ast.program.body[0].body.body.unshift(newStatement());
+
+    ["acorn", "babel", "esprima", "flow", "typescript"].forEach((name) => {
+      const parser = require(`../parsers/${name}`);
+
+      it(`uses tabs if the source does, with ${name}`, function () {
+        const ast = parse(source.join(eol), { parser });
+        edit(ast);
+        assert.strictEqual(recast.print(ast).code, edited);
+      });
+    });
+
+    it("keeps the tabs whatever the tabWidth is", function () {
+      [undefined, 2, 4, 8].forEach((parseWidth) => {
+        [undefined, 2, 4, 8].forEach((printWidth) => {
+          [undefined, true].forEach((useTabs) => {
+            const options = { tabWidth: printWidth ?? 4, useTabs };
+            if (!printWidth) delete (options as any).tabWidth;
+            const ast = parse(source.join(eol), { tabWidth: parseWidth ?? 4 });
+            const message = `${parseWidth} ${JSON.stringify(options)}`;
+            assert.strictEqual(
+              recast.print(ast, options).code,
+              source.join(eol),
+              message,
+            );
+            edit(ast);
+            assert.strictEqual(
+              recast.print(ast, options).code,
+              edited,
+              message,
+            );
+          });
+        });
+      });
+    });
+
+    it("does not guess the tabWidth from comments", function () {
+      const comment = ["/**", " * a", " * b", " */"];
+      const code = [
+        ...comment,
+        "a;",
+        ...comment,
+        "function f() {",
+        "\tb;",
+        "}",
+      ];
+      const ast = parse(code.join(eol));
+      ast.program.body[1].body.body.push(newStatement());
+      const expected = [
+        ...code.slice(0, -1),
+        "",
+        ...newLines.map((line) => "\t" + line),
+        "}",
+      ].join(eol);
+      assert.strictEqual(recast.print(ast).code, expected);
+      assert.strictEqual(recast.print(ast, { useTabs: true }).code, expected);
+    });
+
+    it("does not guess the tabs from comments", function () {
+      const code = ["/*", "\ta", "\tb", "*/", "function f() {", "  c;", "}"];
+      const ast = parse(code.join(eol));
+      ast.program.body[0].body.body.push(newStatement());
+      assert.strictEqual(
+        recast.print(ast).code,
+        [...code.slice(0, -1), "", "  if (y) {", "    z;", "  }", "}"].join(
+          eol,
+        ),
+      );
+    });
+
+    it("uses spaces if most of the source does", function () {
+      const code = [
+        "function f() {",
+        "  a(`",
+        "\tb",
+        "\tc",
+        "\td`);",
+        "  g();",
+        "}",
+      ];
+      const ast = parse(code.join(eol));
+      ast.program.body[0].body.body.push(newStatement());
+      assert.strictEqual(
+        recast.print(ast).code,
+        [...code.slice(0, -1), "", "  if (y) {", "    z;", "  }", "}"].join(
+          eol,
+        ),
+      );
+    });
+
+    it("prefers options.useTabs", function () {
+      const ast = parse(source.join(eol));
+      ast.program.body.push(newStatement());
+      const print = (useTabs?: boolean) =>
+        new Printer({ useTabs }).print(ast).code;
+      const expected = [...source, "", ...newLines].join(eol);
+      assert.strictEqual(print(), expected);
+      assert.strictEqual(print(true), expected);
+      assert.strictEqual(print(false), expected.replace("\tz;", "    z;"));
+    });
+
+    it("uses the source of a statement in a new program", function () {
+      const { body } = parse(source.join(eol)).program;
+      const program = b.program([
+        b.blockStatement([b.blockStatement(body), newStatement()]),
+      ]);
+      const printer = new Printer({ tabWidth: 2 });
+      const code = printer.print(program).code;
+      assert.ok(!/^\t* /m.test(code), code);
+
+      // The next tree that is printed may have another source, or none.
+      assert.strictEqual(
+        printer.print(newStatement()).code,
+        ["if (y) {", "  z;", "}"].join(eol),
+      );
+    });
+
+    it("uses the source of a statement that comes after new code", function () {
+      [undefined, 2, 8].forEach((parseWidth) => {
+        [undefined, 2, 8].forEach((tabWidth) => {
+          const { body } = parse(source.join(eol), {
+            tabWidth: parseWidth ?? 4,
+          }).program;
+          const program = b.program([newStatement(), ...body]);
+          assert.strictEqual(
+            new Printer(tabWidth ? { tabWidth } : {}).print(program).code,
+            [...newLines, "", ...source].join(eol),
+            `${parseWidth} ${tabWidth}`,
+          );
+        });
+      });
+    });
+
+    it("keeps the tabs of sources with different tabWidths", function () {
+      const inner = ["\t{", "\t\tc;", "\t}"];
+      const outer = ["{", "\ta(x,", "\t  y);", ...inner, "}"];
+      const print = (ast: any) =>
+        recast.print(ast, { sourceMapName: "all.js" }).code;
+
+      [
+        [2, 4],
+        [4, 2],
+        [3, 8],
+      ].forEach((tabWidths) => {
+        const [first, second] = tabWidths.map(
+          (tabWidth) =>
+            parse(outer.join(eol), {
+              tabWidth,
+              sourceFileName: `${tabWidth}.js`,
+            }).program.body[0],
+        );
+        const program = b.program([first, second]);
+        const message = String(tabWidths);
+        assert.strictEqual(
+          print(program),
+          [...outer, ...outer].join(eol),
+          message,
+        );
+
+        // Edit the inner block of the second source, and move it to that of
+        // the first one.
+        second.body[1].body.push(newStatement());
+        first.body[1].body.push(second.body.pop());
+        assert.strictEqual(
+          print(program),
+          [
+            ...["{", "\ta(x,", "\t  y);", "\t{", "\t\tc;"],
+            ...["\t\t{", "\t\t\tc;", ""],
+            ...newLines.map((line) => "\t\t\t" + line),
+            ...["\t\t}", "\t}", "}", "{", "\ta(x,", "\t  y);", "}"],
+          ].join(eol),
+          message,
+        );
+      });
+    });
+
+    it("keeps the relative indentation of a moved block with mixed whitespace", function () {
+      const target = ["{", "\ta;", "}"];
+      for (const [tabWidth, margin, indent] of [
+        [2, "  \t", "\t\t"],
+        [3, "    ", "    \t"],
+      ] as const) {
+        const first = parse(target.join(eol), { tabWidth }).program.body[0];
+        const source = [
+          "{",
+          `${margin}{`,
+          `${indent}c;`,
+          "",
+          `${margin}}`,
+          "}",
+        ];
+        const second = parse(source.join(eol), { tabWidth: 4 }).program.body[0];
+
+        assert.strictEqual(
+          recast.print(b.program([first, second.body[0]])).code,
+          [...target, "{", "\tc;", "", "}"].join(eol),
+        );
+      }
+    });
+
+    it("prints standalone parsed comments", function () {
+      for (const [indent, tabWidth] of [
+        ["\t", 2],
+        ["    ", undefined],
+      ] as const) {
+        const source = ["{", "\t/*", "\t\tcomment", "\t*/", "\ta;", "}"]
+          .join(eol)
+          .replace(/\t/g, indent);
+        const ast = parse(source, { tabWidth: 4 });
+        const { comments } = ast.program.body[0].body[0];
+        assert.strictEqual(
+          recast.print(comments[0], { tabWidth }).code,
+          ["/*", `${indent}comment`, "*/"].join(eol),
+        );
+      }
+    });
+
+    it("uses the source tab width of a moved comment", function () {
+      const source = ["{", "\t/*", "\t\tcomment", "\t*/", "\ta;", "}"];
+      const ast = parse(source.join(eol), { tabWidth: 4 });
+      const { comments } = ast.program.body[0].body[0];
+      const target = parse(["{", "\tb;", "}"].join(eol), { tabWidth: 2 });
+      target.program.body[0].body[0].comments = comments;
+      assert.strictEqual(
+        recast.print(target).code,
+        [...source.slice(0, -2), "\tb;", "}"].join(eol),
+      );
+    });
+
+    it("never changes the text of literals", function () {
+      const code = [
+        "\tf(`",
+        "    a",
+        "\tb",
+        "  \tc`, 'd\\",
+        "    e\\",
+        "\tf');",
+      ];
+      const text = code.slice(1);
+      [
+        [...code, "\tg();", "\th();"],
+        [code[0].replace("\t", "  "), ...text, "  g();", "  h();"],
+      ].forEach((lines) => {
+        const ast = parse(lines.join(eol));
+        [
+          { reuseWhitespace: false },
+          { reuseWhitespace: false, useTabs: true },
+          { reuseWhitespace: false, useTabs: false, tabWidth: 2 },
+          { tabWidth: 2 },
+          { tabWidth: 8, useTabs: true },
+        ].forEach((options) => {
+          const printed = recast.print(ast, options).code;
+          assert.ok(
+            printed.includes(text.join(eol)),
+            JSON.stringify([options, printed]),
+          );
+        });
+      });
+    });
+
+    it("indents the code in a new template literal", function () {
+      const template = () =>
+        b.expressionStatement(
+          b.templateLiteral(
+            [
+              b.templateElement({ raw: "\n    a", cooked: "\n    a" }, false),
+              b.templateElement({ raw: "", cooked: "" }, true),
+            ],
+            [b.arrowFunctionExpression([], b.blockStatement([newStatement()]))],
+          ),
+        );
+      const lines = [
+        "`",
+        "    a${() => {",
+        "    if (y) {",
+        "        z;",
+        "    }",
+        "}}`;",
+      ];
+      const expected = lines.join(eol);
+      const program = b.program([template()]);
+      const printer = new Printer();
+      assert.strictEqual(printer.print(program).code, expected);
+      assert.strictEqual(printer.printGenerically(program).code, expected);
+      assert.strictEqual(
+        printer.printGenerically(parse(expected)).code,
+        expected,
+      );
+
+      const ast = parse(["{", "\ta;", "}"].join(eol));
+      ast.program.body.push(template());
+      assert.strictEqual(
+        printer.print(ast).code,
+        [
+          ...["{", "\ta;", "}", "", "`", "    a${() => {"],
+          ...["\tif (y) {", "\t\tz;", "\t}", "}}`;"],
+        ].join(eol),
+      );
+    });
+
+    it("does not change prettyPrint", function () {
+      const ast = parse(["{", "\ta;", "}"].join(eol));
+      const printer = new Printer();
+      printer.print(ast);
+      assert.strictEqual(
+        printer.printGenerically(ast).code,
+        ["{", "    a;", "}"].join(eol),
+      );
     });
   });
 

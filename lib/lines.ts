@@ -19,6 +19,13 @@ type LineInfo = {
   readonly line: string;
   readonly indent: number;
   readonly locked: boolean;
+  // Whether the whitespace at the start of this line is part of the value of a
+  // literal in the original source. Other locked lines are often new code, such
+  // as that in the expressions of a template literal.
+  readonly verbatim?: boolean;
+  // The original indentation remaining after a slice or a dedent, as used
+  // for tab width conversion. The line itself is still used for printing.
+  readonly tabIndent?: string;
   readonly sliceStart: number;
   readonly sliceEnd: number;
   // The U+2028 or U+2029 before this line, if it follows one.
@@ -34,6 +41,7 @@ export class Lines {
   public readonly name: string | null;
   private mappings: Mapping[] = [];
   private cachedTabWidth: number | void = void 0;
+  private cachedUseTabs: boolean | void = void 0;
   // The later lines of the comments in the source, set by the parser.
   private commentLines: Set<number> | undefined;
 
@@ -43,6 +51,9 @@ export class Lines {
     // The most common one of \n, \r\n and \r in the string that these lines
     // were created from, or null if it had none of them.
     public readonly lineTerminator: string | null = null,
+    // The number of columns that a tab counts for in the indentation of these
+    // lines, or null if they were not created from a string that may have tabs.
+    public readonly tabWidth: number | null = null,
   ) {
     invariant(infos.length > 0);
     this.length = infos.length;
@@ -264,6 +275,43 @@ export class Lines {
     return this.reindentMappings(lines);
   }
 
+  // Returns the same lines with an indentation that counts a tab as `to`
+  // columns, if that of these lines counts a tab as `from` columns.
+  changeTabWidth(from: number, to: number) {
+    if (from === to) {
+      return this;
+    }
+
+    const lines = new Lines(
+      this.infos.map((info) => {
+        const before = info.line.slice(0, info.sliceStart);
+        const whitespace =
+          info.tabIndent ?? (isOnlyWhitespace(before) ? before : "");
+        const originalIndent = countSpaces(whitespace, from);
+        // Dedenting cuts into the source whitespace before its tabs are
+        // converted. Any additional shift comes from moving this line.
+        const removed = Math.min(
+          originalIndent,
+          Math.max(0, originalIndent - info.indent),
+        );
+        const remaining = removed
+          ? trimIndent(whitespace, removed, from)
+          : whitespace;
+        const shift = info.indent - originalIndent + removed;
+        const tabs = Math.trunc(shift / from);
+
+        return {
+          ...info,
+          tabIndent: removed ? remaining : info.tabIndent,
+          indent:
+            countSpaces(remaining, to) + tabs * to + (shift - tabs * from),
+        };
+      }),
+    );
+
+    return this.reindentMappings(lines);
+  }
+
   // Copies this.mappings into the given reindented Lines, shifting each
   // mapping by however far its own lines actually moved.
   private reindentMappings(lines: Lines) {
@@ -294,7 +342,11 @@ export class Lines {
   // this is only for use by the parser, before the Lines are shared.
   lockIndentation(firstLine: number, lastLine: number) {
     for (let line = firstLine; line <= lastLine; ++line) {
-      this.infos[line - 1] = { ...this.infos[line - 1], locked: true };
+      this.infos[line - 1] = {
+        ...this.infos[line - 1],
+        locked: true,
+        verbatim: true,
+      };
     }
   }
 
@@ -360,6 +412,37 @@ export class Lines {
     }
 
     return (this.cachedTabWidth = result);
+  }
+
+  // Whether more lines are indented with tabs than with spaces.
+  guessUseTabs() {
+    if (typeof this.cachedUseTabs === "boolean") {
+      return this.cachedUseTabs;
+    }
+
+    let balance = 0;
+
+    this.infos.forEach(({ line, locked, sliceStart, sliceEnd }, i) => {
+      // The whitespace in a template literal or a continued string is not
+      // indentation, and whitespace-only lines are often left over. The later
+      // lines of a comment can be indented in another way than the code.
+      if (
+        locked ||
+        isOnlyWhitespace(line.slice(sliceStart, sliceEnd)) ||
+        this.commentLines?.has(i + 1)
+      ) {
+        return;
+      }
+
+      if (line[0] === "\t") {
+        ++balance;
+      } else if (line.startsWith("  ")) {
+        // A single space is most likely the one before the * of a comment.
+        --balance;
+      }
+    });
+
+    return (this.cachedUseTabs = balance > 0);
   }
 
   // Determine if the list of lines has a first line that starts with a //
@@ -645,9 +728,9 @@ export class Lines {
 
       const before = info.line.slice(0, info.sliceStart);
       if (
-        reuseWhitespace &&
         isOnlyWhitespace(before) &&
-        countSpaces(before, tabWidth) === indent
+        (info.verbatim ||
+          (reuseWhitespace && countSpaces(before, tabWidth) === indent))
       ) {
         // Reuse original spaces if the indentation is correct.
         parts.push(info.line.slice(0, info.sliceEnd));
@@ -718,6 +801,7 @@ export class Lines {
           // be converted to tabs later.
           prevInfo.line = info.line.slice(info.sliceStart, info.sliceEnd);
           prevInfo.indent = info.indent;
+          prevInfo.tabIndent = info.tabIndent;
           prevInfo.sliceStart = 0;
         } else {
           prevInfo.line =
@@ -795,7 +879,14 @@ const hasOwn = fromStringCache.hasOwnProperty;
 const maxCacheKeyLen = 10;
 
 export function countSpaces(spaces: string, tabWidth?: number) {
-  let count = 0;
+  return countSpaceColumns(spaces, tabWidth, 0);
+}
+
+function countSpaceColumns(
+  spaces: string,
+  tabWidth: number | undefined,
+  count: number,
+) {
   const len = spaces.length;
 
   for (let i = 0; i < len; ++i) {
@@ -803,15 +894,10 @@ export function countSpaces(spaces: string, tabWidth?: number) {
       case 9: {
         // '\t'
         invariant(typeof tabWidth === "number");
-        invariant(tabWidth! > 0);
+        invariant(tabWidth > 0);
 
-        const next = Math.ceil(count / tabWidth!) * tabWidth!;
-        if (next === count) {
-          count += tabWidth!;
-        } else {
-          count = next;
-        }
-
+        const next = Math.ceil(count / tabWidth) * tabWidth;
+        count = next === count ? count + tabWidth : next;
         break;
       }
 
@@ -822,7 +908,6 @@ export function countSpaces(spaces: string, tabWidth?: number) {
         // These characters contribute nothing to indentation.
         break;
 
-      case 32: // ' '
       default:
         // Treat all other whitespace like ' '.
         count += 1;
@@ -831,6 +916,22 @@ export function countSpaces(spaces: string, tabWidth?: number) {
   }
 
   return count;
+}
+
+function trimIndent(whitespace: string, margin: number, tabWidth: number) {
+  let index = 0;
+  let column = 0;
+
+  // Keep the remaining tabs aligned to a tab stop. Any columns between the
+  // cut and that stop become spaces after counting the remaining tabs.
+  while (
+    index < whitespace.length &&
+    (column < margin || column % tabWidth !== 0)
+  ) {
+    column = countSpaceColumns(whitespace[index++], tabWidth, column);
+  }
+
+  return whitespace.slice(index) + " ".repeat(column - margin);
 }
 
 // Any other whitespace, such as a non-breaking space, is not used to indent
@@ -919,6 +1020,7 @@ export function fromString(string: string | Lines, options?: Options): Lines {
     }),
     options?.sourceFileName,
     strings.length > 1 ? guessLineTerminator(string) : null,
+    tabWidth,
   );
 
   if (cacheable) fromStringCache[string] = lines;
@@ -975,6 +1077,7 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
   let sliceEnd = info.sliceEnd;
   let indent = Math.max(info.indent, 0);
   let lineLength = indent + sliceEnd - sliceStart;
+  let verbatim = keepsLineStart && info.verbatim;
 
   if (typeof endCol === "undefined") {
     endCol = lineLength;
@@ -987,6 +1090,8 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
   if (endCol < indent) {
     indent = endCol;
     sliceEnd = sliceStart;
+    // Only a part of the whitespace is left.
+    verbatim = false;
   } else {
     sliceEnd -= lineLength - endCol;
   }
@@ -1020,6 +1125,8 @@ function sliceInfo(info: LineInfo, startCol: number, endCol?: number) {
     // Cutting into the start of a line unlocks its indentation, but
     // trimming only the end of the line does not.
     locked: keepsLineStart && info.locked,
+    verbatim: verbatim,
+    tabIndent: !keepsLineStart && indent === 0 ? "" : info.tabIndent,
     sliceStart: sliceStart,
     sliceEnd: sliceEnd,
     separator: info.separator,

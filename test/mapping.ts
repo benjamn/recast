@@ -467,6 +467,7 @@ describe("source maps", function () {
 
     it("does not depend on the tabWidth", function () {
       checkWords(code, print(code, tabWidth, {}));
+      checkWords(code, print(code, {}, tabWidth));
       checkWords(code, print(code, {}, { ...tabWidth, ...useTabs }));
       checkWords(code, print(code, tabWidth, { ...tabWidth, ...useTabs }));
     });
