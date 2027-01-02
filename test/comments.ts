@@ -1547,6 +1547,49 @@ function runTestsForParser(parserId: any) {
     });
   });
 
+  pit("keeps comments after the colon of a switch case", function () {
+    const code = [
+      "switch (x) {",
+      "case 1: // one",
+      "  a();",
+      "default: // other",
+      "  // b",
+      "  b();",
+      "}",
+    ];
+    const ast = recast.parse(code.join(eol), { parser });
+    assert.strictEqual(
+      recast.prettyPrint(ast, { tabWidth: 2 }).code,
+      code.join(eol),
+    );
+
+    // All of this either prints the case again or replaces a node next to the
+    // comment.
+    const [one, other] = ast.program.body[0].cases;
+    one.consequent.push(b.breakStatement());
+    one.test = b.identifier("ONE");
+    other.consequent.unshift(b.debuggerStatement());
+    code.splice(1, 2, "case ONE: // one", "  a();", "  break;");
+    code.splice(5, 0, "  debugger;");
+    assert.strictEqual(recast.print(ast).code, code.join(eol));
+
+    one.consequent = [];
+    code.splice(2, 2);
+    assert.strictEqual(recast.print(ast).code, code.join(eol));
+  });
+
+  pit("keeps the comments of a case without statements apart", function () {
+    for (const comment of ["/* b */", "/* b\n  */", "// b"]) {
+      const ast = recast.parse(
+        "switch (x) {\ncase 1: // one\n  a(); " + comment + "\n}",
+        { parser },
+      );
+      ast.program.body[0].cases[0].consequent = [];
+      const { code } = recast.prettyPrint(ast);
+      assert.ok(code.includes("case 1: // one" + eol), code);
+    }
+  });
+
   // Babel also lists this comment among the trailingComments of a().
   pit("can edit a leading comment and remove a statement", function () {
     const ast = recast.parse("a();\n\n// old\nb();\nc();", { parser });
