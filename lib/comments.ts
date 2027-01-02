@@ -9,6 +9,7 @@ import { Lines, concat } from "./lines";
 import {
   comparePos,
   fixFaultyLocations,
+  getParentExportDeclaration,
   isExportDeclaration,
   isEnumPart,
   isShorthandProperty,
@@ -37,6 +38,13 @@ const declarationLocs = new WeakMap<Node, Loc>();
 function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   if (!node) {
     return resultArray;
+  }
+
+  // The locations of a node with cached child nodes are fixed already. This
+  // function runs for every comment, so don't go through them again.
+  const cachedChildNodes = !resultArray && childNodesCache.get(node);
+  if (cachedChildNodes) {
+    return cachedChildNodes;
   }
 
   const declaration = getExportedDeclaration(node);
@@ -72,11 +80,6 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
       resultArray.splice(i + 1, 0, node);
       return resultArray;
     }
-  } else {
-    const childNodes = childNodesCache.get(node);
-    if (childNodes) {
-      return childNodes;
-    }
   }
 
   let names: string[];
@@ -85,7 +88,7 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   } else if (isObject.check(node)) {
     names = isEnumPart(node)
       ? ["id", "init", "members"]
-      : types.getFieldNames(node);
+      : types.getFieldNames(node).filter((name) => isEnumerable(node, name));
     if ((node as any).type === "FunctionTypeAnnotation") {
       // ast-types doesn't know the `this` parameter.
       names = [...names, "this"];
@@ -112,6 +115,12 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
   }
 
   return resultArray;
+}
+
+// The deprecated properties of typescript-eslint are not enumerable. They
+// return copies of nodes, and comments attached to those would be lost.
+function isEnumerable(node: object, name: string) {
+  return Object.prototype.propertyIsEnumerable.call(node, name);
 }
 
 function getExportedDeclaration(node: any) {
@@ -226,7 +235,10 @@ function findCommentsAloneInParens(comments: ParsedComment[], lines: Lines) {
 // Finds the call or function whose parentheses may hold the given comment.
 function getParensOwner(comment: ParsedComment) {
   const owner = comment.enclosingNode;
-  return n.Function.check(owner?.value) ? owner.value : owner;
+  return n.Function.check(owner?.value) ||
+    owner?.value?.type === "TSEmptyBodyFunctionExpression"
+    ? owner.value
+    : owner;
 }
 
 function getParensContents(owner: any) {
@@ -356,6 +368,11 @@ function canHaveModifiers(node: any) {
     case "ClassProperty":
     case "ClassPrivateProperty":
     case "ClassAccessorProperty":
+    case "PropertyDefinition":
+    case "AccessorProperty":
+    case "TSAbstractMethodDefinition":
+    case "TSAbstractPropertyDefinition":
+    case "TSAbstractAccessorProperty":
     case "TSDeclareMethod":
       return !node.computed;
     default:
@@ -492,6 +509,30 @@ function addTrailingComment(node: Node, comment: ParsedComment) {
   addCommentHelper(node, comment);
 }
 
+// Whether this is a comment on one of the children of a JSX element, where it
+// would be text without braces around it.
+function isBetweenJSXChildren(commentPath: FastPathInstance) {
+  const parent: any = commentPath.getParentNode();
+  return (
+    (n.JSXElement.check(parent) || n.JSXFragment.check(parent)) &&
+    isArray.check(parent.children) &&
+    parent.children.includes(commentPath.getNode())
+  );
+}
+
+function printJSXComment(commentPath: FastPathInstance, print: PrintFunction) {
+  const { type, value } = commentPath.getValue();
+  const lines = print(commentPath);
+  if (type !== "Line" && type !== "CommentLine") {
+    return concat(["{", lines, "}"]);
+  }
+  if (value.includes("*/")) {
+    return concat(["{", lines, "\n}"]);
+  }
+  const text = lines.slice({ line: 1, column: 2 }).trimRight();
+  return concat(["{/*", text, " */}"]);
+}
+
 function printLeadingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
@@ -501,7 +542,10 @@ function printLeadingComment(
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
-  const parts: (string | Lines)[] = [print(commentPath)];
+  const isInJSX = isBetweenJSXChildren(commentPath);
+  const parts: (string | Lines)[] = [
+    isInJSX ? printJSXComment(commentPath, print) : print(commentPath),
+  ];
 
   if (comment.trailing) {
     // When we print trailing comments as leading comments, we don't
@@ -515,8 +559,8 @@ function printLeadingComment(
 
     if (trailingSpace.length === 1) {
       // If the trailing space contains no newlines, then we want to
-      // preserve it exactly as we found it.
-      parts.push(trailingSpace);
+      // preserve it exactly as we found it. In JSX, it would be text.
+      if (!isInJSX) parts.push(trailingSpace);
     } else {
       // If the trailing space contains newlines, then replace it
       // with just that many newlines, with all other spaces removed.
@@ -532,30 +576,38 @@ function printLeadingComment(
 function printTrailingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
+  onNewLine: boolean,
 ) {
   const comment = commentPath.getValue();
   n.Comment.assert(comment);
 
   const loc = comment.loc;
   const lines = loc && loc.lines;
+  const isInJSX = isBetweenJSXChildren(commentPath);
   const parts: (string | Lines)[] = [];
 
   if (lines instanceof Lines) {
     const fromPos = lines.skipSpaces(loc.start, true) || lines.firstPos();
     const leadingSpace = lines.slice(fromPos, loc.start);
 
-    if (leadingSpace.length === 1) {
+    if (leadingSpace.length === 1 && !onNewLine) {
       // If the leading space contains no newlines, then we want to
-      // preserve it exactly as we found it.
-      parts.push(leadingSpace);
+      // preserve it exactly as we found it. In JSX, it would be text.
+      if (!isInJSX) parts.push(leadingSpace);
     } else {
       // If the leading space contains newlines, then replace it
-      // with just that many newlines, sans all other spaces.
-      parts.push(new Array(leadingSpace.length).join("\n"));
+      // with just that many newlines, sans all other spaces. After a
+      // //-style comment, there has to be at least one.
+      parts.push(new Array(Math.max(leadingSpace.length, 2)).join("\n"));
     }
+  } else if (onNewLine) {
+    // On the line of a //-style comment, this one would become a part of it.
+    parts.push("\n");
   }
 
-  parts.push(print(commentPath));
+  parts.push(
+    isInJSX ? printJSXComment(commentPath, print) : print(commentPath),
+  );
 
   return concat(parts);
 }
@@ -571,6 +623,19 @@ export function isInLoopHead(path: FastPathInstance) {
   );
 }
 
+// Whether this is a declaration that was not exported in the source. Its comments
+// belong around the whole export, as in `/* a */ export const b = 1`.
+export function isNewlyExported(path: FastPathInstance) {
+  const declaration = path.getValue();
+  const original = declaration?.original;
+  return (
+    !!getParentExportDeclaration(path) &&
+    n.Statement.check(declaration) &&
+    // The originals of exported declarations have no .loc, see fixFaultyLocations.
+    (!original || !!original.loc)
+  );
+}
+
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
@@ -582,7 +647,8 @@ export function printComments(
     (n.Node.check(value) || (value && isEnumPart(value))) &&
     types.getFieldValue(value, "comments");
 
-  if (!comments || comments.length === 0) {
+  // The comments of a newly exported declaration are printed in genericPrint.
+  if (!comments || comments.length === 0 || isNewlyExported(path)) {
     return innerLines;
   }
 
@@ -603,19 +669,19 @@ export function printComments(
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
-      let lines = printTrailingComment(commentPath, print);
-      if (isCase && !comment.loc) {
-        // A new comment goes on a line of its own.
-        lines = concat(["\n", lines]).indentTail(tabWidth);
-      } else if (
-        isCase &&
-        comment.loc.start.column !== value.loc?.start.column
-      ) {
-        // Below a case, a comment such as `// falls through` is indented like
-        // the statements of the case, unless it was on the level of the case.
-        lines = lines.indentTail(tabWidth);
-      }
-      trailingParts.push(lines);
+      // A new comment of a case goes on a line of its own.
+      const isNew = isCase && !comment.loc;
+      const lines = printTrailingComment(
+        commentPath,
+        print,
+        endsWithLineComment || isNew,
+      );
+      // Below a case, a comment such as `// falls through` is indented like the
+      // statements of the case, unless it was on the level of the case.
+      const isInCase =
+        isNew ||
+        (isCase && comment.loc.start.column !== value.loc?.start.column);
+      trailingParts.push(isInCase ? lines.indentTail(tabWidth) : lines);
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");

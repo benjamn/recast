@@ -142,6 +142,7 @@ const PRIMARY_TYPES = [
   "NullLiteral",
   "ObjectExpression",
   "ParenthesizedExpression",
+  "PrivateIdentifier",
   "PrivateName",
   "RecordExpression",
   "RegExpLiteral",
@@ -378,9 +379,11 @@ function requiredTypeLevel(parent: any, name: any): number {
 
 // Does the operand bind too loosely for its immediate position?
 function bindsTooLoosely(node: any, parent: any, name: any): boolean {
-  // The minimal pipeline proposal rejects `a |> await b`.
+  // The minimal pipeline proposal rejects `a |> await b`. A bare F# `await`
+  // has no argument and takes no parentheses: Babel 8 rejects `a |> (await)`.
   if (
     node.type === "AwaitExpression" &&
+    node.argument &&
     parent.operator === "|>" &&
     name === "right"
   ) {
@@ -1478,6 +1481,10 @@ export function endsWithUnsafeBareNew(path: FastPathInstance): boolean {
 }
 
 function endsWithTypeName(type: any): boolean {
+  if (keepsParens(type)) {
+    return false;
+  }
+
   switch (type.type) {
     case "TSTypeAnnotation":
     case "TSTypeOperator":
@@ -1501,6 +1508,7 @@ function endsWithTypeName(type: any): boolean {
     case "TSLiteralType":
     case "TSMappedType":
     case "TSParenthesizedType":
+    case "TSTemplateLiteralType":
     case "TSThisType":
     case "TSTupleType":
     case "TSTypeLiteral":

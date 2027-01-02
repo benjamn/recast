@@ -149,13 +149,14 @@ const stringTypes = [
 ];
 
 // Whether a string literal spans several lines, which takes a line continuation
-// or, since ES2019, an unescaped U+2028 or U+2029.
+// or, since ES2019, an unescaped U+2028 or U+2029. The string of a JSX attribute
+// can hold any line break.
 function isMultilineString(node: any) {
   if (!stringTypes.includes(node.type)) {
     return false;
   }
   const raw = node.extra?.raw ?? node.raw;
-  return typeof raw === "string" && /\\[\r\n]|[\u2028\u2029]/.test(raw);
+  return typeof raw === "string" && /[\r\n\u2028\u2029]/.test(raw);
 }
 
 // A line break with the spaces after it, an escape sequence, or other text.
@@ -246,7 +247,10 @@ function restoreStringWhitespace(node: any, lines: Lines) {
   );
 
   const newRaw = raw[0] + restored.raw + raw[raw.length - 1];
-  const value = isDirective ? restored.raw : restored.cooked;
+  // A JSX attribute without entities has its raw text as the value, backslashes
+  // included. In other strings, the line continuation makes the two differ.
+  const isRawValue = isDirective || node.value === raw.slice(1, -1);
+  const value = isRawValue ? restored.raw : restored.cooked;
   if (value !== null) {
     node.value = value;
   }
@@ -303,7 +307,8 @@ const originalProperty: PropertyDescriptor = {
 // Whether the node is a method, getter or setter with its function in .value.
 function isMethodWithValue(node: any) {
   return (
-    n.FunctionExpression.check(node.value) &&
+    (n.FunctionExpression.check(node.value) ||
+      node.value?.type === "TSEmptyBodyFunctionExpression") &&
     (n.MethodDefinition.check(node) ||
       (n.Property.check(node) &&
         (node.method || node.kind === "get" || node.kind === "set")))

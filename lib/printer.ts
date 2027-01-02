@@ -1,6 +1,6 @@
 import invariant from "tiny-invariant";
 import * as types from "ast-types";
-import { isInLoopHead, printComments } from "./comments";
+import { isInLoopHead, isNewlyExported, printComments } from "./comments";
 import FastPath, { FastPathInstance } from "./fast-path";
 import {
   concat,
@@ -35,7 +35,14 @@ export interface PrintOptions {
   addClauseSemicolon?: boolean;
 }
 
-export type PrintFunction = (path: FastPathInstance) => Lines;
+export interface PrintFunction {
+  (path: FastPathInstance): Lines;
+  // The caller can omit the comments of a node to print them separately.
+  (
+    path: FastPathInstance,
+    options: Pick<PrintOptions, "includeComments">,
+  ): Lines;
+}
 
 export type ReprintFunction = (
   path: FastPathInstance,
@@ -137,7 +144,16 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     overrides: PrintOptions,
   ): PrintFunction {
     options = Object.assign({}, options, overrides);
-    return (path) => print(path, options);
+    return (
+      path: FastPathInstance,
+      { includeComments = options.includeComments }: PrintOptions = {},
+    ) =>
+      print(
+        path,
+        includeComments === options.includeComments
+          ? options
+          : Object.assign({}, options, { includeComments }),
+      );
   }
 
   function print(path: FastPathInstance, options?: PrintOptions): Lines {
@@ -233,24 +249,27 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     // Print the entire AST generically.
-    function printGenerically(path: FastPathInstance): Lines {
-      return printComments(
-        path,
-        (path) => {
-          rememberSource(path);
+    function printGenerically(
+      path: FastPathInstance,
+      { includeComments = true }: PrintOptions = {},
+    ): Lines {
+      const printWithoutComments = (path: FastPathInstance) => {
+        rememberSource(path);
 
-          return genericPrint(
-            path,
-            config,
-            {
-              includeComments: true,
-              avoidRootParens: false,
-            },
-            printGenerically,
-          );
-        },
-        config.tabWidth,
-      );
+        return genericPrint(
+          path,
+          config,
+          {
+            includeComments: true,
+            avoidRootParens: false,
+          },
+          printGenerically,
+        );
+      };
+
+      return includeComments
+        ? printComments(path, printWithoutComments, config.tabWidth)
+        : printWithoutComments(path);
     }
 
     const path = FastPath.from(ast);
@@ -314,7 +333,15 @@ function genericPrint(
     parts.push(")".repeat(pairs));
   }
 
-  return concat(parts);
+  const lines = concat(parts);
+  const { declaration } = node;
+  if (declaration && path.call(isNewlyExported, "declaration")) {
+    return printComments(FastPath.from(declaration), (path) =>
+      path.getValue() === declaration ? lines : printPath(path),
+    );
+  }
+
+  return lines;
 }
 
 // Note that the `options` parameter of this function is what other
@@ -476,6 +503,7 @@ function genericPrintNoParens(
     case "FunctionDeclaration":
     case "FunctionExpression":
     case "TSDeclareFunction":
+    case "TSEmptyBodyFunctionExpression":
       if (n.declare) {
         parts.push("declare ");
       }
@@ -549,6 +577,7 @@ function genericPrintNoParens(
     }
 
     case "MethodDefinition":
+    case "TSAbstractMethodDefinition":
       return printMethod(path, options, print);
 
     case "YieldExpression":
@@ -1038,6 +1067,9 @@ function genericPrintNoParens(
 
     case "PrivateName":
       return concat(["#", path.call(print, "id")]);
+
+    case "PrivateIdentifier": // ESTree
+      return fromString("#" + n.name, options);
 
     case "Decorator":
       return concat(["@", path.call(print, "expression")]);
@@ -1662,9 +1694,13 @@ function genericPrintNoParens(
     case "ClassProperty":
     case "ClassPrivateProperty":
     case "ClassAccessorProperty":
+    case "PropertyDefinition": // ESTree
+    case "AccessorProperty":
+    case "TSAbstractPropertyDefinition":
+    case "TSAbstractAccessorProperty":
       parts.push(...printClassMemberModifiers(n));
 
-      if (n.type === "ClassAccessorProperty") {
+      if (n.type.endsWith("AccessorProperty")) {
         parts.push("accessor ");
       }
 
@@ -1760,8 +1796,12 @@ function genericPrintNoParens(
     case "TemplateElement":
       return fromVerbatimString(n.value.raw);
 
-    case "TemplateLiteral": {
-      const expressions = path.map(print, "expressions");
+    case "TemplateLiteral":
+    case "TSTemplateLiteralType": {
+      const expressions = path.map(
+        print,
+        n.type === "TemplateLiteral" ? "expressions" : "types",
+      );
       parts.push("`");
 
       path.each(function (childPath) {
@@ -1778,12 +1818,11 @@ function genericPrintNoParens(
     }
 
     case "TaggedTemplateExpression":
-      parts.push(path.call(print, "tag"));
-      if (n.typeParameters) {
-        parts.push(path.call(print, "typeParameters"));
-      }
-      parts.push(path.call(print, "quasi"));
-      return concat(parts);
+      return concat([
+        path.call(print, "tag"),
+        printTypeArguments(path, print),
+        path.call(print, "quasi"),
+      ]);
 
     // These types are unprintable because they serve as abstract
     // supertypes for other (printable) types.
@@ -2149,7 +2188,7 @@ function genericPrintNoParens(
       return fromString("number", options);
 
     case "ObjectTypeCallProperty":
-      return path.call(print, "value");
+      return concat([n.static ? "static " : "", path.call(print, "value")]);
 
     case "ObjectTypeIndexer":
       if (n.static) {
@@ -2169,6 +2208,7 @@ function genericPrintNoParens(
     case "ObjectTypeProperty":
       return concat([
         n.static ? "static " : "",
+        n.proto ? "proto " : "",
         n.kind === "get" || n.kind === "set" ? n.kind + " " : "",
         printVariance(path, print),
         path.call(print, "key"),
@@ -2437,7 +2477,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ") => ",
-        path.call(print, "typeAnnotation", "typeAnnotation"),
+        path.call(print, getReturnTypeName(n), "typeAnnotation"),
       ]);
 
     case "TSConstructorType":
@@ -2447,7 +2487,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ") => ",
-        path.call(print, "typeAnnotation", "typeAnnotation"),
+        path.call(print, getReturnTypeName(n), "typeAnnotation"),
       ]);
 
     case "TSMappedType": {
@@ -2462,7 +2502,13 @@ function genericPrintNoParens(
       parts.push(
         readonly,
         "[",
-        path.call(print, "typeParameter"),
+        n.key
+          ? concat([
+              path.call(print, "key"),
+              " in ",
+              path.call(print, "constraint"),
+            ])
+          : path.call(print, "typeParameter"),
         n.nameType ? concat([" as ", path.call(print, "nameType")]) : "",
         "]",
         optional,
@@ -2514,22 +2560,12 @@ function genericPrintNoParens(
         path.call(print, "typeAnnotation"),
       ]);
 
-    case "TSTypeLiteral": {
-      const members = fromString("\n").join(
-        path.map(print, "members").map((member: Lines) => {
-          if (lastNonSpaceCharacter(member) !== ";") {
-            return member.concat(";");
-          }
-          return member;
-        }),
-      );
-
+    case "TSTypeLiteral":
       return printBracedBody(
         printDanglingComments(path, print),
-        members,
+        printTypeMembers(path, "members", options, print),
         options,
       );
-    }
 
     case "TSEnumMember":
       parts.push(path.call(print, "id"));
@@ -2542,7 +2578,7 @@ function genericPrintNoParens(
       return concat([
         "typeof ",
         path.call(print, "exprName"),
-        path.call(print, "typeParameters"),
+        printTypeArguments(path, print),
       ]);
 
     case "TSParameterProperty":
@@ -2573,7 +2609,7 @@ function genericPrintNoParens(
     case "TSTypeReference":
       return concat([
         path.call(print, "typeName"),
-        path.call(print, "typeParameters"),
+        printTypeArguments(path, print),
       ]);
 
     case "TSQualifiedName":
@@ -2661,7 +2697,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ")",
-        path.call(print, "typeAnnotation"),
+        path.call(print, getReturnTypeName(n)),
       );
 
       return concat(parts);
@@ -2688,7 +2724,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ")",
-        path.call(print, "typeAnnotation"),
+        path.call(print, getReturnTypeName(n)),
       ]);
 
     case "TSConstructSignatureDeclaration":
@@ -2702,7 +2738,7 @@ function genericPrintNoParens(
         "(",
         printFunctionParams(path, options, print),
         ")",
-        path.call(print, "typeAnnotation"),
+        path.call(print, getReturnTypeName(n)),
       );
 
       return concat(parts);
@@ -2796,6 +2832,11 @@ function genericPrintNoParens(
         path.call(print, "id"),
       );
 
+      if (n.body) {
+        parts.push(" ", path.call(print, "body"));
+        return concat(parts);
+      }
+
       const memberLines = fromString(",\n").join(path.map(print, "members"));
 
       if (memberLines.isEmpty()) {
@@ -2807,30 +2848,31 @@ function genericPrintNoParens(
       return concat(parts);
     }
 
-    case "TSExpressionWithTypeArguments":
-      return concat([
-        path.call(print, "expression"),
-        path.call(print, "typeParameters"),
-      ]);
-
-    case "TSInterfaceBody": {
-      const lines = fromString("\n").join(
-        path.map(print, "body").map((element: Lines) => {
-          if (lastNonSpaceCharacter(element) !== ";") {
-            return element.concat(";");
-          }
-          return element;
-        }),
-      );
+    case "TSEnumBody":
       return printBracedBody(
         printDanglingComments(path, print),
-        lines,
+        fromString(",\n").join(path.map(print, "members")),
         options,
       );
-    }
+
+    case "TSExpressionWithTypeArguments":
+    case "TSClassImplements":
+    case "TSInterfaceHeritage":
+    case "TSInstantiationExpression":
+      return concat([
+        path.call(print, "expression"),
+        printTypeArguments(path, print),
+      ]);
+
+    case "TSInterfaceBody":
+      return printBracedBody(
+        printDanglingComments(path, print),
+        printTypeMembers(path, "body", options, print),
+        options,
+      );
 
     case "TSImportType":
-      parts.push("import(", path.call(print, "argument"));
+      parts.push("import(", path.call(print, n.source ? "source" : "argument"));
 
       if (n.options) {
         parts.push(", ", path.call(print, "options"));
@@ -2842,9 +2884,7 @@ function genericPrintNoParens(
         parts.push(".", path.call(print, "qualifier"));
       }
 
-      if (n.typeParameters) {
-        parts.push(path.call(print, "typeParameters"));
-      }
+      parts.push(printTypeArguments(path, print));
 
       return concat(parts);
 
@@ -2873,7 +2913,8 @@ function genericPrintNoParens(
           parts.push("declare ");
         }
 
-        if (!n.global) {
+        // Babel 8 has a .kind of "global" instead of .global.
+        if (!n.global && n.kind !== "global") {
           const isExternal =
             n.id.type === "StringLiteral" ||
             (n.id.type === "Literal" && typeof n.id.value === "string");
@@ -2929,15 +2970,6 @@ function genericPrintNoParens(
       );
     }
 
-    case "TSInstantiationExpression": {
-      parts.push(
-        path.call(print, "expression"),
-        path.call(print, "typeParameters"),
-      );
-
-      return concat(parts);
-    }
-
     // https://github.com/babel/babel/pull/10148
     case "V8IntrinsicIdentifier":
       return concat(["%", path.call(print, "name")]);
@@ -2981,6 +3013,44 @@ function genericPrintNoParens(
       debugger;
       throw new Error("unknown type: " + JSON.stringify(n.type));
   }
+}
+
+// Prints the members of an interface or a type literal, each one followed by
+// a separator.
+function printTypeMembers(
+  path: FastPathInstance,
+  name: "body" | "members",
+  options: NormalizedOptions,
+  print: PrintFunction,
+): Lines {
+  // Keep commas if the original source uses them.
+  const usesCommas = path.getValue()[name].some(({ loc }: any) => {
+    const next =
+      options.reuseWhitespace && loc?.lines && loc.lines.skipSpaces(loc.end);
+    return next && loc.lines.charAt(next) === ",";
+  });
+  const separator = usesCommas ? "," : ";";
+
+  return fromString("\n").join(
+    path.map((memberPath: FastPathInstance) => {
+      const member = memberPath.getValue();
+      return printComments(memberPath, (path: FastPathInstance) => {
+        const lines = print(path, { includeComments: false });
+        // The separator goes in front of any trailing comments.
+        return path.getValue() === member
+          ? trimSeparator(lines).concat(separator)
+          : lines;
+      });
+    }, name),
+  );
+}
+
+// An index signature that was moved here from a class still has its semicolon.
+function trimSeparator(lines: Lines) {
+  const end = lines.lastPos();
+  return lines.prevPos(end) && /[,;]/.test(lines.charAt(end))
+    ? lines.slice(lines.firstPos(), end)
+    : lines;
 }
 
 // Prints `{}` when there is nothing inside, and otherwise puts any
@@ -3310,7 +3380,8 @@ function printClassMemberModifiers(node: any): string[] {
     parts.push("static ");
   }
 
-  if (node.abstract) {
+  // typescript-eslint has separate types for abstract members.
+  if (node.abstract || node.type.startsWith("TSAbstract")) {
     parts.push("abstract ");
   }
 
@@ -3335,7 +3406,10 @@ function printMethod(
   const parts = [];
 
   let nodeValue = node.value;
-  if (!namedTypes.FunctionExpression.check(nodeValue)) {
+  if (
+    !namedTypes.FunctionExpression.check(nodeValue) &&
+    nodeValue?.type !== "TSEmptyBodyFunctionExpression"
+  ) {
     nodeValue = node;
   }
 
@@ -3448,6 +3522,21 @@ function printArgumentsList(
   }
 
   return concat(["(", joined, ")"]);
+}
+
+// Babel 8 and typescript-eslint call the type arguments of TypeScript nodes
+// .typeArguments, and Babel 7 calls them .typeParameters.
+function printTypeArguments(path: FastPathInstance, print: PrintFunction) {
+  return concat([
+    path.call(print, "typeParameters"),
+    path.call(print, "typeArguments"),
+  ]);
+}
+
+// Babel 8 and typescript-eslint call the return type of TypeScript function
+// types and signatures .returnType, and Babel 7 calls it .typeAnnotation.
+function getReturnTypeName(node: any) {
+  return node.returnType ? "returnType" : "typeAnnotation";
 }
 
 function printFunctionParams(
@@ -3677,6 +3766,8 @@ function printExportDeclaration(
       decl.declaration &&
       (decl.declaration.type === "FunctionDeclaration" ||
         decl.declaration.type === "ClassDeclaration" ||
+        decl.declaration.type === "DeclareClass" ||
+        decl.declaration.type === "InterfaceDeclaration" ||
         decl.declaration.type === "TSModuleDeclaration" ||
         decl.declaration.type === "TSInterfaceDeclaration" ||
         decl.declaration.type === "EnumDeclaration" ||

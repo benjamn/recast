@@ -435,6 +435,10 @@ describe("type syntax", function () {
     "declare class C { static make(): C }",
     "declare class C { static make: () => C }",
     "declare class C { static instance: C }",
+    "declare class C { static (a: A): C }",
+    "declare class C { static <T>(a: T): C }",
+    "declare class C { proto p: A }",
+    "declare class C { proto +p: A }",
     "declare class C { [[slot]]: any }",
     "declare class C { [[slot]]?: any }",
     "declare class C { [[slot]](arg: any): any }",
@@ -443,6 +447,30 @@ describe("type syntax", function () {
   ].forEach((source) => {
     it(`prints ${source}`, () => {
       check(source, flowParserParseOptions);
+    });
+  });
+
+  Object.entries({
+    babel: require("../parsers/babel"),
+    "flow-parser": require("flow-parser"),
+  }).forEach(([name, parser]) => {
+    [
+      "static (a: A): C",
+      "static <T>(a: T): C",
+      "proto p: A",
+      "proto +p: A",
+    ].forEach((member) => {
+      it(`[${name}] reprints ${member} in a declared class`, () => {
+        const source = `declare class C { ${member} }`;
+        const ast = parse(source, { parser });
+        assert.strictEqual(printer.printGenerically(ast).code, source);
+
+        // A member without its original is printed again in the old class.
+        const { callProperties, properties } = ast.program.body[0].body;
+        const members = callProperties.length ? callProperties : properties;
+        members[0] = { ...members[0], original: null, loc: null };
+        assert.strictEqual(new Printer().print(ast).code, source);
+      });
     });
   });
 
@@ -1072,6 +1100,9 @@ describe("type syntax", function () {
     "declare export opaque type A: string;",
     "declare export var a: string;",
     "declare export const a: string;",
+    "declare export class A { m(): void }",
+    "declare export interface A { m(): void }",
+    "export interface A { m(): void }",
     "declare opaque type A;",
     "declare type A = string;",
     "declare var a: string;",
@@ -1084,6 +1115,17 @@ describe("type syntax", function () {
       const ast = parse(source, flowParserParseOptions);
       assert.strictEqual(printer.printGenerically(ast).code, source);
     });
+  });
+
+  // Babel fails on a `;` between the declarations of a module.
+  it("prints an exported class and interface of a declared module", () => {
+    const source = [
+      "declare module 'm' {",
+      "  declare export class A {}",
+      "  declare export interface B {}",
+      "}",
+    ].join(eol);
+    check(source, { parser: require("../parsers/flow") });
   });
 
   describe("type arguments in fields used by newer parsers", () => {

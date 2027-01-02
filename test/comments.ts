@@ -1092,6 +1092,65 @@ function runTestsForParser(parserId: any) {
     );
   });
 
+  pit("keeps the comments of a declaration outside a new export", function () {
+    const exportNamed = (node: any) => b.exportNamedDeclaration(node);
+    const exportDefault = (node: any) => b.exportDefaultDeclaration(node);
+
+    [
+      [
+        exportNamed,
+        ["/**", " * Adds.", " */", "function add(a, b) {}"],
+        ["/**", " * Adds.", " */", "export function add(a, b) {}"],
+      ],
+      [
+        exportNamed,
+        ["// a", "const b = 1; // c"],
+        ["// a", "export const b = 1; // c"],
+      ],
+      [
+        exportNamed,
+        ["/* a */ const b = 1; /* c */"],
+        ["/* a */ export const b = 1; /* c */"],
+      ],
+      [
+        exportDefault,
+        ["// a", "class B {} // c"],
+        ["// a", "export default class B {} // c"],
+      ],
+      // These comments were after the export keyword before.
+      [
+        ({ declaration }: any) => exportNamed(declaration),
+        ["export default /* a */ function b() {}"],
+        ["export /* a */ function b() {}"],
+      ],
+    ].forEach(function ([edit, source, expected]: any) {
+      const ast = recast.parse(source.join(eol), { parser });
+      ast.program.body[0] = edit(ast.program.body[0]);
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+      assert.strictEqual(
+        recast.prettyPrint(ast, { tabWidth: 2 }).code,
+        expected.join(eol),
+      );
+    });
+  });
+
+  pit("prints the comments of a new declaration in an export", function () {
+    const ast = recast.parse(["// a", "export default b;"].join(eol), {
+      parser,
+    });
+    const declaration = b.functionDeclaration(
+      b.identifier("c"),
+      [],
+      b.blockStatement([]),
+    );
+    declaration.comments = [b.commentLine(" d", true, false)];
+    ast.program.body[0].declaration = declaration;
+    assert.strictEqual(
+      recast.print(ast).code,
+      ["// a", "// d", "export default function c() {}"].join(eol),
+    );
+  });
+
   pit("can add a property to an exported object with a comment", function () {
     const ast = recast.parse("export default {" + eol + "  // a" + eol + "};", {
       parser,
@@ -1457,6 +1516,35 @@ function runTestsForParser(parserId: any) {
     ast.program.body[0].comments[0].value = " new";
     ast.program.body.push(b.expressionStatement(b.identifier("c")));
     assert.strictEqual(recast.print(ast).code, "a(); // new\nb();\nc;");
+  });
+
+  pit("puts a comment added after a // comment on a new line", function () {
+    [
+      [b.commentLine(" two", false, true), "// two"],
+      [b.commentBlock(" two ", false, true), "/* two */"],
+    ].forEach(([comment, printed]: any) => {
+      const code = ["function f() {", "  a(); // one", "  b();", "}"];
+      const ast = recast.parse(code.join(eol), { parser });
+      ast.program.body[0].body.body[0].comments.push(comment);
+      code.splice(2, 0, "  " + printed);
+      assert.strictEqual(recast.print(ast).code, code.join(eol));
+    });
+  });
+
+  pit("puts a comment moved after a // comment on a new line", function () {
+    ["/* two */", "// two"].forEach((printed) => {
+      const code = [
+        "function f() {",
+        "  a(); // one",
+        "  b(); " + printed,
+        "}",
+      ];
+      const ast = recast.parse(code.join(eol), { parser });
+      const [a, b] = ast.program.body[0].body.body;
+      a.comments.push(...b.comments.splice(0));
+      code.splice(2, 1, "  " + printed, "  b();");
+      assert.strictEqual(recast.print(ast).code, code.join(eol));
+    });
   });
 
   // Babel also lists this comment among the trailingComments of a().
@@ -2104,7 +2192,8 @@ function runTestsForParser(parserId: any) {
       const ast = recast.parse("var x; export { x }; z();", { parser });
       ast.program.body[1] = b.exportNamedDeclaration(node);
       const { code } = recast.print(ast, { lineTerminator: "\n" });
-      assert.ok(/\/\/ why(\/\* o \*\/)?;?\nz\(\);$/.test(code), code);
+      // A comment after the // comment starts a line of its own.
+      assert.ok(/\/\/ why(;?\n|\n\/\* o \*\/;? ?)z\(\);$/.test(code), code);
     }
 
     const statement = b.expressionStatement(b.identifier("w"));
@@ -2188,13 +2277,6 @@ function runTestsForParser(parserId: any) {
     for (const [comments, expected] of [
       [[b.commentLine("\twhy", false, true)], "//    why"],
       [[b.commentLine("  \twhy", false, true)], "//    why"],
-      [
-        [
-          b.commentLine(" why", false, true),
-          b.commentBlock(" o ", false, true),
-        ],
-        "// why/* o */",
-      ],
     ] as const) {
       const ast = recast.parse("if (x) { y() }", { parser });
       ast.program.body[0].consequent.body[0].comments = comments;
@@ -2204,6 +2286,15 @@ function runTestsForParser(parserId: any) {
       });
       assert.strictEqual(code, "if (x) { y();" + expected + "\n}");
     }
+
+    // The block comment starts a line of its own, so the } can follow it.
+    const ast = recast.parse("if (x) { y() }", { parser });
+    ast.program.body[0].consequent.body[0].comments = [
+      b.commentLine(" why", false, true),
+      b.commentBlock(" o ", false, true),
+    ];
+    const { code } = recast.print(ast, { lineTerminator: "\n" });
+    assert.ok(/^if \(x\) \{ y\(\);\/\/ why\n\/\* o \*\/ ?\}$/.test(code), code);
   });
 
   pit("prints a statement alone after adding a line comment", function () {

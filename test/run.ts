@@ -1,4 +1,7 @@
 import "./babel";
+import "./babel-options";
+import "./babel8";
+import "./estree";
 import "./comments";
 import "./cli";
 import "./ecmascript";
