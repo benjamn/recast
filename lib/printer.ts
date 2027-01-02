@@ -35,7 +35,14 @@ export interface PrintOptions {
   addClauseSemicolon?: boolean;
 }
 
-export type PrintFunction = (path: FastPathInstance) => Lines;
+export interface PrintFunction {
+  (path: FastPathInstance): Lines;
+  // The caller can omit the comments of a node to print them separately.
+  (
+    path: FastPathInstance,
+    options: Pick<PrintOptions, "includeComments">,
+  ): Lines;
+}
 
 export type ReprintFunction = (
   path: FastPathInstance,
@@ -137,7 +144,16 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     overrides: PrintOptions,
   ): PrintFunction {
     options = Object.assign({}, options, overrides);
-    return (path) => print(path, options);
+    return (
+      path: FastPathInstance,
+      { includeComments = options.includeComments }: PrintOptions = {},
+    ) =>
+      print(
+        path,
+        includeComments === options.includeComments
+          ? options
+          : Object.assign({}, options, { includeComments }),
+      );
   }
 
   function print(path: FastPathInstance, options?: PrintOptions): Lines {
@@ -232,8 +248,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
     }
 
     // Print the entire AST generically.
-    function printGenerically(path: FastPathInstance): Lines {
-      return printComments(path, (path) => {
+    function printGenerically(
+      path: FastPathInstance,
+      { includeComments = true }: PrintOptions = {},
+    ): Lines {
+      const printWithoutComments = (path: FastPathInstance) => {
         rememberSource(path);
 
         return genericPrint(
@@ -245,7 +264,11 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
           },
           printGenerically,
         );
-      });
+      };
+
+      return includeComments
+        ? printComments(path, printWithoutComments)
+        : printWithoutComments(path);
     }
 
     const path = FastPath.from(ast);
@@ -2536,22 +2559,12 @@ function genericPrintNoParens(
         path.call(print, "typeAnnotation"),
       ]);
 
-    case "TSTypeLiteral": {
-      const members = fromString("\n").join(
-        path.map(print, "members").map((member: Lines) => {
-          if (lastNonSpaceCharacter(member) !== ";") {
-            return member.concat(";");
-          }
-          return member;
-        }),
-      );
-
+    case "TSTypeLiteral":
       return printBracedBody(
         printDanglingComments(path, print),
-        members,
+        printTypeMembers(path, "members", options, print),
         options,
       );
-    }
 
     case "TSEnumMember":
       parts.push(path.call(print, "id"));
@@ -2850,21 +2863,12 @@ function genericPrintNoParens(
         printTypeArguments(path, print),
       ]);
 
-    case "TSInterfaceBody": {
-      const lines = fromString("\n").join(
-        path.map(print, "body").map((element: Lines) => {
-          if (lastNonSpaceCharacter(element) !== ";") {
-            return element.concat(";");
-          }
-          return element;
-        }),
-      );
+    case "TSInterfaceBody":
       return printBracedBody(
         printDanglingComments(path, print),
-        lines,
+        printTypeMembers(path, "body", options, print),
         options,
       );
-    }
 
     case "TSImportType":
       parts.push("import(", path.call(print, n.source ? "source" : "argument"));
@@ -3008,6 +3012,44 @@ function genericPrintNoParens(
       debugger;
       throw new Error("unknown type: " + JSON.stringify(n.type));
   }
+}
+
+// Prints the members of an interface or a type literal, each one followed by
+// a separator.
+function printTypeMembers(
+  path: FastPathInstance,
+  name: "body" | "members",
+  options: NormalizedOptions,
+  print: PrintFunction,
+): Lines {
+  // Keep commas if the original source uses them.
+  const usesCommas = path.getValue()[name].some(({ loc }: any) => {
+    const next =
+      options.reuseWhitespace && loc?.lines && loc.lines.skipSpaces(loc.end);
+    return next && loc.lines.charAt(next) === ",";
+  });
+  const separator = usesCommas ? "," : ";";
+
+  return fromString("\n").join(
+    path.map((memberPath: FastPathInstance) => {
+      const member = memberPath.getValue();
+      return printComments(memberPath, (path: FastPathInstance) => {
+        const lines = print(path, { includeComments: false });
+        // The separator goes in front of any trailing comments.
+        return path.getValue() === member
+          ? trimSeparator(lines).concat(separator)
+          : lines;
+      });
+    }, name),
+  );
+}
+
+// An index signature that was moved here from a class still has its semicolon.
+function trimSeparator(lines: Lines) {
+  const end = lines.lastPos();
+  return lines.prevPos(end) && /[,;]/.test(lines.charAt(end))
+    ? lines.slice(lines.firstPos(), end)
+    : lines;
 }
 
 // Prints `{}` when there is nothing inside, and otherwise puts any

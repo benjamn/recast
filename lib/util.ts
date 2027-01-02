@@ -393,18 +393,15 @@ export function fixFaultyLocations(node: any, lines: Lines) {
       start = specifierLoc ? specifierLoc.end : start;
     });
   } else if (node.type === "ObjectTypeProperty") {
-    const loc = node.loc;
-    let end = loc && loc.end;
-    if (end) {
-      end = copyPos(end);
-      if (lines.prevPos(end) && lines.charAt(end) === ",") {
-        // Some parsers accidentally include trailing commas in the
-        // .loc.end information for ObjectTypeProperty nodes.
-        if ((end = lines.skipSpaces(end, true, true))) {
-          loc.end = end;
-        }
-      }
-    }
+    // Some parsers accidentally include trailing commas in the .loc.end
+    // information for ObjectTypeProperty nodes.
+    excludeSeparator(loc, lines);
+  } else if (node.type === "TSInterfaceBody") {
+    // TypeScript parsers include the separator after a member in the .loc
+    // of that member.
+    node.body.forEach((member: any) => excludeSeparator(member.loc, lines));
+  } else if (node.type === "TSTypeLiteral") {
+    node.members.forEach((member: any) => excludeSeparator(member.loc, lines));
   } else if (node.type === "FunctionTypeAnnotation") {
     // Babel includes the token after a parameter without a name in its .loc,
     // such as the arrow in `A => B`. The `this` parameter has no name either,
@@ -416,6 +413,22 @@ export function fixFaultyLocations(node: any, lines: Lines) {
         param.loc.end = copyPos(typeLoc.end);
       }
     });
+  }
+}
+
+function excludeSeparator(loc: any, lines: Lines) {
+  if (!loc) {
+    return;
+  }
+
+  const separator = copyPos(loc.end);
+  if (lines.prevPos(separator) && /[,;]/.test(lines.charAt(separator))) {
+    const end = lines.skipSpaces(separator, true);
+    if (end) {
+      // Keep the line break before a separator on its own line, because there
+      // may be a line comment in front of it.
+      loc.end = end.line === separator.line ? end : separator;
+    }
   }
 }
 

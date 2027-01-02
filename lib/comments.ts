@@ -40,6 +40,13 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
     return resultArray;
   }
 
+  // The locations of a node with cached child nodes are fixed already. This
+  // function runs for every comment, so don't go through them again.
+  const cachedChildNodes = !resultArray && childNodesCache.get(node);
+  if (cachedChildNodes) {
+    return cachedChildNodes;
+  }
+
   const declaration = getExportedDeclaration(node);
   if (declaration?.loc) {
     declarationLocs.set(declaration, declaration.loc);
@@ -72,11 +79,6 @@ function getSortedChildNodes(node: Node, lines: Lines, resultArray?: Node[]) {
       }
       resultArray.splice(i + 1, 0, node);
       return resultArray;
-    }
-  } else {
-    const childNodes = childNodesCache.get(node);
-    if (childNodes) {
-      return childNodes;
     }
   }
 
