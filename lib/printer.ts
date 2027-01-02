@@ -1551,9 +1551,10 @@ function genericPrintNoParens(
             namedTypes.Literal.check(child) &&
             typeof child.value === "string"
           ) {
-            const text =
+            const rawText =
               (namedTypes.JSXText.check(child) && getUnchangedRaw(child)) ||
               child.value;
+            const text = rawText.replace(/\r\n?/g, "\n");
             // Unlike \s, JSX doesn't count characters such as the non-breaking
             // space as whitespace.
             if (/[^ \t\r\n]/.test(text)) {
@@ -4003,16 +4004,16 @@ function jsxAttributeStr(path: any, options: any) {
   let str: string = raw?.slice(1, -1) ?? node.value.replace(/&/g, "&amp;");
   // The parser sees expanded indentation. Recover literal whitespace from the source.
   const loc = node.original?.loc;
-  if (raw && loc?.lines && raw.includes("\n")) {
+  if (raw && loc?.lines && /[\r\n]/.test(raw)) {
     // Esprima reports multiline JSX strings as ending on the first line.
-    const parts = raw.split("\n");
+    const parts = raw.split(/\r\n?|\n/);
     const end = {
       line: loc.start.line + parts.length - 1,
       column: parts[parts.length - 1].length,
     };
     if (end.line <= loc.lines.length) {
       const source = loc.lines.sliceString(loc.start, end, {
-        lineTerminator: "\n",
+        lineTerminator: loc.lines.lineTerminator ?? "\n",
       });
       if (
         /[^\S \n]/.test(source) &&
@@ -4025,6 +4026,8 @@ function jsxAttributeStr(path: any, options: any) {
   }
   // Lines can change line endings and indentation. Keep ordinary line
   // breaks in raw source, but preserve every character in new values.
+  // Escaping only CR leaves a bare LF that Lines can expand to CRLF again.
+  str = str.replace(/\r\n/g, "&#13;&#10;");
   const whitespace = raw ? /\n(?=[^\S ])|[^\S \n]/g : /[^\S ]/g;
   str = str.replace(whitespace, (ch) => "&#" + ch.charCodeAt(0) + ";");
   const doubles = str.split('"').length;

@@ -315,6 +315,14 @@ describe("should preserve significant whitespace around JSX expressions", functi
     );
   });
 
+  it("strips carriage return indentation from JSX text", function () {
+    const ast = parse("<b>\rone\r</b>", {
+      parser: require("../parsers/babel"),
+    });
+    const lf = new Printer({ lineTerminator: "\n" });
+    assert.strictEqual(lf.printGenerically(ast).code, "<b>one\n</b>;");
+  });
+
   it("still strips indentation whitespace containing a newline", function () {
     // A JSXText child whose leading whitespace contains a newline is source
     // indentation and should continue to be stripped entirely.
@@ -567,6 +575,13 @@ for (const { title, parser } of [
       }
 
       check(printer.printGenerically(ast).code, "one\n\ttwo");
+      for (const text of ["one\r\ttwo", "one\r\n\ttwo"]) {
+        const { ast } = parseElement('<b title="' + text + '" />');
+        check(printer.printGenerically(ast).code, text);
+      }
+      const crlf = new Printer({ lineTerminator: "\r\n", tabWidth: 4 });
+      const spaced = parseElement('<b title="one\r\n    two" />');
+      check(crlf.printGenerically(spaced.ast).code, "one\r\n    two");
       const original = parseElement('<b title="one\n\u00a0two" />');
       check(printer.printGenerically(original.ast).code, "one\n\u00a0two");
       const edited = parseElement('<b title="old" />');

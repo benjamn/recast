@@ -17,6 +17,7 @@ export function parse(source: string, options?: Partial<Options>) {
 
   const sourceWithoutTabs = lines.toParserInput({
     tabWidth: options.tabWidth,
+    lineTerminator: lines.lineTerminator ?? util.getLineTerminator(),
     reuseWhitespace: false,
     useTabs: false,
   });
@@ -160,7 +161,7 @@ function isMultilineString(node: any) {
 
 // A line break with the spaces after it, an escape sequence, or other text.
 const literalTextExp =
-  /(\\?(?:\r?\n|[\u2028\u2029]))( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[0-3][0-7]{0,2}|[4-7][0-7]?|[^])|[^\\\r\n\u2028\u2029]+/g;
+  /(\\?(?:\r\n?|\n|[\u2028\u2029]))( *)|\\(?:u\{([\da-fA-F]*)\}|u.{4}|x..|[0-3][0-7]{0,2}|[4-7][0-7]?|[^])|[^\\\r\n\u2028\u2029]+/g;
 
 // The parser saw a source without tabs (see sourceWithoutTabs), but whitespace
 // at the start of a line in a string or template literal is part of its value,
@@ -206,7 +207,7 @@ function restoreLiteralWhitespace(
       // After a backslash, the parser saw another line terminator in place of a U+2028 or U+2029
       // (see toParserInput).
       return (
-        (separator ? lineBreak.replace(/\r?\n/, separator) : lineBreak) +
+        (separator ? lineBreak.replace(/\r\n?|\n/, separator) : lineBreak) +
         whitespace
       );
     },

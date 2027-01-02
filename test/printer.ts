@@ -2316,6 +2316,17 @@ describe("printer", function () {
       });
     });
 
+    it("keeps the source line ending in a continued string's raw text", function () {
+      const parser = require("../parsers/acorn");
+      ["\n", "\r\n", "\r"].forEach((terminator) => {
+        const raw = ["'a\\", "\tb\\\u2028\tc'"].join(terminator);
+        const ast = parse(`f(${raw});`, { parser, tabWidth: 4 });
+        const literal = ast.program.body[0].expression.arguments[0];
+        assert.strictEqual(literal.value, "a\tb\tc");
+        assert.strictEqual(literal.raw, raw);
+      });
+    });
+
     it("keeps tabs in the value of a multi-line string literal", function () {
       ["acorn", "babel", "flow", "typescript"].forEach((name) => {
         const parser = require(`../parsers/${name}`);
