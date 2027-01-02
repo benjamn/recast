@@ -1708,7 +1708,7 @@ function genericPrintNoParens(
       if (n.computed) {
         parts.push("[", path.call(print, "key"), "]");
       } else {
-        parts.push(path.call(print, "key"));
+        addNameToModifiers(parts, path.call(print, "key"));
       }
 
       if (n.optional) {
@@ -2601,7 +2601,7 @@ function genericPrintNoParens(
         parts.push("readonly ");
       }
 
-      parts.push(path.call(print, "parameter"));
+      addNameToModifiers(parts, path.call(print, "parameter"));
 
       return concat(parts);
 
@@ -2667,7 +2667,7 @@ function genericPrintNoParens(
       if (n.computed) {
         parts.push("[", path.call(print, "key"), "]");
       } else {
-        parts.push(path.call(print, "key"));
+        addNameToModifiers(parts, path.call(print, "key"));
       }
 
       parts.push(n.optional ? "?" : "", path.call(print, "typeAnnotation"));
@@ -3395,6 +3395,17 @@ function printClassMemberModifiers(node: any): string[] {
   return parts;
 }
 
+// Adds the name of a member after modifiers such as `async` or `readonly`. Most of
+// them can't be followed by a line break, so comments that have one go first.
+function addNameToModifiers(parts: (string | Lines)[], name: Lines) {
+  if (hasLineBreakBeforeCode(name)) {
+    const start = getCodeStart(name);
+    parts.unshift(name.slice(name.firstPos(), start));
+    name = name.slice(start);
+  }
+  parts.push(name);
+}
+
 function printMethod(
   path: FastPathInstance,
   options: NormalizedOptions,
@@ -3402,7 +3413,7 @@ function printMethod(
 ) {
   const node = path.getNode();
   const kind = node.kind;
-  const parts = [];
+  const parts: (string | Lines)[] = [];
 
   let nodeValue = node.value;
   if (
@@ -3431,7 +3442,7 @@ function printMethod(
     key = concat(["[", key, "]"]);
   }
 
-  parts.push(key);
+  addNameToModifiers(parts, key);
 
   if (node.optional) {
     parts.push("?");
@@ -3923,8 +3934,20 @@ function hasLineBreakBeforeCode(lines: Lines) {
   if (lines.length === 1 || !lines.startsWithComment()) {
     return false;
   }
-  const comments = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(lines.toString());
-  return !!comments && comments[0].includes("\n");
+  return getCodeStart(lines).line > 1;
+}
+
+// The position after the comments at the start of the code.
+function getCodeStart(lines: Lines) {
+  // A tab at the start of a line would count as one column here, but as several
+  // in the positions of the lines.
+  const code = lines.toString({ reuseWhitespace: false });
+  const [comments] = /^(?:\s|\/\/.*|\/\*[^]*?\*\/)*/.exec(code)!;
+  const commentLines = comments.split("\n");
+  return {
+    line: commentLines.length,
+    column: commentLines[commentLines.length - 1].length,
+  };
 }
 
 function lastNonSpaceCharacter(lines: Lines): string | void {

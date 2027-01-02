@@ -1317,6 +1317,167 @@ describe("TypeScript", function () {
     );
   });
 
+  it("keeps added modifiers next to the name of a member", function () {
+    const ast = recast.parse(
+      [
+        "class Users {",
+        "  @Input()",
+        "  /** The label. */",
+        "  label: string;",
+        "",
+        "  @Output()",
+        "  // on save",
+        "  saved = 1;",
+        "",
+        "  @Get()",
+        "  // all users",
+        "  findAll() {}",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const members = ast.program.body[0].body.body;
+    members[0].accessibility = "private";
+    members[1].readonly = true;
+    members[2].async = true;
+
+    const expected = [
+      "class Users {",
+      "  @Input()",
+      "  /** The label. */",
+      "  private label: string;",
+      "",
+      "  @Output()",
+      "  // on save",
+      "  readonly saved = 1;",
+      "",
+      "  @Get()",
+      "  // all users",
+      "  async findAll() {}",
+      "}",
+    ];
+    assert.strictEqual(recast.print(ast).code, expected.join(eol));
+    assert.strictEqual(
+      recast.prettyPrint(ast, { tabWidth: 2 }).code,
+      expected.join(eol),
+    );
+  });
+
+  it("keeps the modifiers of parameters and signatures next to their names", function () {
+    const b = types.builders;
+    const ast = recast.parse(
+      [
+        "class A {",
+        "  constructor(",
+        "    // b",
+        "    b: B",
+        "  ) {}",
+        "}",
+        "interface C {",
+        "  // d",
+        "  d: D",
+        "}",
+      ].join(eol),
+      { parser },
+    );
+    const [method] = ast.program.body[0].body.body;
+    method.params[0] = b.tsParameterProperty(method.params[0]);
+    method.params[0].readonly = true;
+    ast.program.body[1].body.body[0].readonly = true;
+    assert.strictEqual(
+      recast.print(ast).code,
+      [
+        "class A {",
+        "  constructor(",
+        "    // b",
+        "    readonly b: B",
+        "  ) {}",
+        "}",
+        "interface C {",
+        "  // d",
+        "  readonly d: D",
+        "}",
+      ].join(eol),
+    );
+  });
+
+  it("adds no modifier to a comment that is indented with tabs", function () {
+    for (const tabWidth of [2, 4, 8]) {
+      const ast = recast.parse(
+        ["class A {", "@b()", "/* c", "\t*/ d() {}", "}"].join(eol),
+        { parser, tabWidth },
+      );
+      ast.program.body[0].body.body[0].async = true;
+      assert.strictEqual(
+        recast.print(ast, { tabWidth }).code,
+        ["class A {", "@b()", "/* c", "\t*/ async d() {}", "}"].join(eol),
+      );
+    }
+  });
+
+  it("puts a new comment on a member's name before its modifiers", function () {
+    const b = types.builders;
+
+    function check(
+      source: string[],
+      comment: any,
+      expected: string[],
+      getName = (member: any) => member.key,
+    ) {
+      const ast = recast.parse(source.join(eol), { parser });
+      getName(ast.program.body[0].body.body[0]).comments = [comment];
+      assert.strictEqual(recast.print(ast).code, expected.join(eol));
+    }
+
+    check(
+      ["class A {", "  private async b() {}", "}"],
+      b.commentLine(" c", true, false),
+      ["class A {", "  // c", "  private async b() {}", "}"],
+    );
+    // There is no line break after the modifier in these.
+    check(
+      ["class A {", "  async b( c ) {}", "}"],
+      b.commentBlock(" d ", false, true),
+      ["class A {", "  async b/* d */( c ) {}", "}"],
+    );
+    check(
+      ["class A {", "  @a() b( c ) {}", "}"],
+      b.commentLine(" d", true, false),
+      ["class A {", "  @a() // d", "  b( c ) {}", "}"],
+    );
+
+    for (const getName of [
+      (method: any) => method.params[0].parameter,
+      (method: any) => method.params[0].parameter.left,
+    ]) {
+      check(
+        [
+          "class A {",
+          "  constructor(",
+          "    private readonly b = 1,",
+          "  ) {}",
+          "}",
+        ],
+        b.commentLine(" c", true, false),
+        [
+          "class A {",
+          "  constructor(",
+          "    // c",
+          "    private readonly b = 1,",
+          "  ) {}",
+          "}",
+        ],
+        getName,
+      );
+    }
+    check(
+      ["class A {", "  constructor( readonly  b = 1 ) {}", "}"],
+      b.commentBlock(" c ", false, true),
+      ["class A {", "  constructor( readonly  b = 1/* c */ ) {}", "}"],
+      (method) => method.params[0].parameter,
+    );
+  });
+
   it("keeps comments next to the decorators of a parameter", function () {
     const ast = recast.parse(
       [
