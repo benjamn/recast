@@ -890,6 +890,72 @@ function runTestsForParser(parserId: any) {
       changed: ["// c", "done();"],
     },
     {
+      name: "return, block comment",
+      source: ["function f() {", "  return /* c */;", "}"],
+      append: (ast) => {
+        ast.program.body[0].body.body[0].argument = b.identifier("a");
+      },
+      pretty: ["function f() {", "  return /* c */;", "}"],
+      changed: ["function f() {", "  return /* c */ a;", "}"],
+    },
+    {
+      // In code without semicolons, a ; often starts the next line instead.
+      name: "return, line comment before the semicolon",
+      source: [
+        "function f() {",
+        "  if (a) return",
+        "",
+        "  // c",
+        "  ;",
+        "  g();",
+        "}",
+      ],
+      append: (ast) => {
+        ast.program.body[0].body.body[0].consequent.argument =
+          b.identifier("a");
+      },
+      pretty: [
+        "function f() {",
+        "  if (a) // c",
+        "  return;",
+        "",
+        "  g();",
+        "}",
+      ],
+      changed: [
+        "function f() {",
+        "  if (a) // c",
+        "  return a;",
+        "  g();",
+        "}",
+      ],
+    },
+    {
+      name: "break, line comment",
+      source: ["x: while (a) {", "  break // c", "  ;", "}"],
+      append: (ast) => {
+        ast.program.body[0].body.body.body[0].label = b.identifier("x");
+      },
+      pretty: ["x:", "while (a) {", "  // c", "  break;", "}"],
+      changed: ["x: while (a) {", "  // c", "  break x;", "}"],
+    },
+    {
+      name: "continue, block comment",
+      source: ["x: while (a) {", "  continue /* c */;", "}"],
+      append: (ast) => {
+        ast.program.body[0].body.body.body[0].label = b.identifier("x");
+      },
+      pretty: ["x:", "while (a) {", "  continue /* c */;", "}"],
+      changed: ["x: while (a) {", "  continue /* c */ x;", "}"],
+    },
+    {
+      name: "debugger",
+      source: ["debugger /* c */;"],
+      append: (ast) => ast.program.body.push(b.debuggerStatement()),
+      pretty: ["debugger /* c */;"],
+      changed: ["debugger /* c */;", "debugger;"],
+    },
+    {
       name: "TS interface body",
       parsers: ["typescript"],
       source: ["interface I {", "  // c", "}"],
@@ -905,6 +971,17 @@ function runTestsForParser(parserId: any) {
         ast.program.body[0].typeAnnotation.members.push(tsProperty()),
       pretty: ["type T = {", "  // c", "};"],
       changed: ["type T = {", "  // c", "  a: number;", "};"],
+    },
+    {
+      name: "TS tuple type",
+      parsers: ["typescript"],
+      source: ["type T = [/* c */];"],
+      append: (ast) =>
+        ast.program.body[0].typeAnnotation.elementTypes.push(
+          b.tsNumberKeyword(),
+        ),
+      pretty: ["type T = [", "  /* c */", "];"],
+      changed: ["type T = [", "  /* c */", "  number", "];"],
     },
     {
       name: "TS namespace body",
