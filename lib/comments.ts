@@ -576,7 +576,7 @@ function printLeadingComment(
 function printTrailingComment(
   commentPath: FastPathInstance,
   print: PrintFunction,
-  afterLineComment: boolean,
+  onNewLine: boolean,
 ) {
   const comment = commentPath.getValue();
   n.Comment.assert(comment);
@@ -590,7 +590,7 @@ function printTrailingComment(
     const fromPos = lines.skipSpaces(loc.start, true) || lines.firstPos();
     const leadingSpace = lines.slice(fromPos, loc.start);
 
-    if (leadingSpace.length === 1 && !afterLineComment) {
+    if (leadingSpace.length === 1 && !onNewLine) {
       // If the leading space contains no newlines, then we want to
       // preserve it exactly as we found it. In JSX, it would be text.
       if (!isInJSX) parts.push(leadingSpace);
@@ -600,7 +600,7 @@ function printTrailingComment(
       // //-style comment, there has to be at least one.
       parts.push(new Array(Math.max(leadingSpace.length, 2)).join("\n"));
     }
-  } else if (afterLineComment) {
+  } else if (onNewLine) {
     // On the line of a //-style comment, this one would become a part of it.
     parts.push("\n");
   }
@@ -639,6 +639,7 @@ export function isNewlyExported(path: FastPathInstance) {
 export function printComments(
   path: FastPathInstance,
   print: PrintFunction,
+  tabWidth = 0,
 ): Lines {
   const value = path.getValue();
   const innerLines = print(path);
@@ -653,7 +654,9 @@ export function printComments(
 
   const leadingParts: Lines[] = [];
   const trailingParts: (string | Lines)[] = [innerLines];
-  const isStatement = n.Statement.check(value) && !isInLoopHead(path);
+  const isCase = n.SwitchCase.check(value);
+  const isStatement =
+    isCase || (n.Statement.check(value) && !isInLoopHead(path));
   let endsWithLineComment = false;
 
   path.each(function (commentPath) {
@@ -666,9 +669,19 @@ export function printComments(
     if (leading || (trailing && !isStatement && !isBlockComment)) {
       leadingParts.push(printLeadingComment(commentPath, print));
     } else if (trailing) {
-      trailingParts.push(
-        printTrailingComment(commentPath, print, endsWithLineComment),
+      // A new comment of a case goes on a line of its own.
+      const isNew = isCase && !comment.loc;
+      const lines = printTrailingComment(
+        commentPath,
+        print,
+        endsWithLineComment || isNew,
       );
+      // Below a case, a comment such as `// falls through` is indented like the
+      // statements of the case, unless it was on the level of the case.
+      const isInCase =
+        isNew ||
+        (isCase && comment.loc.start.column !== value.loc?.start.column);
+      trailingParts.push(isInCase ? lines.indentTail(tabWidth) : lines);
       endsWithLineComment = !isBlockComment;
     }
   }, "comments");

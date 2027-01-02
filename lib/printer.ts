@@ -166,6 +166,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
         makePrintFunctionWith(options, {
           includeComments: false,
         }),
+        config.tabWidth,
       );
     }
 
@@ -267,7 +268,7 @@ const Printer = function Printer(this: PrinterType, userConfig?: Options) {
       };
 
       return includeComments
-        ? printComments(path, printWithoutComments)
+        ? printComments(path, printWithoutComments, config.tabWidth)
         : printWithoutComments(path);
     }
 
