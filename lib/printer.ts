@@ -1494,9 +1494,14 @@ function genericPrintNoParens(
 
     // Note: ignoring n.lexical because it has no printing consequences.
 
-    case "SwitchCase":
+    case "SwitchCase": {
       if (n.test) parts.push("case ", path.call(print, "test"), ":");
       else parts.push("default:");
+
+      const comments = printDanglingComments(path, print);
+      if (!comments.isEmpty()) {
+        parts.push(" ", comments.indentTail(options.tabWidth));
+      }
 
       if (n.consequent.length > 0) {
         parts.push(
@@ -1512,6 +1517,7 @@ function genericPrintNoParens(
       }
 
       return concat(parts);
+    }
 
     case "DebuggerStatement":
       return fromString("debugger;");

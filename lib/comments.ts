@@ -253,6 +253,27 @@ function getEmptyParensOwner(comment: ParsedComment) {
   return isArray.check(contents) && contents.length === 0 ? owner : null;
 }
 
+// Checks whether this is a //-style comment directly after the colon of a switch
+// case, as in `case 1: // one`. It describes the case, not its first statement.
+// A case without statements ends at the colon, so the comment comes after it.
+function isAfterCaseColon(comment: ParsedComment, lines: Lines) {
+  const { type, loc, enclosingNode } = comment;
+  if (
+    !n.SwitchCase.check(enclosingNode) ||
+    (type !== "Line" && type !== "CommentLine")
+  ) {
+    return false;
+  }
+
+  const pos = lines.skipSpaces(loc.start, true);
+  return (
+    !!pos &&
+    pos.line === loc.start.line &&
+    lines.prevPos(pos) &&
+    lines.charAt(pos) === ":"
+  );
+}
+
 function withoutTemplateText(node?: Node) {
   return n.TemplateElement.check(node) ? undefined : node;
 }
@@ -281,6 +302,9 @@ export function attach(comments: any[], ast: Node, lines: Lines) {
     if (emptyParensOwner) {
       breakTies(tiesToBreak, lines);
       addDanglingComment(emptyParensOwner, comment);
+    } else if (en && isAfterCaseColon(comment, lines)) {
+      breakTies(tiesToBreak, lines);
+      addDanglingComment(en, comment);
     } else if (pn && fn) {
       const tieCount = tiesToBreak.length;
       if (tieCount > 0) {
@@ -655,6 +679,15 @@ export function printComments(
   const trailingParts: (string | Lines)[] = [innerLines];
   const isStatement = n.Statement.check(value) && !isInLoopHead(path);
   let endsWithLineComment = false;
+
+  if (n.SwitchCase.check(value) && value.consequent.length === 0) {
+    // Without statements, the comment after the colon is the last thing in
+    // innerLines.
+    endsWithLineComment = comments.some(
+      ({ type, leading, trailing }: any) =>
+        !leading && !trailing && (type === "Line" || type === "CommentLine"),
+    );
+  }
 
   path.each(function (commentPath) {
     const comment = commentPath.getValue();
