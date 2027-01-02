@@ -2303,7 +2303,12 @@ function genericPrintNoParens(
       ]);
 
     case "TypeParameterDeclaration":
+      // Empty angle brackets, as in `type A<> = B`, are a syntax error.
+      if (n.params.length === 0) return fromString("");
+    // Fall through to TypeParameterInstantiation...
+
     case "TypeParameterInstantiation":
+      // Flow allows empty type arguments, as in `A<>`.
       return concat([
         "<",
         fromString(", ").join(path.map(print, "params")),
@@ -2798,6 +2803,9 @@ function genericPrintNoParens(
 
     case "TSTypeParameterDeclaration":
     case "TSTypeParameterInstantiation": {
+      // Empty angle brackets, as in `f<>()`, are a syntax error.
+      if (n.params.length === 0) return fromString("");
+
       let params = fromString(", ").join(path.map(print, "params"));
       // Without the comma, TSX reads <T> as a JSX opening tag.
       if (

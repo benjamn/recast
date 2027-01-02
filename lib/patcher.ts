@@ -618,11 +618,14 @@ function needsTrailingSpace(oldLines: Lines, oldLoc: Loc, newLines: Lines) {
   // The character just after the location occupied by oldNode.
   const charAfterOldLoc = oldLines.charAt(oldLoc.end);
 
-  const newLastPos = newLines.lastPos();
+  // If nothing is printed, as for an empty list of type parameters, the code
+  // before oldNode comes next to the code after it.
+  const [lines, newLastPos] = newLines.isEmpty()
+    ? [oldLines, copyPos(oldLoc.start)]
+    : [newLines, newLines.lastPos()];
 
   // Last character of the reprinted node.
-  const newLastChar =
-    newLines.prevPos(newLastPos) && newLines.charAt(newLastPos);
+  const newLastChar = lines.prevPos(newLastPos) && lines.charAt(newLastPos);
 
   // A non-null assertion must not fuse with a following `=` into `!=`.
   if (newLastChar === "!" && charAfterOldLoc === "=") {

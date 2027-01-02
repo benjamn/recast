@@ -1184,4 +1184,17 @@ describe("type syntax", function () {
       );
     });
   });
+
+  it("prints empty type arguments, but no empty type parameters", () => {
+    for (const parser of ["babel", "flow"]) {
+      const ast = parse("type A<T>  =  B<T>;", {
+        parser: require("../parsers/" + parser),
+      });
+      const [alias] = ast.program.body;
+      alias.typeParameters.params.pop();
+      alias.right.typeParameters.params.pop();
+      assert.strictEqual(printer.print(ast).code, "type A  =  B<>;");
+      assert.strictEqual(printer.printGenerically(ast).code, "type A = B<>;");
+    }
+  });
 });
