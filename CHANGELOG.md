@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.26.1](https://github.com/benjamn/recast/compare/v0.26.0...v0.26.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **comments:** start a comment after a // comment on a new line ([#1630](https://github.com/benjamn/recast/issues/1630)) ([4533eef](https://github.com/benjamn/recast/commit/4533eefd923124276b5d5ee2bbf18fcb2dda3c26))
+* **parser:** keep the whitespace of multi-line JSX attributes ([#1620](https://github.com/benjamn/recast/issues/1620)) ([1c2a91d](https://github.com/benjamn/recast/commit/1c2a91d9cae35be8749f4255bce1e2d0bb953efd))
+* **printer:** keep `static` and `proto` in declared classes ([#1624](https://github.com/benjamn/recast/issues/1624)) ([8411d96](https://github.com/benjamn/recast/commit/8411d960b552471fed148c44b5d20be9d9420ebe))
+* **printer:** keep separators of interface and type literal members ([#1507](https://github.com/benjamn/recast/issues/1507)) ([a73206a](https://github.com/benjamn/recast/commit/a73206a6645190b7ffd2562e27c122f1bbc9f8ae))
+
 ## [0.26.0](https://github.com/benjamn/recast/compare/v0.25.6...v0.26.0) (2027-01-02)
 
 
