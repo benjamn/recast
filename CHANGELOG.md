@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.26.0](https://github.com/benjamn/recast/compare/v0.25.6...v0.26.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* `recast.types` now comes from `ast-types` 0.17.0. `implements` and `assertions` are `undefined` instead of `[]` when absent, and some TypeScript node fields are now optional. See https://github.com/benjamn/ast-types/releases/tag/v0.17.0 for details.
+
+### Features
+
+* print the nodes of Babel 8 and ESTree class members ([#1597](https://github.com/benjamn/recast/issues/1597)) ([3742a7f](https://github.com/benjamn/recast/commit/3742a7f354f46de7e868cb669d754bf4d9a9128b))
+
+
+### Bug Fixes
+
+* **parser:** let the built-in Babel parsers work with @babel/parser 8 ([#1622](https://github.com/benjamn/recast/issues/1622)) ([3666ed6](https://github.com/benjamn/recast/commit/3666ed6b84ef784c0b4875f98804e2afd16e049e))
+
 ## [0.25.6](https://github.com/benjamn/recast/compare/v0.25.5...v0.25.6) (2027-01-01)
 
 
