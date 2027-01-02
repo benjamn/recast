@@ -3946,18 +3946,20 @@ function canReuseString(node: any, parent: any): boolean {
 }
 
 // The value of a string to print in JS code. The parser saw expanded indentation
-// (see sourceWithoutTabs), so a JSX attribute string gets the real one back. Not
-// if it was edited, or if an entity such as &#10; added line breaks to it.
+// (see sourceWithoutTabs), so restore the original indentation for unchanged
+// JSX attribute strings whose value the parser could not already restore.
 function jsStringValue(node: any): string {
   const { original, value } = node;
   const loc = original?.loc;
   if (
     !util.jsxAttributeStrings.has(original) ||
+    util.restoredStrings.has(original) ||
     original.value !== value ||
     !loc?.lines
   ) {
     return value;
   }
+  // An entity such as &#10; can add a line break to the value.
   const breaks = value.match(/[\r\n\u2028\u2029]/g) ?? [];
   if (breaks.length !== loc.end.line - loc.start.line) return value;
 

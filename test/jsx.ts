@@ -399,7 +399,92 @@ for (const { title, parser } of [
       "<b title={\"Save & close\"} pattern={\"a\\\\d\"} plain={'a b'} keep='&amp;' />",
     );
   });
+
+  function moveAttribute(input: string) {
+    const ast = parse(`<b title="${input}" />`, { parser });
+    const statement = ast.program.body[0];
+    const value = statement.expression.openingElement.attributes[0].value;
+    statement.expression = value;
+    return { ast, value };
+  }
+
+  it(`preserves whitespace entities in a moved JSX attribute (${title})`, function () {
+    const { ast } = moveAttribute("a&#8232;&#12;&#11;&#65279;&#9; b&#8233;c");
+    assert.strictEqual(
+      new Printer().print(ast).code,
+      '"a\\u2028\\f\\u000b\ufeff\\t b\\u2029c"',
+    );
+  });
+
+  // Esprima reports a single-line location for multiline attributes.
+  if (title === "Esprima") continue;
+  for (const [lineBreak, escapedBreak] of [
+    ["\n", "\\n"],
+    ["\u2028", "\\u2028"],
+    ["\u2029", "\\u2029"],
+  ]) {
+    it(`preserves whitespace after ${escapedBreak} in a moved JSX attribute (${title})`, function () {
+      const printer = new Printer();
+      for (const [whitespace, escaped] of [
+        ["\f", "\\f"],
+        ["\v", "\\u000b"],
+        ["\ufeff", "\ufeff"],
+        ["\t", "\\t"],
+        ["  ", "  "],
+      ]) {
+        const { ast } = moveAttribute(`a${lineBreak}${whitespace}b`);
+        const expected = `"a${escapedBreak}${escaped}b"`;
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected + ";");
+      }
+    });
+  }
+
+  it(`preserves mixed line breaks in a moved JSX attribute (${title})`, function () {
+    const { ast } = moveAttribute("a\u2028\f\tb\n\v c\u2029\ufeffd");
+    assert.strictEqual(
+      new Printer().print(ast).code,
+      '"a\\u2028\\f\\tb\\n\\u000b c\\u2029\ufeffd"',
+    );
+  });
+
+  it(`restores physical whitespace before a whitespace entity in a moved JSX attribute (${title})`, function () {
+    const { ast, value } = moveAttribute("a\u2028\f&#12;b");
+    const printer = new Printer();
+    assert.strictEqual(printer.print(ast).code, '"a\\u2028\\f\\fb"');
+
+    value.value = "edited\u2028b";
+    assert.strictEqual(printer.print(ast).code, '"edited\\u2028b"');
+  });
 }
+
+it("restores whitespace only once for a shared JSX attribute string", function () {
+  const babel = require("../parsers/babel");
+  // The string is visited first as an attribute value, or first as an argument.
+  for (const source of [
+    'f(<b title="a\u2028\fb" />, "unused")',
+    'f("unused", <b title="a\u2028\fb" />)',
+  ]) {
+    const ast = parse(source, {
+      parser: {
+        parse(source: string) {
+          const ast = babel.parse(source);
+          const args = ast.program.body[0].expression.arguments;
+          const jsx = args.findIndex((arg: any) => arg.type === "JSXElement");
+          args[1 - jsx] = args[jsx].openingElement.attributes[0].value;
+          return ast;
+        },
+      },
+    });
+    const statement = ast.program.body[0];
+    const element = statement.expression.arguments.find(
+      (arg: any) => arg.type === "JSXElement",
+    );
+    statement.expression = element.openingElement.attributes[0].value;
+
+    assert.strictEqual(new Printer().print(ast).code, '"a\\u2028\\fb"');
+  }
+});
 
 it("prints JSX attribute strings with extra.raw moved into JavaScript (Esprima)", function () {
   const source = `<b title="Save &amp; close" plain='a b' keep="&#38;" />`;

@@ -284,6 +284,9 @@ export const exportedLocs = new WeakMap<object, Loc>();
 // Original string nodes parsed as JSX attribute values.
 export const jsxAttributeStrings = new WeakSet<object>();
 
+// Original string nodes whose value got its indentation back while parsing.
+export const restoredStrings = new WeakSet<object>();
+
 export function fixFaultyLocations(node: any, lines: Lines) {
   const loc = node.loc;
   if (loc) {

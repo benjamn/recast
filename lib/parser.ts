@@ -249,6 +249,7 @@ function restoreStringWhitespace(node: any, lines: Lines) {
   const value = isDirective ? restored.raw : restored.cooked;
   if (value !== null) {
     node.value = value;
+    util.restoredStrings.add(node);
   }
   if (extra) {
     extra.raw = newRaw;
