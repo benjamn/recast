@@ -15,7 +15,7 @@ import {
   NormalizedOptions,
   Options,
 } from "./options";
-import { getReprinter } from "./patcher";
+import { getReprinter, startsWithMinus } from "./patcher";
 import * as util from "./util";
 import {
   decoratedClassNeedsParens,
@@ -1141,13 +1141,13 @@ function genericPrintNoParens(
       );
 
     case "BigIntLiteral": // Babel 7 Literal split
-      return fromString(getPossibleRaw(n) || n.value + "n", options);
+      return fromString(getPossibleRaw(n, path) || n.value + "n", options);
 
     case "NumericLiteral": // Babel 6 Literal Split
-      return fromString(getPossibleRaw(n) || n.value, options);
+      return fromString(getPossibleRaw(n, path) || n.value, options);
 
     case "DecimalLiteral":
-      return fromString(getPossibleRaw(n) || n.value + "m", options);
+      return fromString(getPossibleRaw(n, path) || n.value + "m", options);
 
     case "StringLiteral":
       if (namedTypes.JSXAttribute.check(path.getParentNode())) {
@@ -1164,7 +1164,7 @@ function genericPrintNoParens(
         return jsxAttributeStr(path, options);
       }
       return fromString(
-        getPossibleRaw(n) ||
+        getPossibleRaw(n, path) ||
           (typeof n.value === "string" ? nodeStr(n.value, options) : n.value),
         options,
       );
@@ -1173,7 +1173,9 @@ function genericPrintNoParens(
       return concat([path.call(print, "value"), ";"]);
 
     case "DirectiveLiteral": // Babel 6
-      return fromVerbatimString(getPossibleRaw(n) || nodeStr(n.value, options));
+      return fromVerbatimString(
+        getPossibleRaw(n, path) || nodeStr(n.value, options),
+      );
 
     case "InterpreterDirective":
       return fromString(`#!${n.value}\n`, options);
@@ -2221,7 +2223,7 @@ function genericPrintNoParens(
     case "BigIntLiteralTypeAnnotation":
       return fromString(
         // Babel has the source text in `extra`.
-        n.raw || getPossibleRaw(n) || n.value + "n",
+        n.raw || getPossibleRaw(n, path) || n.value + "n",
         options,
       );
 
@@ -3271,7 +3273,17 @@ function printStatementSequence(
       trailingSpace = "";
     }
 
-    parts.push(maxSpace(prevTrailingSpace, leadingSpace), printed);
+    parts.push(maxSpace(prevTrailingSpace, leadingSpace));
+    // Rebuilding a list prints each statement without its siblings.
+    if (
+      notFirst &&
+      stmt.type === "ExpressionStatement" &&
+      startsWithMinus(printed) &&
+      lastNonSpaceCharacter(filtered[i - 1].printed) !== ";"
+    ) {
+      parts.push(";");
+    }
+    parts.push(printed);
 
     prevLines = trueLoc && lines;
     prevEnd = trueLoc && trueLoc.end;
@@ -3921,18 +3933,37 @@ function getPossibleRaw(
     | types.namedTypes.StringLiteral
     | types.namedTypes.BigIntLiteral
     | types.namedTypes.DecimalLiteral,
+  path: FastPathInstance,
 ): string | void {
   const value = types.getFieldValue(node, "value");
   const extra = types.getFieldValue(node, "extra");
 
-  if (extra && typeof extra.raw === "string" && value === extra.rawValue) {
+  // String conversion loses the sign of zero.
+  if (Object.is(value, -0)) {
+    // These grammar positions require a token, not a unary expression.
+    // EnumNumberMember is skipped by getParentNode in ast-types.
+    const parent = path.stack[path.stack.length - 3];
+    return (path.getName() === "key" && !parent?.computed) ||
+      (path.getName() === "init" && parent?.type === "EnumNumberMember")
+      ? "0"
+      : "-0";
+  }
+
+  if (
+    extra &&
+    typeof extra.raw === "string" &&
+    Object.is(value, extra.rawValue)
+  ) {
     return extra.raw;
   }
 
   // A string matching the old source (e.g. "123" for 123) still needs quotes.
   if (node.type === "Literal" && typeof value !== "string") {
     const raw = (node as typeof extra).raw;
-    if (typeof raw === "string" && value == raw) {
+    if (
+      typeof raw === "string" &&
+      (value === 0 ? Object.is(value, Number(raw)) : value == raw)
+    ) {
       return raw;
     }
   }

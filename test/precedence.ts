@@ -1127,8 +1127,94 @@ describe("operator precedence", function () {
     });
   });
 
+  it("prints negative zero as zero only for noncomputed keys", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse(
+        "const obj = { 0: 1, [0]: 2 }; class C { 0() {} }",
+        { parser },
+      );
+      const [variable, cls] = ast.program.body;
+      const props = variable.declarations[0].init.properties;
+      props[0].key.value = props[1].key.value = cls.body.body[0].key.value = -0;
+      [recast.print, recast.prettyPrint].forEach((print) => {
+        const code = print(ast).code;
+        assert.ok(code.includes("[-0]"));
+        recast.parse(code, { parser });
+      });
+    });
+  });
+
+  it("preserves ASI before a replacement negative zero", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse("let x = 1\n0 * Infinity;\nx;", { parser });
+      ast.program.body[1].expression.left.value = -0;
+      const code = recast.print(ast).code;
+      assert.strictEqual(recast.parse(code, { parser }).program.body.length, 3);
+      assert.ok(code.includes("-0 * Infinity"));
+    });
+  });
+
+  it("preserves ASI when reprinting an enclosing expression", function () {
+    const ast = recast.parse("let x = 1\n0 * 2;");
+    const expr = ast.program.body[1].expression;
+    expr.operator = "/";
+    expr.left.value = -0;
+    const code = recast.print(ast).code;
+    assert.strictEqual(recast.parse(code).program.body.length, 2);
+    assert.ok(code.includes("-0 / 2"));
+  });
+
+  it("preserves ASI when rebuilding a statement list", function () {
+    for (const prefix of ["", "/* note */ ", "// note\n"]) {
+      const ast = recast.parse("f()\n" + prefix + "0 * Infinity;\nremove();");
+      ast.program.body.pop();
+      ast.program.body[1].expression.left.value = -0;
+      const code = recast.print(ast).code;
+      assert.strictEqual(recast.parse(code).program.body.length, 2);
+      assert.ok(code.includes("-0 * Infinity"));
+    }
+  });
+
+  it("preserves a directive before negative zero", function () {
+    const parser = recastBabelParser;
+    const ast = recast.parse('function f() { "use strict"\n0; }', { parser });
+    ast.program.body[0].body.body[0].expression.value = -0;
+    const code = recast.print(ast).code;
+    const block = recast.parse(code, { parser }).program.body[0].body;
+    assert.strictEqual(block.directives[0].value.value, "use strict");
+    assert.strictEqual(block.body[0].expression.operator, "-");
+  });
+
+  it("discards cached negative zero when printing positive zero", function () {
+    const babel = b.numericLiteral(0);
+    babel.extra = { rawValue: -0, raw: "-0" };
+    const estree = { ...b.literal(0), raw: "-0" };
+    [babel, estree].forEach((node) => {
+      assert.strictEqual(recast.print(node).code, "0");
+    });
+  });
+
+  it("prints Flow enum zero as a numeric token", function () {
+    const parser = flowParser;
+    const ast = recast.parse("enum E of number { A = 0 }", { parser });
+    ast.program.body[0].body.members[0].init.value = -0;
+    [recast.print, recast.prettyPrint].forEach((print) => {
+      recast.parse(print(ast).code, { parser });
+    });
+  });
+
+  it("preserves the sign when zero is changed in place", function () {
+    [recastBabelParser, parsers.acorn].forEach((parser) => {
+      const ast = recast.parse("1 / 0;", { parser });
+      ast.program.body[0].expression.right.value = -0;
+      assert.strictEqual(recast.print(ast).code, "1 / -0;");
+      assert.strictEqual(recast.prettyPrint(ast).code, "1 / -0;");
+    });
+  });
+
   it("parenthesizes negative numbers like unary expressions", function () {
     const literals: { [source: string]: () => any } = {
+      "-0": () => b.numericLiteral(-0),
       "-1": () => b.numericLiteral(-1),
       "-2": () => b.literal(-2),
       "-3n": () => b.bigIntLiteral("-3"),
