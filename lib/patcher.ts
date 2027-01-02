@@ -475,6 +475,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         loc.end,
         reprint.newPath,
         newLines,
+        needToPrintNewPathWithComments,
         innerReprints,
       );
 
@@ -654,6 +655,7 @@ function addMissingSemicolon(
   oldEnd: Pos,
   newPath: FastPathInstance,
   newLines: Lines,
+  includesComments: boolean,
   reprints: Reprint[],
 ) {
   const node: any = newPath.getValue();
@@ -697,149 +699,77 @@ function addMissingSemicolon(
   }
 
   const text = newLines.toString({ lineTerminator: "\n" });
-  const code = removeTrailingComments(text, node);
-  if (code.endsWith(";")) {
-    return newLines;
-  }
-
+  const code = removeCommentsAfter(text, node, !includesComments);
   const [restOfCodeLine, ...linesBelow] = text.slice(code.length).split("\n");
   const line = newLines.length - linesBelow.length;
   const codeEnd = {
     line,
     column: newLines.getLineLength(line) - restOfCodeLine.length,
   };
+  const codeLines = newLines.slice(newLines.firstPos(), codeEnd);
+  // The comment of a function or class body can be at the end as well. Those of
+  // expressions are printed in front of them.
+  const isInComment =
+    endsWithLineComment(last, codeLines) && hasCommentAfterBody(last);
+  // In source code, unlike in what is printed for a new node, a semicolon on the
+  // same line can't be in such a comment.
+  if (code.endsWith(";") && (last.original || !isInComment)) {
+    return newLines;
+  }
+
   return linesModule.concat([
-    newLines.slice(newLines.firstPos(), codeEnd),
-    ";",
+    codeLines,
+    isInComment ? "\n;" : ";",
     newLines.slice(codeEnd),
   ]);
 }
 
-// Whitespace, comments, strings or else a single character.
-const tokenExp =
-  /\s+|\/\/.*|\/\*[^]*?\*\/|"[^"\\]*(?:\\[^][^"\\]*)*"|'[^'\\]*(?:\\[^][^'\\]*)*'|[^]/y;
-
-// The text of a template up to the next expression or the end.
-const templateTextExp = /[^`\\$]*(?:(?:\\[^]|\$(?!\{))[^`\\$]*)*(?:`|\$\{)?/y;
-
-// Returns the printed code of a node without the comments at the end, which can
-// belong to any of the nodes that end there, as in `if (a) b(); /* c */`. Only a
-// scan from the start can tell them from the end of a string, a template or a
-// regular expression with the same text.
-function removeTrailingComments(text: string, node: any) {
-  const literals = getSpecialLiterals(node);
-  const braces: string[] = [];
-  let pos = 0;
-  const next = (exp: RegExp) => {
-    exp.lastIndex = pos;
-    const [match] = exp.exec(text)!;
-    pos += match.length;
-    return match;
-  };
-
-  let codeEnd = 0;
-  while (pos < text.length) {
-    const isAfterTag = pos === codeEnd && /[>}]/.test(text.charAt(pos - 1));
-    const literalEnd = findLiteralEnd(text, pos, literals, isAfterTag);
-    if (literalEnd) {
-      pos = codeEnd = literalEnd;
-      continue;
-    }
-
-    const token = next(tokenExp);
-    if (/^(\s|\/\/|\/\*)/.test(token)) continue;
-
-    if (token === "{") {
-      braces.push(token);
-    } else if (token === "`" || (token === "}" && braces.pop() === "${")) {
-      if (next(templateTextExp).endsWith("${")) braces.push("${");
-    }
-    codeEnd = pos;
-  }
-  return text.slice(0, codeEnd);
+function hasCommentAfterBody(node: any) {
+  let found = false;
+  types.visit(node, {
+    visitStatement(path) {
+      const comments: Comment[] = path.value.comments || [];
+      found ||= path.value !== node && comments.some((c) => c.trailing);
+      return found ? false : this.traverse(path);
+    },
+  });
+  return found;
 }
 
-interface SpecialLiteral {
-  isJSXText: boolean;
-  // The ways in which it can be printed, as lists of the characters except for
-  // whitespace, which can differ as well.
-  texts: string[][];
-}
-
-// Returns the literals in this node that can't be recognized without knowing
-// the syntax around them: regular expressions, JSX text and the strings of JSX
-// attributes, where a backslash has no special meaning. Unlike types.visit, this
-// does not add any missing fields to the nodes.
-function getSpecialLiterals(value: any, result: SpecialLiteral[] = []) {
-  if (isArray.check(value)) {
-    value.forEach((item) => getSpecialLiterals(item, result));
-  } else if (types.namedTypes.Node.check(value)) {
-    const node: any = value;
-    const texts = getSpecialTexts(node)
-      .map((text) => (text || "").replace(/\s+/g, "").split(""))
-      .filter((chars) => chars.length > 0);
-    if (texts.length > 0) {
-      result.push({ isJSXText: node.type === "JSXText", texts });
-    }
-    for (const name of types.getFieldNames(node)) {
-      if (name !== "comments") {
-        getSpecialLiterals(node[name], result);
+// Removes the comments after a statement from its printed code. They belong to
+// the statement itself or, before those, to the one it ends with, as in
+// `if (a) b(); /* c */`. Comments within the last statement are kept.
+function removeCommentsAfter(text: string, node: any, skipOwn: boolean) {
+  for (let next = node; next; next = getLastStatement(next)) {
+    if (next === node && skipOwn) continue;
+    const comments: Comment[] = next.comments || [];
+    for (const comment of [...comments].reverse()) {
+      if (comment.trailing) {
+        text = text.slice(0, findCommentAtEnd(text, comment));
       }
     }
   }
-  return result;
+  return text.trimEnd();
 }
 
-// Returns the ways in which a special literal can be printed.
-function getSpecialTexts(node: any): (string | undefined)[] {
-  const { type, value, extra, raw } = node;
-  if (type === "JSXText") {
-    return [extra?.raw, raw, value];
-  }
-  if (type === "JSXAttribute" && typeof value?.value === "string") {
-    const string = value.value;
-    return string.includes("\\")
-      ? [value.extra?.raw, value.raw, `"${string}"`, `'${string}'`]
-      : [];
-  }
-  const regExp = type === "RegExpLiteral" ? node : node.regex;
-  if (regExp || value instanceof RegExp) {
-    const { pattern, flags } = regExp || {};
-    return [
-      extra?.raw,
-      raw,
-      regExp ? `/${pattern}/${flags || ""}` : `${value}`,
-    ];
-  }
-  return [];
-}
-
-// If one of these literals starts at this position, returns where it ends, and
-// removes it from the list, because each of them occurs only once.
-function findLiteralEnd(
-  text: string,
-  start: number,
-  literals: SpecialLiteral[],
-  isAfterTag: boolean,
-): number | null {
-  const isComment = /^\/[/*]/.test(text.slice(start, start + 2));
-  for (const [index, { isJSXText, texts }] of literals.entries()) {
-    for (const chars of texts) {
-      if (isJSXText ? !isAfterTag : isComment || text[start] !== chars[0]) {
-        continue;
-      }
-      let end = start;
-      const matches = chars.every((char) => {
-        while (/\s/.test(text.charAt(end))) end++;
-        return text.charAt(end++) === char;
-      });
-      if (matches && (!isJSXText || /^\s*[<{]/.test(text.slice(end)))) {
-        literals.splice(index, 1);
-        return end;
-      }
+// Returns where a comment starts that the text ends with, or else undefined.
+// Whitespace is ignored, as printing can change it.
+function findCommentAtEnd(text: string, { type, value }: any) {
+  const isLine = type === "Line" || type === "CommentLine";
+  const chars = (isLine ? `//${value}` : `/*${value}*/`).replace(/\s+/g, "");
+  // A semicolon after a //-style comment is part of it.
+  const ends = isLine ? [text, text.replace(/[\s;]+$/, "")] : [text];
+  for (const { length } of ends) {
+    let start = length;
+    let count = chars.length;
+    while (count > 0 && start > 0) {
+      const char = text.charAt(--start);
+      if (char === chars.charAt(count - 1)) count--;
+      else if (!/\s/.test(char)) break;
     }
+    if (count === 0) return start;
   }
-  return null;
+  return undefined;
 }
 
 // Returns the statement or declaration that this one ends with, if any.

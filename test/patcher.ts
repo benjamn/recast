@@ -1172,6 +1172,38 @@ describe("statements moved within a line", function () {
       },
       "function g() {}// c\nfunction f() {}",
     ],
+    // The same where a semicolon is needed after it.
+    [
+      "{ [0].forEach(a); b = function () {} }",
+      ({ body: [{ body }] }) => {
+        body[1].expression.right.body.comments = [
+          b.commentLine(" c", false, true),
+        ];
+        swap(body);
+      },
+      "{ b = function () {}// c\n; [0].forEach(a); }",
+    ],
+    [
+      "{ a(); [0].forEach(a); }",
+      ({ body: [{ body }] }) => {
+        const expression = b.functionExpression(null, [], b.blockStatement([]));
+        expression.body.comments = [b.commentLine(" c", false, true)];
+        body[0] = b.expressionStatement(
+          b.assignmentExpression("=", b.identifier("b"), expression),
+        );
+      },
+      "{ b = function() {}// c;\n; [0].forEach(a); }",
+    ],
+    [
+      "{ a(); b = c }",
+      ({ body: [{ body }] }) => {
+        body[1].expression.right.comments = [
+          b.commentBlock(" d ", false, true),
+        ];
+        swap(body);
+      },
+      "{ b = c/* d */; a(); }",
+    ],
     // The tab is printed as spaces.
     [
       "function f() {} function g() {}",
@@ -1213,6 +1245,46 @@ describe("statements moved within a line", function () {
         change(ast.program);
         assert.strictEqual(recast.print(ast).code, expected);
       }
+    });
+  }
+
+  const changeLiteral = (program: any, change: (literal: any) => void) => {
+    change(program.body[0].body[1].expression.right);
+    swap(program.body[0].body);
+  };
+
+  for (const parserName of ["babel", "flow", "typescript"]) {
+    it(`handles changed regular expressions with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      const ast = recast.parse("{ a(); b = /x/ }", { parser });
+      changeLiteral(ast.program, (literal) => {
+        literal.pattern = "a/";
+      });
+      assert.strictEqual(recast.print(ast).code, "{ b = /a\\//; a(); }");
+    });
+  }
+
+  for (const parserName of ["babel", "flow"]) {
+    it(`handles JSX with ${parserName}`, function () {
+      const parser = require("../parsers/" + parserName);
+      let ast = recast.parse(
+        "{ a(); b = function () {}//x</a>\n || <a>//x</a> //c\n }",
+        { parser },
+      );
+      swap(ast.program.body[0].body);
+      assert.strictEqual(
+        recast.print(ast).code,
+        "{ b = function () {}//x</a>\n || <a>//x</a>; //c\na();\n }",
+      );
+
+      ast = recast.parse('{ a(); b = <a c="x"/> }', { parser });
+      changeLiteral(ast.program, ({ openingElement }) => {
+        openingElement.attributes[0].value.value = "// &\\";
+      });
+      assert.strictEqual(
+        recast.print(ast).code,
+        '{ b = <a c="// &amp;\\"/>; a(); }',
+      );
     });
   }
 
