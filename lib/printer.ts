@@ -15,7 +15,7 @@ import {
   NormalizedOptions,
   Options,
 } from "./options";
-import { getReprinter } from "./patcher";
+import { getReprinter, startsWithMinus } from "./patcher";
 import * as util from "./util";
 import {
   decoratedClassNeedsParens,
@@ -3242,7 +3242,17 @@ function printStatementSequence(
       trailingSpace = "";
     }
 
-    parts.push(maxSpace(prevTrailingSpace, leadingSpace), printed);
+    parts.push(maxSpace(prevTrailingSpace, leadingSpace));
+    // Rebuilding a list prints each statement without its siblings.
+    if (
+      notFirst &&
+      stmt.type === "ExpressionStatement" &&
+      startsWithMinus(printed) &&
+      lastNonSpaceCharacter(filtered[i - 1].printed) !== ";"
+    ) {
+      parts.push(";");
+    }
+    parts.push(printed);
 
     prevLines = trueLoc && lines;
     prevEnd = trueLoc && trueLoc.end;

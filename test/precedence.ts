@@ -1154,6 +1154,37 @@ describe("operator precedence", function () {
     });
   });
 
+  it("preserves ASI when reprinting an enclosing expression", function () {
+    const ast = recast.parse("let x = 1\n0 * 2;");
+    const expr = ast.program.body[1].expression;
+    expr.operator = "/";
+    expr.left.value = -0;
+    const code = recast.print(ast).code;
+    assert.strictEqual(recast.parse(code).program.body.length, 2);
+    assert.ok(code.includes("-0 / 2"));
+  });
+
+  it("preserves ASI when rebuilding a statement list", function () {
+    for (const prefix of ["", "/* note */ ", "// note\n"]) {
+      const ast = recast.parse("f()\n" + prefix + "0 * Infinity;\nremove();");
+      ast.program.body.pop();
+      ast.program.body[1].expression.left.value = -0;
+      const code = recast.print(ast).code;
+      assert.strictEqual(recast.parse(code).program.body.length, 2);
+      assert.ok(code.includes("-0 * Infinity"));
+    }
+  });
+
+  it("preserves a directive before negative zero", function () {
+    const parser = recastBabelParser;
+    const ast = recast.parse('function f() { "use strict"\n0; }', { parser });
+    ast.program.body[0].body.body[0].expression.value = -0;
+    const code = recast.print(ast).code;
+    const block = recast.parse(code, { parser }).program.body[0].body;
+    assert.strictEqual(block.directives[0].value.value, "use strict");
+    assert.strictEqual(block.body[0].expression.operator, "-");
+  });
+
   it("discards cached negative zero when printing positive zero", function () {
     const babel = b.numericLiteral(0);
     babel.extra = { rawValue: -0, raw: "-0" };

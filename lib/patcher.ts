@@ -439,7 +439,7 @@ export function getReprinter(path: FastPathInstance, avoidRootParens = false) {
         ? getLocWithComments(oldNode)
         : oldNode.loc;
       // A leading minus can turn a separate statement into subtraction.
-      if (Object.is(newNode.value, -0) && followsASI(reprint.oldPath, lines)) {
+      if (startsWithMinus(newLines) && followsASI(reprint.oldPath, lines)) {
         newLines = linesModule.concat([";", newLines]);
       }
 
@@ -580,13 +580,32 @@ function endsWithRegExp(node: any, lines: Lines) {
 // `- -a`, `a < <T>b`, `a / /r/` and `{ a: ::b.c }`.
 const riskyAdjoiningPairs = ["++", "--", "<<", "//", "::"];
 
+export function startsWithMinus(lines: Lines): boolean {
+  const pos = lines.skipSpaces(lines.firstPos());
+  if (!pos) return false;
+  const first = lines.charAt(pos);
+  if (first === "-") return !lines.nextPos(pos) || lines.charAt(pos) !== "-";
+  if (first !== "/") return false;
+
+  // A reprinted statement may include its leading comments.
+  const text = lines.toString();
+  const trivia = /\s+|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\//y;
+  let index = 0;
+  while (trivia.test(text)) index = trivia.lastIndex;
+  return text[index] === "-" && text[index + 1] !== "-";
+}
+
 function followsASI(path: FastPathInstance, lines: Lines): boolean {
   const start = path.getValue().loc.start;
   for (let frame = path.frame(); frame; frame = frame.parent) {
     const node = frame.node;
     if (!node.loc || comparePos(node.loc.start, start) !== 0) break;
     if (node.type === "ExpressionStatement" && Array.isArray(frame.container)) {
-      const previous = frame.container[frame.name - 1];
+      // Babel keeps directives outside the body array.
+      const previous =
+        frame.name === 0 && frame.field === "body"
+          ? frame.parent?.node.directives?.at(-1)
+          : frame.container[frame.name - 1];
       if (!previous?.loc || previous.loc.end.line >= start.line) return false;
       const end = copyPos(previous.loc.end);
       return lines.prevPos(end) && lines.charAt(end) !== ";";
