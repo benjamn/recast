@@ -84,6 +84,20 @@ describe("printer", function () {
         expected: ["if (c) {", "  function f() {", "  'a\\", "b';", "  }", "}"],
       },
       {
+        name: "a JSX attribute moved into a new block",
+        parsers: ["babel", "flow"],
+        source: ['foo(<a b="c', '  d" />);'],
+        mutate: wrapInIf,
+        expected: ["if (c) {", '  foo(<a b="c', '  d" />);', "}"],
+      },
+      {
+        name: "a JSX attribute with an entity moved into a new block",
+        parsers: ["babel", "flow"],
+        source: ['foo(<a b="c &amp;', '  d" />);'],
+        mutate: wrapInIf,
+        expected: ["if (c) {", '  foo(<a b="c &amp;', '  d" />);', "}"],
+      },
+      {
         name: "a string type with a line continuation",
         parsers: ["babel", "flow", "typescript"],
         source: ["type T = 'a\\", "b';"],
@@ -2328,6 +2342,21 @@ describe("printer", function () {
           const literal = ast.program.body[0].expression.arguments[0];
           assert.strictEqual(literal.value, value, name);
           assert.strictEqual(literal.extra?.raw ?? literal.raw, raw, name);
+          assert.strictEqual(new Printer().print(ast).code, source, name);
+        });
+      });
+    });
+
+    it("keeps tabs in the value of a multi-line JSX attribute", function () {
+      ["babel", "flow"].forEach((name) => {
+        const parser = require(`../parsers/${name}`);
+        ["a\n\t\tb\n    c", "a\\t\\\n\tb"].forEach((value) => {
+          const source = `f(<a b="${value}" />);`;
+          const ast = parse(source, { parser, tabWidth: 4 });
+          const element = ast.program.body[0].expression.arguments[0];
+          const literal = element.openingElement.attributes[0].value;
+          assert.strictEqual(literal.value, value, name);
+          assert.strictEqual(literal.extra?.raw ?? literal.raw, `"${value}"`);
           assert.strictEqual(new Printer().print(ast).code, source, name);
         });
       });
