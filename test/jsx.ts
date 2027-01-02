@@ -639,6 +639,40 @@ for (const { title, parser } of [
       );
     });
 
+    it("prints JSX text moved out of JSX as a string", function () {
+      const name = b.jsxIdentifier("i");
+
+      function check(change: (text: any) => any, expected: string) {
+        const { ast, element } = parseElement("<b>it's</b>;");
+        ast.program.body[0].expression = change(element.children[0]);
+        assert.strictEqual(printer.print(ast).code, expected);
+        assert.strictEqual(printer.printGenerically(ast).code, expected);
+      }
+
+      check(
+        (text) => b.callExpression(b.identifier("t"), [text]),
+        't("it\'s");',
+      );
+      check(
+        (text) =>
+          b.jsxElement(b.jsxOpeningElement(name), b.jsxClosingElement(name), [
+            b.jsxExpressionContainer(text),
+          ]),
+        '<i>{"it\'s"}</i>;',
+      );
+      check(
+        (text) =>
+          b.jsxElement(
+            b.jsxOpeningElement(
+              name,
+              [b.jsxAttribute(b.jsxIdentifier("title"), text)],
+              true,
+            ),
+          ),
+        '<i title="it\'s" />;',
+      );
+    });
+
     it("still prints JS strings in expression containers", function () {
       checkPretty('<b title={"\\\\d\\n"}>{"\\\\"}</b>');
     });
